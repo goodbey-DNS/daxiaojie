@@ -51,10 +51,12 @@
 
 本机没有 CI 的 keystore，正式包一直只能走 GitHub Actions。现在加了一条本地路径：
 
-- 密钥：`G:\teleagent工作区\.keys\skip-release.jks`（RSA 4096 / 10000 天 / alias `skipad` /
+- 密钥：主用 `G:\teleagent工作区\Skip\skip-release.jks`，仓库外 `.keys\skip-release.jks` 留一份同内容备份
+  （RSA 4096 / 10000 天 / alias `skipad` /
   DN `CN=SkipAd Xiaojiejie, OU=Personal, O=SkipAd, L=Beijing, ST=Beijing, C=CN` /
   证书 SHA-256 `94:7A:9A:36:7E:BC:E9:7A:8E:0A:7B:FC:C1:39:FA:08:B2:62:2D:FA:CD:6E:9C:1B:A4:2B:AA:9F:C7:CE:41:9A`）。
-  密钥放仓库外，仓库里只有一个被 `.gitignore` 挡住的 `keystore.properties` 指向它。
+  两处都被 `.gitignore` 的 `*.jks` 挡住，不会进仓库；`keystore.properties` 指向仓库内那份。
+  两份文件 SHA-256 必须一致（当前 `82e7fad6a975d6ec1a222cd9e88bae64e9a3e51febea3cf6ef740420adbd2d9e`），改一份就要同步另一份。
 - `app/build.gradle` 的签名优先级：**CI Secrets > 本地 `keystore.properties` > 不签**。
   `hasLocalKey` 会断言密钥文件真实存在，路径写错时退回 unsigned，而不是产出一个签不上的坏包。
 - 签名与 CI 不同，**本地包与 CI 包不能互相覆盖**。个人使用以本地包为准；若想让两边一致，
@@ -62,7 +64,7 @@
 - 换钥匙会让已装用户无法覆盖升级（Android 只认签名一致），这把 4096 位钥匙要长期保留。
 
 产出：`dist/daxiaojie-0.17.87-release.apk`，3.02 MB，v2 签名有效、非 debuggable，
-APK SHA-256 `ad0f408b115b326577884b5daa6ed1f2d16b53dd98da2a7167b3f7054eb43172`。
+APK SHA-256 `b5ba32bcb371c2f30be795868ac7f43158253e151691ee0a83cfb4bb6452f1cb`。
 
 ### CI
 
