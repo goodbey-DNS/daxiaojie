@@ -15,6 +15,8 @@ build/
 *.log
 _slim.py
 ci-keystore.jks
+# 本地正式签名的口令文件（个人使用，密钥实体在仓库外）
+keystore.properties
 
 # 构建产物（CI 会把 APK 复制到 dist/，本地偶尔也会直接产出 apk）
 *.apk

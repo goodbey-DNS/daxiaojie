@@ -16,11 +16,20 @@ android {
         versionName "0.17.87"
     }
 
-    // 签名来自 CI 的 GitHub Secrets（KEYSTORE_B64 / KEYSTORE_PASSWORD），
-    // 本地没有这两个环境变量时不做任何签名配置，交给 Gradle 默认行为
-    // ——因此本地构建出的包和 CI 出的包签名不同，不能互相覆盖安装
+    // 签名优先级：CI 的 GitHub Secrets（KEYSTORE_B64 / KEYSTORE_PASSWORD）> 本地
+    // keystore.properties（已进 .gitignore，密钥实体在仓库外 G:\teleagent工作区\.keys\）。
+    // 两者都没有就不配置签名，产物是 unsigned —— 不会被误当成正式包装上去。
     def ciStoreB64 = System.getenv("KEYSTORE_B64")
     def ciStorePwd = System.getenv("KEYSTORE_PASSWORD")
+
+    def localProps = new Properties()
+    def localPropsFile = rootProject.file("keystore.properties")
+    def hasLocalKey = false
+    if (localPropsFile.exists()) {
+        localPropsFile.withInputStream { localProps.load(it) }
+        hasLocalKey = localProps.getProperty("storeFile") != null &&
+                rootProject.file(localProps.getProperty("storeFile")).exists()
+    }
 
     signingConfigs {
         ci {
@@ -29,6 +38,14 @@ android {
                 storePassword ciStorePwd
                 keyAlias "skipad"
                 keyPassword ciStorePwd
+            }
+        }
+        local {
+            if (hasLocalKey) {
+                storeFile rootProject.file(localProps.getProperty("storeFile"))
+                storePassword localProps.getProperty("storePassword")
+                keyAlias localProps.getProperty("keyAlias")
+                keyPassword localProps.getProperty("keyPassword")
             }
         }
     }
@@ -45,7 +62,12 @@ android {
             // release 必须不可调试：debuggable=true 时拿到手机的人可以 run-as 读私有数据、
             // attach 调试器改内存。对一个常驻无障碍服务的 App 来说这不是能留的口子，
             // CI 里还有一步 apksigner/aapt2 校验，产物可调试会直接让发布失败
-            if (ciStoreB64 && ciStorePwd) signingConfig signingConfigs.ci
+            // CI 用自己的 Secrets 签；本地有 keystore.properties 就用本地钥匙签
+            if (ciStoreB64 && ciStorePwd) {
+                signingConfig signingConfigs.ci
+            } else if (hasLocalKey) {
+                signingConfig signingConfigs.local
+            }
         }
     }
     compileOptions {
