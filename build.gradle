@@ -1,5 +1,14 @@
 // Top-level build file. 插件版本集中在此管理
 // AGP 9.x 内置 Kotlin 支持：不再单独引入 org.jetbrains.kotlin.android
+//
+// 内置 Kotlin 的默认 KGP 是 AGP 自带的 2.2.10（AGP 9.0–9.5 既是默认也是最低）。
+// 这里用 buildscript classpath 显式抬到 2.5.0 —— 官方文档给出的指定方式，
+// 依赖解析会取高版本，内置 Kotlin 机制照常生效。
+buildscript {
+    dependencies {
+        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0'
+    }
+}
 plugins {
-    id 'com.android.application' version '9.5.0' apply false
+    id 'com.android.application' version '9.5.3' apply false
 }

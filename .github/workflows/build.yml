@@ -71,17 +71,18 @@ jobs:
           java-version: '21'
 
       # ubuntu-latest 自带 Android SDK（platform-tools / build-tools / platforms 若干），
-      # 不用 setup-android 去下载 cmdline-tools（那一步在 runner 上会失败），缺什么补什么
-      - name: Ensure Android platform 36
+      # 不用 setup-android 去下载 cmdline-tools（那一步在 runner 上会失败），缺什么补什么。
+      # 注意 SDK 的 minor release 命名：API 37 的包名是 platforms;android-37.0，目录同名。
+      - name: Ensure Android platform 37
         run: |
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           echo "ANDROID SDK = $SDK"
           ls "$SDK/platforms" 2>/dev/null || true
-          if [ ! -d "$SDK/platforms/android-36" ]; then
+          if [ ! -d "$SDK/platforms/android-37.0" ]; then
             SDKM=$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
             echo "sdkmanager = $SDKM"
             yes | "$SDKM" --licenses > /dev/null 2>&1 || true
-            "$SDKM" "platforms;android-36" "build-tools;36.0.0"
+            "$SDKM" "platforms;android-37.0" "build-tools;36.0.0"
           fi
 
       # 只改 Gradle 发行包的下载源（纯下载，不影响依赖解析）。

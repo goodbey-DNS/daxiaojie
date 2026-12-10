@@ -2,6 +2,58 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 未发布 - 2026-12-10 · 工具链升级：AGP 9.5.3 / Kotlin 2.5.0 / compileSdk 37
+
+> 只动构建链，不改业务代码。版本号仍停在 **0.17.87 / 159**：本轮产物与 Release 资产功能一致，
+> 下次发版时再 bump versionCode —— 否则同名不同内容会让已发布的资产失去可比性。
+
+| 项 | 升级前 | 升级后 | 依据 |
+|---|---|---|---|
+| AGP | 9.5.0 | **9.5.3** | Google Maven `maven-metadata.xml`：9.5.3 是 9.x 最新稳定，9.6.0 仅 alpha08 |
+| Kotlin (KGP) | 2.2.10（AGP 9.5 内置默认/最低） | **2.5.0** | Kotlin Maven metadata：2.5.0 最新稳定。按官方 *Migrate to built-in Kotlin*：内置模式下用顶层 `buildscript { classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0' }` 指定，依赖解析取高版本，内置机制不变 |
+| compileSdk | 36 | **37** | AGP 9.5 release notes：maximum API level = 37 |
+| Gradle wrapper | 9.8.2 | **9.8.2（不动）** | AGP 9.5 最低/默认 9.6.0，9.8.2 已满足；9.9.4 于 2026-12-10 当天发布，腾讯镜像 `gradle-9.9.4-bin.zip` 仍返回 404（未同步），且 AGP 9.5.3 未针对它测试 |
+
+### 本机 SDK 的两个坑（下次换机必踩）
+
+1. **API 37 的包名不是 `platforms;android-37`**。SDK 已进入 minor release 命名：正式包是
+   `platforms;android-37.0`（`AndroidVersion.ApiLevel=37.0`、`ExtensionLevel=22`、`Platform.Version=17`），
+   目录名同为 `android-37.0`。主仓库里没有 plain `android-37`。
+2. **sdkmanager CLI 在本机会卡死**：拉 `repo-index` 时留下 0 字节 `.part`，java 进程 CPU 不再增长、
+   无出站连接，等 10 分钟也不动。改为手动安装：
+   - 从 `repository2-3.xml` 取到 `platform-37.0_r02.zip`（67,281,901 B，SHA-1 `ed8ebf7f8822a4de5686d427f237d2fa30ff7410`）；
+   - `Invoke-WebRequest` 直下 13 秒完成，校验 SHA-1 一致；
+   - 解压到 `G:\android-sdk\platforms\android-37.0`；
+   - **必须补 `package.xml`**（从 `android-36/package.xml` 复制，替换 path / api-level / extension-level），
+     否则 AGP 认为平台未安装，转而远程拉 manifest，构建卡在
+     `Still waiting for package manifests to be fetched remotely` 无限循环。
+
+### 验证
+
+| 命令 | 结果 |
+|---|---|
+| `:app:testDebugUnitTest` | ✅ 112 用例 0 失败 |
+| `:app:lintRelease` | ✅ 零 issue（`warningsAsErrors = true` 仍生效） |
+| `:app:assembleDebug` | ✅ 4.02 MB |
+| `:app:assembleRelease` | ✅ 3.01 MB（`app-release-unsigned.apk`，本地无密钥） |
+| `aapt2 dump badging` | ✅ `compileSdkVersion='37' platformBuildVersionCode='37'`，`minSdk 26 / targetSdk 34 / versionCode 159` |
+| 真机装机（ac250e7d / Android 15） | ✅ `install -r -d` 成功，`MainActivity` 启动，pid 存活，crash buffer 无记录，无障碍服务处于 Bound |
+
+### 未做（都是刻意划出的边界）
+
+- **targetSdk 仍 34**：本轮范围只到 compileSdk；targetSdk 会引入前台服务类型/后台调度限制，必须真机验过再动。
+- **依赖未升**：core-ktx 1.18.0、appcompat 1.8.0 保持不动（core-ktx 最新稳定是 1.19.1，属下一轮）。
+- **Kotlin 2.5.0 新增 38 条编译器警告** `Unused return value of 'runCatching'`（服务/EngineTrace/Store 等处）。
+  不影响产物与 lint 闸门（那是 Kotlin 编译器诊断，不是 lint），但会把构建日志刷脏，记为下一轮工程债。
+- **Gradle 9.9.4**：等腾讯镜像同步、且 AGP 侧有兼容结论后再升。
+
+### CI
+
+`.github/workflows/build.yml` 的平台准备步骤从 `platforms;android-36` 改为 `platforms;android-37.0`
+（目录判断同步改为 `android-37.0`），build-tools 仍用 36.0.0（AGP 9.5 默认）。
+
+---
+
 ## 0.17.87 - 2026-12-10 · 审查修复：构建门禁、数据安全、文档对齐（B1–B6 + M 系列）（已发布，versionCode 159）
 
 ### 背景

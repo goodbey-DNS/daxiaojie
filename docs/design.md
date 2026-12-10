@@ -311,6 +311,22 @@
 三个 XML 通过解析；`build.yml` 通过 PyYAML（15 step）并把新 step 的 `run` 抽出来用 Git bash 实跑通过；
 五个改动过的 `.kt` 括号计数配平。**构建层验证（2026-12-10 补跑）**：`:app:testDebugUnitTest` 112 用例全过；
 `:app:lintRelease` 零 issue（`warningsAsErrors` 生效）；`:app:assembleDebug` 3.94 MB / `:app:assembleRelease` 2.95 MB。
-**真机六条回归尚未跑**（需要设备）。
+**真机六条回归**已于 2026-12-10 在 Xiaomi 22081212C / Android 15 / HyperOS 3 上跑完，逐条结果见 `CHANGELOG.md` 的 0.17.87 条目。
+
+## 10. 2026-12-10 工具链升级（AGP 9.5.3 / Kotlin 2.5.0 / compileSdk 37）
+
+> 只升级构建链，未改业务代码；完整记录与验证数据见 `CHANGELOG.md` 顶部「未发布」条目。
+
+**当前基线**：JDK 21（Temurin 21.0.13）/ Gradle 9.8.2 / AGP 9.5.3 / KGP 2.5.0 / compileSdk 37（platform 37.0）/ minSdk 26 / targetSdk 34 / build-tools 36.0.0。
+
+**三条关键约束（下次升级前先看这里）**：
+
+1. AGP 9.x 内置 Kotlin：模块里不再应用 `org.jetbrains.kotlin.android`。KGP 版本由 AGP 默认（9.0–9.5 为 2.2.10，9.6 起默认 2.4.20）；要换版本只能在顶层用 `buildscript { classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:<ver>' }`，见官方 *Migrate to built-in Kotlin*。
+2. `compileSdk` 上限由 AGP 决定：AGP 9.5 支持到 API 37。SDK 从 API 37 起用 minor release 命名，平台包是 `platforms;android-37.0`，不是 `android-37`。
+3. 本机 `sdkmanager` 会卡在拉 repo-index（0 字节 `.part`，java 进程空转）。平台包可手动下载 zip 解压，但必须补 `package.xml`，否则 AGP 会走远程 manifest 并卡在 `Still waiting for package manifests to be fetched remotely`。
+
+**为什么没跟 AGP 9.6 / Gradle 9.9.4**：9.6 只有 alpha08，正式项目不押 alpha；9.9.4 当天发布，腾讯镜像未同步、AGP 9.5.3 也未适配。等进入稳定窗口再动——届时 AGP 9.6 会把 KGP 默认值抬到 2.4.20，上面第 1 条的写法可以原样保留。
+
+**下一轮候选**：core-ktx 1.18.0 → 1.19.1；targetSdk 34 → 36/37（需真机验证前台服务类型与后台限制）；Kotlin 2.5 新增的 38 条 `runCatching` 警告清理。
 
 
