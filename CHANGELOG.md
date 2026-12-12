@@ -64,7 +64,30 @@
 - 换钥匙会让已装用户无法覆盖升级（Android 只认签名一致），这把 4096 位钥匙要长期保留。
 
 产出：`dist/daxiaojie-0.17.87-release.apk`，3.02 MB，v2 签名有效、非 debuggable，
-APK SHA-256 `b5ba32bcb371c2f30be795868ac7f43158253e151691ee0a83cfb4bb6452f1cb`。
+APK SHA-256 `8f7a837d1b24412421bf4de3e9744e7c9e02d7e972d8f5d3382f5435b148df75`。
+
+### 权限复核（2026-12-11）
+
+按「声明是否必要、能力是否与告知一致」复核了 5 项权限与全部导出组件。结论：**没有多余权限，
+但有 1 处告知失准 + 1 处可收紧**。
+
+- **README 表述修正**：原文写「没有一项能读到你的内容」，这句不成立。无障碍服务按 Android 的设计
+  可以读所有应用的控件树与文字（含输入框里已输入的内容）、可以截屏、可以模拟点击——这是跳过功能的
+  前提，不是副作用。改成如实描述，并补一句「识别全在本机完成，不联网、不上传、不把界面文本写进日志或统计」。
+  5 项 `uses-permission` 里本来就没有无障碍（它是 service 的 `BIND_ACCESSIBILITY_SERVICE`），
+  原表格结构上就漏了最重的这条，现在单独列一段讲清楚。
+- **`KeepAliveJobService` `exported` true → false**：JobScheduler 按组件名直接绑定，不需要导出；
+  原来只有 `BIND_JOB_SERVICE`（signature 级）兜底，收紧后连「尝试绑定」这一步都走不到。
+- **没动的两处，理由记在这里**：
+  - `SYSTEM_ALERT_WINDOW` 保留。悬浮球在 HyperOS 上受限，但在其他 ROM 是有效的备用抓取入口，
+    规则页有开关，属于"可选功能占一个 AppOps 权限"，不是错误。
+  - `WRITE_SECURE_SETTINGS` 保留。静默复活必需；权限本身是全量写 secure settings（不是只能写无障碍开关），
+    代码里只写 `ENABLED_ACCESSIBILITY_SERVICES` 与 `ACCESSIBILITY_ENABLED` 两个 key。Android 没有
+    子权限可收窄，这是已知边界，接受它是因为它必须由 adb 手动授予、且只在这条链路上用到。
+- 其余复核结论：`RECEIVE_BOOT_COMPLETED` / `MY_PACKAGE_REPLACED` 都是 protected broadcast，
+  `BootReceiver` 的 `exported=true` 无伪造面；`<queries>` 只声明 LAUNCHER / HOME，没有
+  `QUERY_ALL_PACKAGES`；`FileProvider` 是 `exported=false` + `grantUriPermissions`；6 个 Activity 只有
+  `MainActivity` 导出（launcher 必需）。
 
 ### CI
 

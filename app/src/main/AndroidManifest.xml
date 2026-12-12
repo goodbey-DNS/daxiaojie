@@ -96,9 +96,11 @@
             </intent-filter>
         </receiver>
 
+        <!-- JobScheduler 按组件名直接绑定，不需要导出；BIND_JOB_SERVICE 只是第二道锁。
+             收紧成 false 后，第三方连"尝试绑定"这一步都走不到。 -->
         <service
             android:name=".keepalive.KeepAliveJobService"
-            android:exported="true"
+            android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 </manifest>
