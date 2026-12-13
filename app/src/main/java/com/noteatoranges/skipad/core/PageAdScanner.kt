@@ -80,6 +80,9 @@ object PageAdScanner {
         "X", "x", "close", "dismiss",
     )
 
+    /** viewId 里出现这些片段就算「关闭钮语义」 */
+    val CLOSE_ID_HINTS = listOf("close", "dismiss", "skip", "cancel", "cha_", "_cha", "del_btn")
+
     /** 一个节点的最小快照 */
     data class Snap(
         val index: Int,
@@ -135,9 +138,21 @@ object PageAdScanner {
             if (n.parent >= 0) children.getOrPut(n.parent) { ArrayList() }.add(n)
         }
 
-        var best: Hit? = null
-        var bestArea = Long.MAX_VALUE
+        // 先收集所有「形态合规 + 有广告证据 + 无危险词」的候选，再决定点哪个。
+        //
+        // 位置（角部）**不是硬条件**：弹窗可以出现在屏幕任意位置，X 相对弹窗的位置
+        // 也不固定——角上、贴某一边、甚至压在中间都有。把位置当硬闸会整类漏掉。
+        // 位置只在「同一个弹窗里有多个候选」时用来分辨谁是关闭钮。
+        data class Cand(
+            val index: Int,
+            val area: Long,
+            val containerIdx: Int,
+            val evidence: String,
+            val corner: Boolean,
+            val closeSemantic: Boolean,
+        )
 
+        val cands = ArrayList<Cand>(8)
         for (n in nodes) {
             if (!n.visible || !n.clickable) continue
             if (n.width < minSide || n.height < minSide) continue
@@ -150,25 +165,49 @@ object PageAdScanner {
 
             // 往上找最近的大容器：优先 22%~88% 屏的「卡片层」，
             // 没有再退到「整屏媒体 / 极简遮罩」。整屏普通页面不作为容器——
-            // 否则底部导航那些小图标全在角部，会被一个个点掉。
+            // 否则页面底部导航那些小图标会被当成 X。
             val container = nearestContainer(n, nodes, minContainer, maxContainer)
                 ?: fullScreenContainer(n, nodes, fullContainer, children)
                 ?: continue
-            if (!inCorner(n, container)) continue
 
             // 广告迹象：容器子树里有广告词 / SDK 前缀 viewId / 大面积图片 / 纯图无文字
             val evidence = evidenceOf(container, children, adPrefixes, screenW, screenH)
-            if (evidence == null) continue
+                ?: continue
             // 危险词一票否决：授权、支付、实名这些弹窗的 X 与广告没有区别
             if (hasDangerWord(container, children)) continue
 
-            // 多个候选时取面积最小的那个：角上的订阅小叉通常比整块「跳过」按钮更小
-            if (n.area in 1L..bestArea) {
-                bestArea = n.area
-                best = Hit(n.index, evidence)
-            }
+            cands.add(
+                Cand(
+                    index = n.index,
+                    area = n.area,
+                    containerIdx = container.index,
+                    evidence = evidence,
+                    corner = inCorner(n, container),
+                    closeSemantic = isCloseSemantic(n),
+                )
+            )
         }
-        return best
+        if (cands.isEmpty()) return null
+
+        // 同一个弹窗里：只有一个候选就是它（CTA 有文字、早被上面的文字闸筛掉了）；
+        // 有多个时，先看有没有 close 语义的 id/文字，再看是否贴角，都没有就不点。
+        var best: Cand? = null
+        for ((_, list) in cands.groupBy { it.containerIdx }) {
+            val pick = when {
+                list.size == 1 -> list[0]
+                else -> list.firstOrNull { it.closeSemantic } ?: list.firstOrNull { it.corner }
+            } ?: continue
+            val cur = best
+            if (cur == null || pick.area < cur.area) best = pick
+        }
+        return best?.let { Hit(it.index, it.evidence) }
+    }
+
+    /** 有没有「这就是关闭钮」的语义：id 含 close/dismiss/skip/cancel，或自身写着 × / 关闭 */
+    private fun isCloseSemantic(n: Snap): Boolean {
+        val vid = n.viewId.lowercase()
+        if (vid.isNotEmpty() && CLOSE_ID_HINTS.any { vid.contains(it) }) return true
+        return (n.text.ifBlank { n.desc }).trim().isNotEmpty()
     }
 
     /** 沿 parent 链找第一个落在「卡片层」面积区间里的祖先（不含自身） */
@@ -227,11 +266,11 @@ object PageAdScanner {
     }
 
     /**
-     * X 是否落在容器的四个角之一。
+     * X 是否靠近容器的某个角（只作**加分项**，不是硬闸）。
      *
-     * 必须包含**下沿**：真实截图里最常见的形态是「圆圈白 X 贴在弹窗左下角」
-     * （淘宝 12.12 消费券弹窗就是这样），只认上沿会整套漏掉。
-     * 下沿区间收得比上沿紧一点（25% vs 30%），避开底部 tab 栏那种贴边控件。
+     * 弹窗可能出现在屏幕任意位置，X 相对弹窗的位置同样不固定：角上、贴某一边、
+     * 甚至压在中间都有。所以这里只回答「它像不像贴在角上」，用来在同一个弹窗
+     * 有多个候选时分辨谁是关闭钮，不参与「能不能点」的判定。
      */
     private fun inCorner(n: Snap, container: Snap): Boolean {
         if (container.width <= 0 || container.height <= 0) return false

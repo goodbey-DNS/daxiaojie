@@ -213,6 +213,38 @@ class PageAdScannerTest {
     }
 
     @Test
+    fun `X 压在弹窗中间 也是唯一候选 命中`() {
+        // 位置不固定：这张卡片里的 X 既不在角上、也不贴边，就压在图片中间偏上。
+        // 弹窗里只有它一个符合条件的候选（别的都在图片里，没有可点节点），就该点它。
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 60, 640, 1020, 1760),
+            n(2, 1, 70, 650, 1010, 1750, cls = "android.widget.ImageView", clickable = true),
+            n(3, 1, 470, 900, 610, 1040, cls = "android.widget.ImageView", clickable = true),
+        )
+        val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
+        assertNotNull(hit)
+        assertEquals(3, hit!!.index)
+    }
+
+    @Test
+    fun `多个候选时 优先 close 语义的 id 而不是位置最角上的`() {
+        // 弹窗里有个「分享」小图标贴着右上角，X 在中间但 id 带 close。
+        // 位置只做加分，id 语义优先。
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 60, 640, 1020, 1760),
+            n(2, 1, 70, 650, 1010, 1750, cls = "android.widget.ImageView", clickable = true),
+            n(3, 1, 940, 660, 1010, 730, cls = "android.widget.ImageView", clickable = true),
+            n(4, 1, 470, 1400, 610, 1540, cls = "android.widget.ImageView",
+                clickable = true, viewId = "com.x:id/dialog_close"),
+        )
+        val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
+        assertNotNull(hit)
+        assertEquals(4, hit!!.index)
+    }
+
+    @Test
     fun `小气泡 面积不足22pct 即使有广告词也不碰`() {
         val nodes = mutableListOf(
             n(0, -1, 0, 0, screenW, screenH),
@@ -248,15 +280,21 @@ class PageAdScannerTest {
     }
 
     @Test
-    fun `X 在卡片中央不当成关闭钮`() {
+    fun `多个无语义候选时 选贴角的那个`() {
+        // 位置不再是硬闸（弹窗里任意位置都可能是 X），但同一弹窗有多个候选、
+        // 且都没有 close 语义时，贴角的那个优先。
         val nodes = mutableListOf(
             n(0, -1, 0, 0, screenW, screenH),
             n(1, 0, 90, 700, 990, 1700),
             n(2, 1, 150, 760, 930, 1600, text = "立即下载", clickable = true),
-            // 垂直居中（relY ~ 0.5），不在上沿 30% 内
+            // 垂直居中（不算角部）
             n(3, 1, 500, 1150, 560, 1210, cls = "android.widget.ImageView", clickable = true),
+            // 右上（角部）
+            n(4, 1, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true),
         )
-        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+        val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
+        assertNotNull(hit)
+        assertEquals(4, hit!!.index)
     }
 
     @Test
