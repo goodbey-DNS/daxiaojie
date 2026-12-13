@@ -1,0 +1,185 @@
+package com.noteatoranges.skipad.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/**
+ * 页内广告弹窗识别（[PageAdScanner]）的纯逻辑测试。
+ *
+ * 全部用 1080×2400 的假屏幕与假节点树，不依赖 Android 运行时。
+ * 重点是**反例**：误关授权框、支付框比漏关一个广告严重得多，所以每条正例都配一条反例。
+ */
+class PageAdScannerTest {
+
+    private val screenW = 1080
+    private val screenH = 2400
+
+    private val prefixes = listOf("gdt_", "ksad_", "bd_", "csj_", "hiad_", "mimo_", "anythink_", "jad_", "noah_")
+
+    /** 造一个节点；index 由调用方给，parent 用 -1 表示根 */
+    private fun n(
+        index: Int,
+        parent: Int,
+        l: Int, t: Int, r: Int, b: Int,
+        text: String = "",
+        desc: String = "",
+        viewId: String = "",
+        cls: String = "android.widget.FrameLayout",
+        clickable: Boolean = false,
+        visible: Boolean = true,
+    ) = PageAdScanner.Snap(index, parent, clickable, visible, text, desc, viewId, cls, l, t, r, b)
+
+    /** 屏幕根 + 居中卡片（22% 以上） */
+    private fun screen(children: MutableList<PageAdScanner.Snap>) {
+        children.add(0, n(0, -1, 0, 0, screenW, screenH))
+    }
+
+    @Test
+    fun `居中卡片 右上无文字X 卡内有下载按钮 命中`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            // 卡片：900x1000 = 900,000 ≥ 1080*2400*0.22 = 570,240
+            n(1, 0, 90, 700, 990, 1700, cls = "android.widget.LinearLayout"),
+            // 广告图：占卡片 90%
+            n(2, 1, 100, 710, 980, 1600, cls = "android.widget.ImageView", clickable = true),
+            // CTA
+            n(3, 1, 200, 1620, 880, 1680, text = "立即下载", clickable = true),
+            // 右上 X：60x60，落在卡片上沿 30%（700~1000）与右侧 30%
+            n(4, 1, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true),
+        )
+        val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
+        assertNotNull(hit)
+        assertEquals(4, hit!!.index)
+    }
+
+    @Test
+    fun `卡片只有一个X 没有任何广告迹象 不命中`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 90, 700, 990, 1700),
+            n(2, 1, 200, 900, 880, 1000, text = "今天也要加油", cls = "android.widget.TextView"),
+            n(3, 1, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true),
+        )
+        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `权限弹窗的X 即使有下载字样 也因危险词放弃`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 90, 700, 990, 1700),
+            n(2, 1, 150, 760, 930, 1500, text = "允许访问你的位置信息\n以便为你推荐附近内容", cls = "android.widget.TextView"),
+            n(3, 1, 200, 1560, 880, 1640, text = "立即下载", clickable = true),
+            n(4, 1, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true),
+        )
+        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `支付弹窗的X 不命中`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 90, 700, 990, 1700),
+            n(2, 1, 150, 780, 930, 1400, text = "确认支付 ¥ 128.00", cls = "android.widget.TextView"),
+            n(3, 1, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true),
+        )
+        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `全屏遮罩 左上X 带SDK前缀 命中`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            // 全屏遮罩
+            n(1, 0, 0, 0, screenW, screenH, cls = "android.widget.FrameLayout"),
+            n(2, 1, 0, 0, screenW, 2000, cls = "android.widget.ImageView", clickable = true, viewId = "com.x:id/ksad_splash_ad"),
+            // 左上 X
+            n(3, 1, 40, 120, 100, 180, cls = "android.widget.ImageView", clickable = true, viewId = "com.x:id/ksad_skip_view"),
+        )
+        val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
+        assertNotNull(hit)
+        assertEquals(3, hit!!.index)
+    }
+
+    @Test
+    fun `小气泡 面积不足22pct 即使有广告词也不碰`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            // 400x300 = 120,000 < 570,240
+            n(1, 0, 600, 1800, 1000, 2100),
+            n(2, 1, 620, 1820, 980, 2000, text = "立即下载", clickable = true),
+            n(3, 1, 940, 1810, 990, 1860, cls = "android.widget.ImageView", clickable = true),
+        )
+        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `尺寸过大的按钮不当成X`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 90, 700, 990, 1700),
+            n(2, 1, 150, 760, 930, 1600, text = "立即下载", clickable = true),
+            // 300x300 > maxSide(172)
+            n(3, 1, 620, 730, 920, 1030, cls = "android.widget.ImageView", clickable = true),
+        )
+        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `业务按钮 确定 尺寸小 但不认`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 90, 700, 990, 1700),
+            n(2, 1, 150, 760, 930, 1600, text = "立即下载", clickable = true),
+            n(3, 1, 880, 750, 960, 810, text = "确定", clickable = true),
+        )
+        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `X 在卡片中央不当成关闭钮`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 90, 700, 990, 1700),
+            n(2, 1, 150, 760, 930, 1600, text = "立即下载", clickable = true),
+            // 垂直居中（relY ~ 0.5），不在上沿 30% 内
+            n(3, 1, 500, 1150, 560, 1210, cls = "android.widget.ImageView", clickable = true),
+        )
+        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `无文字X 靠容器内图片面积命中`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 90, 700, 990, 1700),
+            // 大图占卡片 88%
+            n(2, 1, 100, 710, 980, 1590, cls = "android.widget.ImageView"),
+            n(3, 1, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true),
+        )
+        val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
+        assertNotNull(hit)
+        assertEquals(3, hit!!.index)
+    }
+
+    @Test
+    fun `关闭文字按钮 尺寸合规 也算候选`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 90, 700, 990, 1700),
+            n(2, 1, 150, 760, 930, 1600, text = "查看详情", clickable = true),
+            n(3, 1, 860, 720, 970, 800, text = "关闭", clickable = true),
+        )
+        val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
+        assertNotNull(hit)
+        assertEquals(3, hit!!.index)
+    }
+
+    @Test
+    fun `空树与非法尺寸返回空`() {
+        assertNull(PageAdScanner.findClose(emptyList(), screenW, screenH, prefixes))
+        assertNull(PageAdScanner.findClose(listOf(n(0, -1, 0, 0, 0, 0)), 0, 0, prefixes))
+    }
+}

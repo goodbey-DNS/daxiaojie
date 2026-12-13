@@ -73,6 +73,7 @@ object Backup {
                 "engine.json",
                 JSONObject().apply {
                     put("builtinWords", EnginePrefs.builtinWordsEnabled(context))
+                    put("pageAdAutoClose", EnginePrefs.pageAdAutoClose(context))
                     put("bubble", CaptureBubble.isEnabled(context))
                 }.toString().toByteArray(Charsets.UTF_8),
             )
@@ -240,6 +241,10 @@ object Backup {
                 if (j.has("bubble")) {
                     // 缺字段按默认开处理：抓取入口已移到悬浮球，恢复成关闭等于没有入口
                     CaptureBubble.setEnabled(context, j.optBoolean("bubble", true))
+                    settings++
+                }
+                if (j.has("pageAdAutoClose")) {
+                    EnginePrefs.setPageAdAutoClose(context, j.optBoolean("pageAdAutoClose", true))
                     settings++
                 }
             }

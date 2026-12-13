@@ -170,6 +170,8 @@
     <string name="rules_keywords_desc">只在开屏那几秒内参与匹配。命中词提高识别，排除词防误点，排除优先。按应用生效，全应用兜底。</string>
     <string name="rules_builtin_title">启用内置默认词</string>
     <string name="rules_builtin_desc">跳过 / Skip / 倒计时，以及常见广告平台的跳过按钮；关掉只认你自己填的词</string>
+    <string name="rules_page_ad_title">关闭页内广告弹窗</string>
+    <string name="rules_page_ad_desc">App 里的广告弹窗大多只有一个 X、没有文字。开启后按「大弹窗 + 角落小叉 + 广告迹象」自动关掉；权限、支付、实名类弹窗一律不碰</string>
     <string name="rules_no_keywords">还没有自定义关键字</string>
 
     <string name="notif_title_guard">大小姐 · 正在守护</string>

@@ -169,6 +169,26 @@ object BuiltinRules {
      */
     val AD_EVIDENCE_PREFIXES = SDK_PREFIXES + listOf("mobads")
 
+    /**
+     * 页内广告弹窗的关闭规则（0.17.89）。
+     *
+     * 刻意**不进 [defaults]**：它既没有文本也没有 viewId 特征，能不能点完全由
+     * [PageAdScanner] 的几何 + 上下文判定决定。放进 defaults 会让开屏窗口的
+     * NodeScanner 每帧多编译一条注定匹配不上的规则，还会污染 [ids] 那条
+     * 「内置规则 id 集合」的单测。这里只借它的冷却/上限字段与记账用的 id。
+     *
+     * 冷却 10 秒、每页 1 次：页内弹窗不像开屏只有 4 秒窗口，点错一次用户要自己
+     * 收拾（关掉的可能是活动页、会员页），所以比开屏那套 1.2 秒 / 2 次保守得多。
+     */
+    val PAGE_AD_RULE = SkipRule(
+        id = "page-ad-close",
+        cooldownMs = PAGE_AD_COOLDOWN_MS,
+        maxCount = PAGE_AD_MAX_COUNT,
+    )
+
+    private const val PAGE_AD_COOLDOWN_MS = 10_000L
+    private const val PAGE_AD_MAX_COUNT = 1
+
     fun defaults(): List<SkipRule> = listOf(
         // viewId 带 skip 的基本就是广告 SDK 的跳过按钮本体（穿山甲 tt_splash_skip_btn 等）；
         // 冷却/次数上限：没有闸时一个窗口内会把页面上所有像跳过的控件都点一遍，
