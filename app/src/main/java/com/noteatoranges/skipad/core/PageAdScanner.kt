@@ -25,12 +25,25 @@ object PageAdScanner {
     /** 容器最小面积占比：低于这个数的是小气泡 / 浮层提示，不是弹窗 */
     const val MIN_CONTAINER_AREA = 0.22f
 
+    /**
+     * 容器最大面积占比：超过这个数的是「整屏根节点」，不是弹窗卡片。
+     *
+     * 这条是拿真实截图换来的（淘宝 12.12 消费券弹窗，红卡片占屏一半左右，
+     * 左下角一个圆圈白 X）。没有上限的话，页面根节点就是「容器」，底部导航栏
+     * 那些无文字的小图标全落在角部，会一个个被判成关闭钮点掉。
+     */
+    const val MAX_CONTAINER_AREA = 0.88f
+
+    /** 全屏容器（整屏一张图 / 极简遮罩）的门槛，只在没有卡片层时兜底用 */
+    const val FULL_CONTAINER_AREA = 0.92f
+
     /** 候选 X 的边长范围（相对屏幕短边） */
     const val MIN_TARGET_SIDE = 0.025f
     const val MAX_TARGET_SIDE = 0.16f
 
-    /** X 在容器内的「角部」范围：上沿 30% 高、左右各 30% 宽 */
+    /** X 在容器内的「角部」范围：上沿/下沿 30%、左右各 30% */
     const val CORNER_TOP = 0.30f
+    const val CORNER_BOTTOM = 0.25f
     const val CORNER_SIDE = 0.30f
 
     /** 图片占容器面积的比例，达到即视为「广告大图」 */
@@ -60,7 +73,12 @@ object PageAdScanner {
     )
 
     /** 关闭类短词：X 自身带这些文字时不扣分 */
-    val CLOSE_WORDS = listOf("关闭", "关闭广告", "跳过", "×", "X", "x", "close", "dismiss", "跳过广告")
+    val CLOSE_WORDS = listOf(
+        "关闭", "关闭广告", "跳过", "跳过广告",
+        // 圆圈里那个 X 在各种 App 里的实现：全角乘号、数学乘号、重影 X、粗体 X
+        "×", "✕", "✖", "╳", "✗", "✘", "⨯",
+        "X", "x", "close", "dismiss",
+    )
 
     /** 一个节点的最小快照 */
     data class Snap(
@@ -106,6 +124,8 @@ object PageAdScanner {
         if (screenArea <= 0L) return null
 
         val minContainer = (screenArea * MIN_CONTAINER_AREA).toLong()
+        val maxContainer = (screenArea * MAX_CONTAINER_AREA).toLong()
+        val fullContainer = (screenArea * FULL_CONTAINER_AREA).toLong()
         val minSide = (shortSide * MIN_TARGET_SIDE).toInt()
         val maxSide = (shortSide * MAX_TARGET_SIDE).toInt()
 
@@ -128,11 +148,15 @@ object PageAdScanner {
             if (own.isNotEmpty() && CLOSE_WORDS.none { own.equals(it, ignoreCase = true) }) continue
             if (own.length > 4) continue
 
-            // 往上找最近的大容器
-            val container = nearestContainer(n, nodes, minContainer) ?: continue
+            // 往上找最近的大容器：优先 22%~88% 屏的「卡片层」，
+            // 没有再退到「整屏媒体 / 极简遮罩」。整屏普通页面不作为容器——
+            // 否则底部导航那些小图标全在角部，会被一个个点掉。
+            val container = nearestContainer(n, nodes, minContainer, maxContainer)
+                ?: fullScreenContainer(n, nodes, fullContainer, children)
+                ?: continue
             if (!inCorner(n, container)) continue
 
-            // 广告迹象：容器子树里有广告词 / SDK 前缀 viewId / 大面积图片
+            // 广告迹象：容器子树里有广告词 / SDK 前缀 viewId / 大面积图片 / 纯图无文字
             val evidence = evidenceOf(container, children, adPrefixes, screenW, screenH)
             if (evidence == null) continue
             // 危险词一票否决：授权、支付、实名这些弹窗的 X 与广告没有区别
@@ -147,26 +171,76 @@ object PageAdScanner {
         return best
     }
 
-    /** 沿 parent 链找第一个面积达标的祖先（不含自身：X 自己不会是大容器） */
-    private fun nearestContainer(n: Snap, nodes: List<Snap>, minArea: Long): Snap? {
+    /** 沿 parent 链找第一个落在「卡片层」面积区间里的祖先（不含自身） */
+    private fun nearestContainer(
+        n: Snap,
+        nodes: List<Snap>,
+        minArea: Long,
+        maxArea: Long,
+    ): Snap? {
         var cur = n.parent
         var guard = 0
         while (cur >= 0 && guard < 24) {
             val p = nodes.getOrNull(cur) ?: return null
-            if (p.area >= minArea && p.visible) return p
+            if (p.visible && p.area in minArea..maxArea) return p
+            // 已经比卡片层还大，再往上只有整屏根，直接放弃这条链
+            if (p.area > maxArea) return null
             cur = p.parent
             guard++
         }
         return null
     }
 
-    /** X 是否落在容器上沿的左/右角 */
+    /**
+     * 没有卡片层时的兜底：整屏一张图 / 极简遮罩。
+     *
+     * 只认「本身就是媒体节点」或「子树里有 ≥ 40% 面积的媒体节点」的全屏容器。
+     * 普通页面根节点（FrameLayout + 几十个控件）不算——那是底部导航误点的来源；
+     * 贴底的小气泡也不算，它子树里根本没有图片。
+     */
+    private fun fullScreenContainer(
+        n: Snap,
+        nodes: List<Snap>,
+        fullArea: Long,
+        children: Map<Int, MutableList<Snap>>,
+    ): Snap? {
+        var cur = n.parent
+        var guard = 0
+        while (cur >= 0 && guard < 24) {
+            val p = nodes.getOrNull(cur) ?: return null
+            if (p.visible && p.area >= fullArea) {
+                if (isMediaClass(p.cls)) return p
+                if (mediaAreaOf(p, children) >= (p.area * PURE_IMAGE_AREA_RATIO).toLong()) return p
+                return null
+            }
+            cur = p.parent
+            guard++
+        }
+        return null
+    }
+
+    /** 子树里媒体类节点的面积合计（同一张图可能被多层镜像，调用方按容器面积封顶使用） */
+    private fun mediaAreaOf(root: Snap, children: Map<Int, MutableList<Snap>>): Long {
+        var area = 0L
+        forEachInSubtree(root, children) { s -> if (isMediaClass(s.cls)) area += s.area }
+        return area
+    }
+
+    /**
+     * X 是否落在容器的四个角之一。
+     *
+     * 必须包含**下沿**：真实截图里最常见的形态是「圆圈白 X 贴在弹窗左下角」
+     * （淘宝 12.12 消费券弹窗就是这样），只认上沿会整套漏掉。
+     * 下沿区间收得比上沿紧一点（25% vs 30%），避开底部 tab 栏那种贴边控件。
+     */
     private fun inCorner(n: Snap, container: Snap): Boolean {
         if (container.width <= 0 || container.height <= 0) return false
         val cx = (n.l + n.r) / 2f
         val cy = (n.t + n.b) / 2f
         val relY = (cy - container.t) / container.height.toFloat()
-        if (relY < 0f || relY > CORNER_TOP) return false
+        val inTop = relY >= 0f && relY <= CORNER_TOP
+        val inBottom = relY >= 1f - CORNER_BOTTOM && relY <= 1f
+        if (!inTop && !inBottom) return false
         val relX = (cx - container.l) / container.width.toFloat()
         return relX <= CORNER_SIDE || relX >= 1f - CORNER_SIDE
     }

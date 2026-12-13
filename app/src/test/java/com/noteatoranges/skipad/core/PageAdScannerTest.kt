@@ -3,6 +3,7 @@ package com.noteatoranges.skipad.core
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -159,6 +160,54 @@ class PageAdScannerTest {
                 cls = "android.widget.TextView",
             ),
             n(4, 1, 900, 630, 960, 690, cls = "android.widget.ImageView", clickable = true),
+        )
+        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `圆圈白X 贴在卡片左下角 命中`() {
+        // 真实截图形态：淘宝 12.12 消费券弹窗——红卡片占屏一半，左下角一个圆圈内白 X。
+        // 只认上沿的老判定会整套漏掉这一类。
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            // 卡片：1080x1300（约 54% 屏），贴在下半屏
+            n(1, 0, 0, 900, screenW, 2200, cls = "android.widget.FrameLayout"),
+            n(2, 1, 0, 900, screenW, 1700, text = "消费券待领取", cls = "android.widget.TextView"),
+            n(3, 1, 100, 1750, 980, 1850, text = "点击立即领取", clickable = true),
+            // 左下角圆圈 X：52x52，无文字
+            n(4, 1, 40, 2080, 148, 2188, cls = "android.widget.ImageView", clickable = true),
+        )
+        val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
+        assertNotNull(hit)
+        assertEquals(4, hit!!.index)
+    }
+
+    @Test
+    fun `圆圈X 用乘号字符也算关闭钮`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 90, 700, 990, 1700),
+            n(2, 1, 100, 710, 980, 1600, cls = "android.widget.ImageView"),
+            n(3, 1, 900, 730, 960, 790, text = "×", clickable = true),
+            n(4, 1, 900, 1610, 960, 1670, text = "✕", clickable = true),
+        )
+        val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
+        assertNotNull(hit)
+        // 右下那个「✕」也是合法候选；取面积最小的（两个一样大，先命中的胜出）
+        assertTrue(hit!!.index == 3 || hit.index == 4)
+    }
+
+    @Test
+    fun `底部导航图标 全屏页面 不命中`() {
+        // 没有卡片层的普通页面：根节点是全屏 FrameLayout，底部一排无文字小图标。
+        // 容器上限（88% 屏）与「全屏兜底要求媒体内容」两条共同挡住它。
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 0, 0, screenW, 2000, text = "首页内容", cls = "android.widget.TextView"),
+            n(2, 0, 0, 2200, screenW, 2400, cls = "android.widget.LinearLayout"),
+            n(3, 2, 60, 2250, 180, 2370, cls = "android.widget.ImageView", clickable = true),
+            n(4, 2, 460, 2250, 580, 2370, cls = "android.widget.ImageView", clickable = true),
+            n(5, 2, 860, 2250, 980, 2370, cls = "android.widget.ImageView", clickable = true),
         )
         assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
     }
