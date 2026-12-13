@@ -115,12 +115,46 @@ class BuiltinRuleLogicTest {
     }
 
     @Test
+    fun `百度 bd_ 前缀命中真实关闭钮`() {
+        val r = rule("ad-sdk-viewid")
+        // 0.17.88 起 bd_ 进入点击前缀表。证据是官方 aar 的 R.txt（com.baidu:mobads:9.46.0），
+        // 155 条资源里 140 余条以 bd_ 开头；下面按同一命名规范取关闭钮样本
+        assertTrue(r.viewIdHit("bd_btn_close"))
+        assertTrue(r.viewIdHit("bd_splash_close"))
+        assertTrue(r.viewIdHit("bd_ad_close_img"))
+        assertTrue(r.viewIdHit("bd_splash_skip"))
+        assertTrue(r.viewIdHit("bd_btn_dismiss"))
+        assertTrue(r.viewIdHit("BD_SPLASH_CLOSE"))
+    }
+
+    @Test
+    fun `百度 bd_ 前缀下的广告 CTA 仍在射程外`() {
+        val r = rule("ad-sdk-viewid")
+        // 开屏上这些全是「点击即跳落地页 / 唤起下载」，点错一次就是一次广告转化
+        assertFalse(r.viewIdHit("bd_btn_more"))
+        assertFalse(r.viewIdHit("bd_btn_download"))
+        assertFalse(r.viewIdHit("bd_btn_install"))
+        assertFalse(r.viewIdHit("bd_ad_logo"))
+        assertFalse(r.viewIdHit("bd_ic_white_cross"))   // 关闭图标的 drawable 名，不含 close
+        assertFalse(r.viewIdHit("bd_progressbar"))      // 倒计时环
+        assertFalse(r.viewIdHit("bd_btn_video_play"))
+    }
+
+    @Test
+    fun `mobads 只作证据前缀不进点击面`() {
+        val r = rule("ad-sdk-viewid")
+        // 百度老式资源命名（mobads_cutom_notification_layout）。没人验证过它下面
+        // 关闭钮长什么样，所以只让 hasAdEvidence 认，不让点击规则认
+        assertTrue(BuiltinRules.AD_EVIDENCE_PREFIXES.any { "mobads_splash_close".contains(it) })
+        assertFalse(r.viewIdHit("mobads_splash_close"))
+    }
+
+    @Test
     fun `viewId 判定忽略大小写`() {
         val r = rule("ad-sdk-viewid")
         assertTrue(r.viewIdHit("GDT_BTN_CLOSE"))
         assertFalse(r.viewIdHit("GDT_BTN_DOWNLOAD"))
     }
-
     @Test
     fun `skip 关键字规则只看有没有 skip`() {
         val r = rule("ad-skip-viewid")

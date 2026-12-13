@@ -2,10 +2,72 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.17.88 - 2026-12-13 · 百度 `bd_` 进入点击前缀表
+
+> 上一轮把测试矩阵铺到 30 个场景后留下的两个待决定项之一：`bd_` 只进证据前缀
+> （`AD_EVIDENCE_PREFIXES`），没进点击前缀（`SDK_PREFIXES`），所以 C4 百度开屏、I4 百度插屏
+> 都不命中。本轮把它补进点击表，并把「加了之后会不会点错」用单测 + 真机双证据钉住。
+
+### 改了什么
+
+`core/SkipRule.kt`
+
+- `SDK_PREFIXES` 增加 `"bd_"`。**证据不是猜的**：官方 aar 在 Maven Central
+  （`com.baidu:mobads:9.46.0`，2,558,897 B），包内 `R.txt` 共 155 条资源，其中 140 余条以
+  `bd_` 开头——`bd_ic_white_cross` / `bd_ic_gray_cross` / `bd_bg_splash_noti_bg` /
+  `bd_ic_splash_guide_arrow`，连开屏引导箭头都在里面，`bd_` 就是百度广告 SDK 的资源前缀。
+- `AD_EVIDENCE_PREFIXES` 相应改成 `SDK_PREFIXES + listOf("mobads")`：`bd_` 已在点击表里，
+  这里只剩 `mobads`（百度老式命名 `mobads_cutom_notification_layout`，只作证据、不进点击面）。
+- **关闭语义双条件不动**：`ad-sdk-viewid` 仍要求 id 同时含 `close/skip/dismiss/cancel/关闭/跳过`。
+  `bd_` 下面同样有 CTA（`bd_btn_more` / `bd_btn_download` / `bd_ad_logo`），没有 close 语义就进不来。
+
+`app/src/test/.../BuiltinRuleLogicTest.kt` 新增 3 个用例：
+
+- `bd_*_close` / `bd_splash_close` / `bd_ad_close_img` / `bd_splash_skip` / `bd_btn_dismiss` 命中；
+- `bd_btn_more` / `bd_btn_download` / `bd_btn_install` / `bd_ad_logo` / `bd_ic_white_cross` /
+  `bd_progressbar` / `bd_btn_video_play` 全部拒绝；
+- `mobads_splash_close` 在证据前缀里、但**不在点击面**（把设计意图钉死，防后来人顺手一起加）。
+
+版本号 `159/0.17.87` → **`160/0.17.88`**：这次是覆盖面的实质变更，与已发布 0.17.87 资产内容不同，
+沿用同名会让「哪个包测出什么」失去可比性。
+
+### 局限（写在明处）
+
+百度 9.x 起广告界面改成运行时下发：同一个 aar 的 `libs/` 只有一个 506 KB 的
+`__xadsdk__proxy__final.jar`，`R.txt` 的 id 段没有任何 `bd_*_close`。所以这条前缀**只对老版本
+静态资源命名的界面有效**；9.x 的界面照旧靠文本命中（design.md 第 21 条：360 清理的百度开屏
+按钮在独立窗口里、靠 `win-scan` 文本命中）。加了不损失，也不会让 9.x 多出覆盖。
+
+### 验证
+
+| 项 | 结果 |
+|---|---|
+| `:app:testDebugUnitTest` | ✅ 115 用例 0 失败（新增 3 条） |
+| `:app:lintRelease` | ✅ 零 issue |
+| `:app:assembleRelease` | ✅ 3,166,340 B 自签包 |
+| 真机 C4 百度开屏（`bd_btn_close`） | ✅ `HIT ... 规则=ad-sdk-viewid(viewId)` → `SCENE C4 CLICK OK-CLOSE` |
+| 真机 C9 新增场景（关闭 + CTA + 角标同屏） | ✅ 只点 `OK-CLOSE`，`bd_btn_more` / `bd_ad_logo` 零触发 |
+| 真机 I4 百度插屏（`bd_btn_close`） | ✅ `SCENE I4 CLICK OK-CLOSE` |
+| 回归 C1/C2/C3/C5/C6/C7/C8 | ✅ 全部命中正确目标（C2 走 `ad-sdk-viewid`、C8 走 `splash-common-text`） |
+| 回归 R6 父容器陷阱 / N1–N4 误点陷阱 | ✅ 全部零点击 |
+| 回归 D3 页内弹窗（desc=关闭，无用户规则） | ✅ 零点击（内置规则不跑页内，设计如此） |
+
+### 踩坑（下次跑矩阵必看）
+
+1. **服务重启后 20 秒预热期内不开窗**。`SERVICE_WARMUP_MS` 内 `freshSwitch` 恒为 false，
+   日志只会打 `splash-window ... closed` + `no-match`，看起来像「规则失效」。
+   装完包先等满 20 秒，或看 `wsc ... fresh=false` 判断。
+2. **探针自身会污染日志**：点击关闭后 SceneActivity 跳 `MainActivity`，而那里面有个「跳过」
+   按钮，续窗会再点它两次（`PROBE main skip clicked` ×2，最后 `giveup ... 已补刀2次不记账`）。
+   判定只看 `SCENE <X> CLICK` 那行，`PROBE main ...` 不算结果。
+3. **I4 之前被判「插屏不命中是窗口闸」是错的**：根因是 `bd_` 不在前缀表。同一套冷启动路径下
+   I1–I3（无前缀/通用 id）仍不命中，I4 加前缀后立刻命中——归因从此有据。
+4. 真机矩阵跑批间隔仍要 ≥5 秒（同 App 4 秒冷却），批跑脚本落在 `.temp\bdscan\run-scenes.ps1`。
+
 ## 未发布 - 2026-12-10 · 工具链升级：AGP 9.5.3 / Kotlin 2.5.0 / compileSdk 37
 
-> 只动构建链，不改业务代码。版本号仍停在 **0.17.87 / 159**：本轮产物与 Release 资产功能一致，
-> 下次发版时再 bump versionCode —— 否则同名不同内容会让已发布的资产失去可比性。
+> 只动构建链，不改业务代码。本轮当时把版本号留在 **0.17.87 / 159**（产物与 Release 资产功能一致）；
+> 随后的 0.17.88 已把 versionCode 提到 **160**，这一条保留原记录、不再单独 bump。
 
 | 项 | 升级前 | 升级后 | 依据 |
 |---|---|---|---|

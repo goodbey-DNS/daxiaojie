@@ -146,6 +146,16 @@ object BuiltinRules {
         // - mimo_  迅雷、美图秀秀（mimo_banner_view_close / mimo_interstitial_close_img）
         "bsyad_",
         "mimo_",
+        // 0.17.88 补百度。证据不是猜的：官方 aar 本身在 Maven Central（com.baidu:mobads:9.46.0，
+        // 2,558,897 B），包内 R.txt 的 155 条资源里 140 余条以 bd_ 开头——
+        // bd_ic_white_cross / bd_ic_gray_cross / bd_bg_splash_noti_bg / bd_ic_splash_guide_arrow，
+        // 连开屏引导箭头都在里面，bd_ 就是百度广告 SDK 的资源前缀。
+        // 局限也写在明处：9.x 起广告界面改成运行时下发（同一 aar 的 libs 只有一个 506 KB 的
+        // __xadsdk__proxy__final.jar，R.txt 的 id 段没有 bd_*_close），所以这条前缀只对
+        // 老版本静态资源命名的界面有效；9.x 照旧靠文本命中，加了不损失、也不再增益。
+        // 关闭语义双条件不动：bd_ 下面同样有 CTA（bd_btn_more / bd_btn_download），
+        // 名字里没有 close/skip 就不是退出按钮。
+        "bd_",
     )
 
     /**
@@ -153,10 +163,11 @@ object BuiltinRules {
      *
      * 故意比 [SDK_PREFIXES] 宽：判定越宽，越倾向于「这就是广告」，
      * 统计口径越保守（宁可多记广告，也不把真广告当成过渡页撤掉）。
-     * 百度 mobads 的 `bd_` / `mobads` 加在这里而不加进规则——360 那个按钮靠文本命中，
-     * 往规则里加前缀会扩大点击面，没有验证过的事不做。
+     * `bd_` 0.17.88 起已经在 [SDK_PREFIXES] 里，这里只剩 `mobads`——百度老式资源命名
+     * （mobads_cutom_notification_layout 等），证据判定要认，但没人验证过它下面的关闭钮
+     * 长什么样，所以不进点击面。
      */
-    val AD_EVIDENCE_PREFIXES = SDK_PREFIXES + listOf("bd_", "mobads")
+    val AD_EVIDENCE_PREFIXES = SDK_PREFIXES + listOf("mobads")
 
     fun defaults(): List<SkipRule> = listOf(
         // viewId 带 skip 的基本就是广告 SDK 的跳过按钮本体（穿山甲 tt_splash_skip_btn 等）；
