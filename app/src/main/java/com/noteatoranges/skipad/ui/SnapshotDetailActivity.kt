@@ -225,10 +225,27 @@ class SnapshotDetailActivity : AppCompatActivity() {
      * 广告位置一变就点到别处，识别不到的时候用户自己点一下更快。
      */
     private fun showGenerateDialog(n: SnapshotStore.Node) {
-        val hasText = n.text.isNotEmpty() || n.desc.isNotEmpty()
+        // 分支按“识别特征的稳定度”排：
+        // 1) 真有文字的按钮，问一句匹配词（倒计时文案会变，问他最准）；
+        // 2) 没有文字但有编号（viewId）——包括关闭广告的那个 X，直接按编号，
+        //    不再让他“给无字控件起个名字”，那一步既没用又容易起出泛词；
+        // 3) 没有编号但有说明（contentDescription）——用整句，不缩短：
+        //    “关闭按钮”缩成“关闭”会把同页所有带“关闭”的控件全收进来；
+        // 4) 只剩层级路径，按结构路径记。
         when {
-            hasText -> askText(n)
-            n.vid.isNotEmpty() -> confirm("node", viewId = n.vid)
+            n.text.isNotEmpty() -> askText(n)
+            n.vid.isNotEmpty() -> confirm(
+                "node",
+                viewId = n.vid,
+                zone = zoneOf(n),
+                parentCls = parentClsOf(n),
+            )
+            n.desc.isNotEmpty() -> confirm(
+                "node",
+                textContains = n.desc,
+                zone = zoneOf(n),
+                parentCls = parentClsOf(n),
+            )
             n.path.isNotEmpty() -> confirm(
                 "node",
                 nodePath = n.path,
@@ -238,7 +255,9 @@ class SnapshotDetailActivity : AppCompatActivity() {
                 nodeHDp = (n.h / resources.displayMetrics.density).toInt(),
             )
             else -> Toast.makeText(
-                this, "这个元素既没有文字、没有编号，也没有结构路径，换个元素试试", Toast.LENGTH_LONG,
+                this,
+                "这个元素没有文字、编号和层级信息，点它的外框试试",
+                Toast.LENGTH_LONG,
             ).show()
         }
     }
@@ -248,7 +267,8 @@ class SnapshotDetailActivity : AppCompatActivity() {
      * 原样保存明天变"5 秒后跳过"就失效，所以默认抽出核心词再让用户改。
      */
     private fun askText(n: SnapshotStore.Node) {
-        val raw = n.text.ifEmpty { n.desc }
+        // 只有真有文字的节点才会走到这里；说明（desc）走“按说明”分支，不缩短
+        val raw = n.text
         val input = EditText(this).apply {
             setText(shortenText(raw))
             setSelection(text.length)
@@ -450,7 +470,7 @@ class SnapshotDetailActivity : AppCompatActivity() {
                     it.text.contains(textContains, ignoreCase = true) ||
                         it.desc.contains(textContains, ignoreCase = true)
                 }
-                sb.append("方式：文字里包含「$textContains」\n\n")
+                sb.append("方式：文字或说明里包含「$textContains」\n\n")
                 if (hits.isEmpty()) {
                     sb.append("⚠ 这一帧里没有匹配的文字，规则可能不生效")
                 } else {

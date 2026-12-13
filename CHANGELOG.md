@@ -64,7 +64,7 @@
 - 换钥匙会让已装用户无法覆盖升级（Android 只认签名一致），这把 4096 位钥匙要长期保留。
 
 产出：`dist/daxiaojie-0.17.87-release.apk`，3.02 MB，v2 签名有效、非 debuggable，
-APK SHA-256 `8f7a837d1b24412421bf4de3e9744e7c9e02d7e972d8f5d3382f5435b148df75`。
+APK SHA-256 `ae4b14958bb418723d4991a10c32000bc04f49b108787336c0626b581e9d4b5d`。
 
 ### 权限复核（2026-12-11）
 
@@ -88,6 +88,34 @@ APK SHA-256 `8f7a837d1b24412421bf4de3e9744e7c9e02d7e972d8f5d3382f5435b148df75`�
   `BootReceiver` 的 `exported=true` 无伪造面；`<queries>` 只声明 LAUNCHER / HOME，没有
   `QUERY_ALL_PACKAGES`；`FileProvider` 是 `exported=false` + `grantUriPermissions`；6 个 Activity 只有
   `MainActivity` 导出（launcher 必需）。
+
+### 快照建规则：无文字元素不再要求「起名字」（2026-12-13）
+
+真机上从快照点关闭广告的 X（`ImageView`，没有 text，只有 `contentDescription="关闭按钮"`）时，
+界面弹出「它上面写的哪几个字」并预填「关闭」——用户没字可写，而「关闭」这两个字在淘宝页面上
+一抓一大把，这条规则建出来必然误点。
+
+根因在 `SnapshotDetailActivity.showGenerateDialog`：`hasText` 把 `desc` 也算成了文字，
+于是「有说明、没文字」的节点被推进 `askText()`，再被 `shortenText()` 按 `CORE_WORDS` 缩短——
+「关闭按钮」变「关闭」。后面那条 `viewId` 分支永远轮不到。
+
+改成按「识别特征的稳定度」直接分流：
+
+| 节点有什么 | 现在的流程 |
+|---|---|
+| 真有 `text` | 问匹配词（可缩短），与以前一致 |
+| 有 `viewId`（X 大多属于这类） | 直接按编号建规则，同时带点选位置 zone + 父容器选项 |
+| 只有 `contentDescription` | 用整句匹配（「关闭按钮」，不缩短），带 zone + 父容器选项 |
+| 只有层级路径 | 按结构路径 |
+| 三无 | 提示「点它的外框试试」 |
+
+两个附带效果：
+
+- 「按编号」的规则现在也带 `zone`。`NodeScanner` 第 212 行对 viewId 命中也校验 zone，
+  所以同名编号在页面别处出现时不会被点（代价是弹窗位置变了会漏跳，符合「宁可漏不可错」）。
+- 确认页的预览写「文字或说明里包含」，因为匹配本来就是 `text.contains || desc.contains`。
+
+验证：`testDebugUnitTest` 112 用例通过；`assembleDebug` / `assembleRelease` 编译通过。
 
 ### CI
 
