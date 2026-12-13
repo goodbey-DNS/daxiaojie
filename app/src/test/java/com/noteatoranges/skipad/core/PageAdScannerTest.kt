@@ -104,6 +104,66 @@ class PageAdScannerTest {
     }
 
     @Test
+    fun `纯图弹窗 一个字都没有 也要命中`() {
+        // 真实广告弹窗最常见的形态：整块图 + 右上 X，容器里没有任何文本。
+        // 0.17.89 第一版只会打出「容器含广告词」，这条路从没被验证过。
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 90, 700, 990, 1700),
+            // 图片占卡片 90%，无文字
+            n(2, 1, 100, 710, 980, 1600, cls = "android.widget.ImageView", clickable = true),
+            n(3, 1, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true),
+        )
+        val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
+        assertNotNull(hit)
+        assertEquals(3, hit!!.index)
+    }
+
+    @Test
+    fun `纯图全屏遮罩 左上X 命中`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 0, 0, screenW, screenH),
+            n(2, 1, 0, 0, screenW, screenH, cls = "android.widget.ImageView", clickable = true),
+            n(3, 1, 40, 120, 100, 180, cls = "android.widget.ImageView", clickable = true),
+        )
+        val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
+        assertNotNull(hit)
+        assertEquals(3, hit!!.index)
+    }
+
+    @Test
+    fun `WebView 渲染的广告也算像素内容`() {
+        // 穿山甲/优量汇的插屏大量用 WebView，无障碍树里只有它一个节点
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 90, 600, 990, 1800),
+            n(2, 1, 100, 610, 980, 1700, cls = "android.webkit.WebView"),
+            n(3, 1, 900, 630, 960, 690, cls = "android.widget.ImageView", clickable = true),
+        )
+        val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
+        assertNotNull(hit)
+        assertEquals(3, hit!!.index)
+    }
+
+    @Test
+    fun `图小文字多的业务卡片不命中`() {
+        // 活动页/帮助页：一张小插图 + 一大段说明，不该被当成广告
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 90, 600, 990, 1800),
+            n(2, 1, 120, 620, 480, 900, cls = "android.widget.ImageView"),
+            n(
+                3, 1, 120, 920, 960, 1500,
+                text = "本次更新优化了加载速度，修复了若干已知问题，感谢你的使用。如有疑问请联系客服。",
+                cls = "android.widget.TextView",
+            ),
+            n(4, 1, 900, 630, 960, 690, cls = "android.widget.ImageView", clickable = true),
+        )
+        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
     fun `小气泡 面积不足22pct 即使有广告词也不碰`() {
         val nodes = mutableListOf(
             n(0, -1, 0, 0, screenW, screenH),

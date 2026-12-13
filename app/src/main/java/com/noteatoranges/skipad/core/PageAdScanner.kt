@@ -36,6 +36,12 @@ object PageAdScanner {
     /** 图片占容器面积的比例，达到即视为「广告大图」 */
     const val IMAGE_AREA_RATIO = 0.35f
 
+    /** 纯图弹窗：图像占容器比例（真实广告弹窗最常见的形态） */
+    const val PURE_IMAGE_AREA_RATIO = 0.40f
+
+    /** 纯图弹窗：容器子树里允许出现的可读文字总长度（超过说明是业务弹窗） */
+    const val PURE_IMAGE_MAX_TEXT = 6
+
     /** 广告词：出现在容器里就算有广告迹象 */
     val AD_WORDS = listOf(
         "广告", "推广", "赞助", "广告推广",
@@ -174,12 +180,14 @@ object PageAdScanner {
         screenH: Int,
     ): String? {
         var imageArea = 0L
+        var textLen = 0
         var word: String? = null
         var vid: String? = null
         forEachInSubtree(container, children) { s ->
-            if (word == null) {
-                val t = s.text.ifBlank { s.desc }.trim()
-                if (t.isNotEmpty() && t.length <= 12) {
+            val t = s.text.ifBlank { s.desc }.trim()
+            if (t.isNotEmpty()) {
+                textLen += t.length
+                if (word == null && t.length <= 12) {
                     val w = AD_WORDS.firstOrNull { t.contains(it, ignoreCase = true) }
                     if (w != null) word = t
                 }
@@ -188,17 +196,24 @@ object PageAdScanner {
                 val lower = s.viewId.lowercase()
                 adPrefixes.firstOrNull { lower.contains(it) }?.let { vid = s.viewId }
             }
-            // 图片：类名含 Image 且有尺寸，累计面积
-            if (s.cls.contains("Image", ignoreCase = true) || s.cls.contains("Video", ignoreCase = true)) {
-                imageArea += s.area
-            }
+            if (isMediaClass(s.cls)) imageArea += s.area
         }
         if (word != null) return "容器含广告词「${word.take(10)}」"
         if (vid != null) return "容器内 SDK 控件「${vid.take(40)}」"
         val containerArea = container.area.coerceAtLeast(1L)
-        // 图片面积按容器面积折算；镜像会把同一张图算多次，取 1 倍封顶即可
+        // 纯图弹窗（真实广告最常见的那一类）：一整块图 + 一个 X，一个字都没有。
+        // 0.17.89 第一版只认「图片占 35% 容器」且还要先有文字证据才走到这里，
+        // 真机 P1/P2 打出来的全是「容器含广告词」，等于纯图路径从没被验证过。
+        // 这里把「几乎无文字 + 大块图像」接成一条独立通道。
+        val imagePct = imageArea * 100 / containerArea
+        if (imageArea >= (containerArea * PURE_IMAGE_AREA_RATIO).toLong() &&
+            textLen <= PURE_IMAGE_MAX_TEXT
+        ) {
+            return "纯图弹窗(图占 $imagePct%，文字 $textLen 字)"
+        }
+        // 有文字但图文混排的广告卡片（「立即下载」这类 CTA 常在图片下方）
         if (imageArea >= (containerArea * IMAGE_AREA_RATIO).toLong()) {
-            return "容器内图片占 ${imageArea * 100 / containerArea}%"
+            return "容器内图片占 $imagePct%"
         }
         // 最后一条：容器几乎铺满屏幕、且结构极简（≤ 6 个节点），通常是全屏广告遮罩
         val count = countInSubtree(container, children)
@@ -206,6 +221,24 @@ object PageAdScanner {
             return "全屏遮罩($count 个节点)"
         }
         return null
+    }
+
+    /**
+     * 是不是「像素内容」类节点。
+     *
+     * WebView 必须算进来：穿山甲 / 优量汇的插屏大量用 WebView 渲染，无障碍树里
+     * 只有它一个节点，没有子节点、没有文字——不算它就等于这类广告永远认不出。
+     * 反过来，WebView 里的 X 也读不到（网页内容对无障碍不透明），所以这类只能
+     * 处理「原生 View 画的广告」，WebView 里点不了，见 CHANGELOG 的局限。
+     */
+    private fun isMediaClass(cls: String): Boolean {
+        if (cls.isEmpty()) return false
+        return cls.contains("Image", ignoreCase = true) ||
+            cls.contains("Video", ignoreCase = true) ||
+            cls.contains("WebView", ignoreCase = true) ||
+            cls.contains("SurfaceView", ignoreCase = true) ||
+            cls.contains("TextureView", ignoreCase = true) ||
+            cls.contains("Canvas", ignoreCase = true)
     }
 
     private fun hasDangerWord(container: Snap, children: Map<Int, MutableList<Snap>>): Boolean {
