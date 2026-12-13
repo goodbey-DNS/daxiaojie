@@ -39,7 +39,20 @@
 | `:app:lintRelease` | ✅ 零 issue |
 | `:app:assembleRelease` | ✅ 3,175,812 B，versionCode 161 / 0.17.89 |
 | 探针新增 P1–P4 | P1 居中卡片+CTA+X、P2 全屏遮罩+左上 X、P3 权限框、P4 业务提示框；**2.5 秒后才弹**，避开开屏窗口才能测到这条通道 |
-| 真机 | ❌ **未验证**：设备 70e1e783 在出包后断开；且这台 HyperOS 4 的 `persist.security.adbinstall=1` 让 `adb install` 报 `INSTALL_FAILED_USER_RESTRICTED`，必须手动点确认 |
+| 真机（ac250e7d / Android 15 / 0.17.89） | ✅ P1 `page-ad-hit 容器含广告词「立即下载」`→`OK-CLOSE`；P2 `「全屏广告」`→`OK-CLOSE`；P3 权限框、P4 业务框零点击；回归 C9/C1/C8 仍走内置规则、R6 与 N3 零点击 |
+| 真机（70e1e783 / HyperOS 4） | ❌ 未装：`persist.security.adbinstall=1` 让 `adb install` 报 `INSTALL_FAILED_USER_RESTRICTED` |
+
+### 真机踩到的两个时序坑（都改了代码，记下来）
+
+1. **页内检测会抢在开屏规则前面动手**。冷启动的第一个事件常常是 `CONTENT_CHANGED`，
+   那一刻「刚切到这个 App」的 `WSC` 还没到，`isSplashNow` 仍是 false，当场判定就把
+   开屏广告的 X 当页内弹窗点掉，还顺手占掉 4 秒的同 App 冷却，让内置规则整段失效。
+   实测：C9 场景 `54.097 shown → 54.320` 被 `page-ad-hit` 点掉、`54.500` 才 `hot-open`。
+   改法：**页内检测一律不当场点，排 1.5 秒后执行**；到点时若还在开屏窗口内就
+   `page-ad-defer` 让位。页内弹窗晚 1.5 秒没人察觉，开屏晚 1.5 秒就是整段广告。
+2. **开屏窗口内出现的弹窗，窗口关上后没有事件再触发扫描**。P1 第一次跑完全没反应：
+   弹窗 2.5 秒出现（窗口内，被让位），4 秒窗口关闭后页面静止，一个事件都不来。
+   改法：`exitHotWindow` 末尾补排一次页内检测（同一个 1.5 秒延迟、同样让位）。
 
 ### 已知局限
 

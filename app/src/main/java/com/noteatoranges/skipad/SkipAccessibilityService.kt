@@ -102,6 +102,9 @@ class SkipAccessibilityService : AccessibilityService() {
     private var lastSkipAt = 0L
     private var lastFgPkg: String? = null
 
+    /** 页内广告检测的排程时间戳：同一 App 1.5 秒内只排一次，防止每帧起定时器 */
+    private val pageAdSweepAt = HashMap<String, Long>()
+
     /**
      * 上一次出现在屏幕上的包名，**包含桌面与系统界面**。
      *
@@ -1135,9 +1138,13 @@ class SkipAccessibilityService : AccessibilityService() {
         // 页内广告弹窗（0.17.89）：没有任何文字、只有一个 X 的那一类。
         // 走独立判定（几何 + 上下文），只在窗口外跑，且必须在用户规则之后——
         // 用户明确指过的控件永远优先于几何猜测。
-        if (hit == null && pageAd) {
-            if (tryPageAdClose(pkg, root, now, w, h)) return true
-        }
+        //
+        // 这里**不当场点**，只排一次 1.5 秒后的检查：冷启动的第一个事件常常是
+        // CONTENT_CHANGED，那一刻「刚切到这个 App」的 WSC 还没来、splash 仍是 false，
+        // 当场判定会把开屏广告的 X 当页内弹窗点掉（真机 C9 实测：54.097 显示，
+        // 54.320 就被点了，54.500 才 hot-open）。页内弹窗不差这 1.5 秒，
+        // 开屏差——所以让位给开屏那套更严的闸。
+        if (hit == null && pageAd) schedulePageAdSweep(pkg)
         if (hit == null) {
             traceV("scan $pkg ${cost}ms: $dbg")
             traceMiss(pkg, dbg)
@@ -1400,6 +1407,50 @@ class SkipAccessibilityService : AccessibilityService() {
             }
         }
         traceV("hot-close $pkg scans=$hotScanCount hits=$hotHitCount")
+        // 0.17.89：开屏窗口里出现的页内弹窗（用户刚进 App 就弹的广告卡片）在窗口内
+        // 不会走页内检测（那条通道要求窗口外，避免和开屏规则抢同一批节点），
+        // 窗口一关页面又静止、没有新事件，这张弹窗就会一直留着。
+        // 窗口关闭后补扫一次，每个 App 一轮只补一次。
+        schedulePageAdSweep(pkg)
+    }
+
+    /**
+     * 排一次页内广告检测（延迟执行，不当场点）。
+     *
+     * 延迟的理由：冷启动的第一个无障碍事件常常是 CONTENT_CHANGED，那一刻
+     * 「刚切到这个 App」的 WSC 还没到，`isSplashNow` 仍是 false——当场判定会把
+     * 开屏广告的 X 当成页内弹窗点掉，还顺手把 4 秒的同 App 冷却占掉，让真正该
+     * 处理开屏的内置规则整段失效（真机 C9 实测：54.097 显示，54.320 被 page-ad
+     * 点掉，54.500 才 hot-open）。
+     *
+     * 1.5 秒后 WSC 必然已到，届时：
+     * - 若还在开屏窗口内 → 让位给内置规则，不点；
+     * - 窗口已关 → 正常判定。
+     * 页内弹窗晚 1.5 秒关掉没有人会察觉，开屏晚 1.5 秒就是整整一段广告。
+     *
+     * 同一 App 1.5 秒内只排一次：内容变化事件很密，不去重等于每帧起一个定时器。
+     */
+    private fun schedulePageAdSweep(pkg: String) {
+        if (!EnginePrefs.pageAdAutoClose(this)) return
+        val now0 = SystemClock.elapsedRealtime()
+        if (now0 - (pageAdSweepAt[pkg] ?: 0L) < PAGE_AD_SWEEP_DELAY_MS) return
+        if (pageAdSweepAt.size > 50) pageAdSweepAt.clear()
+        pageAdSweepAt[pkg] = now0
+        mainHandler.postDelayed({
+            if (pkg in blacklist || pkg == packageName) return@postDelayed
+            val root = runCatching { rootInActiveWindow }.getOrNull() ?: return@postDelayed
+            val rp = runCatching { root.packageName?.toString() }.getOrNull() ?: return@postDelayed
+            if (rp != pkg) return@postDelayed
+            val now = SystemClock.elapsedRealtime()
+            if (isBadPage(pkg, now)) return@postDelayed
+            if (isSplashNow(pkg, now)) {
+                // 开屏窗口还开着：这一刻该由内置规则说话，页内检测让位
+                traceV("page-ad-defer $pkg 开屏窗口内")
+                return@postDelayed
+            }
+            val (w, h) = realScreenPx()
+            if (tryPageAdClose(pkg, root, now, w, h)) traceD("page-ad-hit $pkg")
+        }, PAGE_AD_SWEEP_DELAY_MS)
     }
 
     /** 改系统事件合并窗口；服务未连接或系统拒绝时静默跳过 */
@@ -2552,6 +2603,9 @@ class SkipAccessibilityService : AccessibilityService() {
 
         /** 页内广告判定：最多访问多少个节点（含被丢弃的） */
         const val PAGE_AD_MAX_VISIT = 400
+
+        /** 页内广告检测的延迟执行与去重间隔（ms） */
+        const val PAGE_AD_SWEEP_DELAY_MS = 1500L
 
         /**
          * 同包续窗的有效期：点击成功后多久之内，还能因为「同包换页」再开一次窗。
