@@ -117,6 +117,31 @@ APK SHA-256 `ae4b14958bb418723d4991a10c32000bc04f49b108787336c0626b581e9d4b5d`�
 
 验证：`testDebugUnitTest` 112 用例通过；`assembleDebug` / `assembleRelease` 编译通过。
 
+### 诊断增强：规则生成日志 + 正式包保留详细扫描（2026-12-13）
+
+起因：这轮弹窗测试里「规则保存了却不生效」无法定位——release 包在 logcat 里只看到命中，
+看不到拒绝原因；规则到底建成什么样也查不到。
+
+- **`SnapshotDetailActivity` 保存规则时打一行 D 级日志**：
+  `rule-gen app=… id=… vid=… text=… path=… zone=… parent=… action=…`。
+  字段是空的还是写错，一眼能分；正式包也能看。
+- **`NodeScanner.verbose` 固定 true**。原来跟随 `Log.isLoggable(TAG, VERBOSE)`，
+  release 恒为 false。`samples` 本来每次扫描都在收集（不受这个开关控制），
+  打开只多一次字符串拼接，换来的是「引擎诊断」里能看到
+  `scan … texts=[…] reject=…`——知道是哪个闸拦的，而不是只有一个节点数。
+
+实测（release 0.17.87 重装后）：
+
+```
+I DaxiaojieEngine: rule-gen app=com.test.splashprobe id=f6f1f351-… vid=- text=关闭按钮 path=- zone=0.7508,0.2828,0.8492,0.3271 parent=- action=click
+V DaxiaojieEngine: scan com.test.splashprobe 9ms: no-match nodes=7 texts=[如何跳过开屏广告的 5 种方法|…] reject=「【跳过】这个广告居然还能」文本超长(14>10)
+D DaxiaojieEngine: match com.test.splashprobe 1ms: HIT「关闭按钮」120x120 规则=userfree:f6f1f351-…
+```
+
+最后一条是建完规则重开 D1 的结果——探针侧 `SCENE D1 CLICK desc-close-button` 同时出现，
+说明真实 UI 建规则的完整闭环在 release 包上也是通的（之前那次没命中是点错了列表行，
+不是规则或引擎的问题）。
+
 ### CI
 
 `.github/workflows/build.yml` 的平台准备步骤从 `platforms;android-36` 改为 `platforms;android-37.0`

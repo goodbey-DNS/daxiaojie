@@ -5,6 +5,7 @@ import androidx.core.content.edit
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.os.Bundle
+import android.util.Log
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -328,28 +329,36 @@ class SnapshotDetailActivity : AppCompatActivity() {
         parentCls: String? = null,
     ) {
         val save: (String?) -> Unit = { lockedParent ->
-            RuleStore.add(
-                this,
-                rule(
-                    kind,
-                    viewId = viewId,
-                    textContains = textContains,
-                    xRatio = xRatio,
-                    yRatio = yRatio,
-                    anchorVid = anchorVid,
-                    anchorText = anchorText,
-                    dxDp = dxDp,
-                    dyDp = dyDp,
-                    nodePath = nodePath,
-                    nodeWinId = nodeWinId,
-                    nodeCls = nodeCls,
-                    nodeWDp = nodeWDp,
-                    nodeHDp = nodeHDp,
-                    dpX = dpX,
-                    dpY = dpY,
-                    zone = zone,
-                    parentCls = lockedParent,
-                ),
+            val built = rule(
+                kind,
+                viewId = viewId,
+                textContains = textContains,
+                xRatio = xRatio,
+                yRatio = yRatio,
+                anchorVid = anchorVid,
+                anchorText = anchorText,
+                dxDp = dxDp,
+                dyDp = dyDp,
+                nodePath = nodePath,
+                nodeWinId = nodeWinId,
+                nodeCls = nodeCls,
+                nodeWDp = nodeWDp,
+                nodeHDp = nodeHDp,
+                dpX = dpX,
+                dpY = dpY,
+                zone = zone,
+                parentCls = lockedParent,
+            )
+            RuleStore.add(this, built)
+            // 一行 D 级日志：正式包也能从 logcat 看到「到底建成了什么规则」。
+            // 排查「规则保存了却不生效」时先看这一行：字段是空的还是写错了，一眼能分。
+            Log.i(
+                "DaxiaojieEngine",
+                "rule-gen app=${built.app} id=${built.id} vid=${built.viewId ?: "-"} " +
+                    "text=${built.textContains ?: "-"} path=${built.nodePath ?: "-"} " +
+                    "zone=${built.zoneL ?: "-"},${built.zoneT ?: "-"}," +
+                    "${built.zoneR ?: "-"},${built.zoneB ?: "-"} " +
+                    "parent=${built.parentCls ?: "-"} action=${built.action}",
             )
             Toast.makeText(this, R.string.rule_saved, Toast.LENGTH_SHORT).show()
             // 规则列表是按 App 分组的、默认收起。不告诉它该展开哪个组，

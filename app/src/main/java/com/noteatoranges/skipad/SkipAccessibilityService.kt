@@ -1013,7 +1013,11 @@ class SkipAccessibilityService : AccessibilityService() {
             userScannerKey = key
             val nodeRules = RuleStore.nodeRulesAsScannerRules(this, pkg, act)
             userScanner = if (nodeRules.isEmpty()) null else NodeScanner(nodeRules, factsCache).also {
-                it.verbose = Log.isLoggable(TAG, Log.VERBOSE)
+                // 正式包也打开详细诊断：NodeScanner 的 samples 本来就在每次扫描时收集
+                // （不受这个开关控制），关掉只省一次字符串拼接，却让「为什么没跳」
+                // 在引擎诊断页里只剩一个节点数。EngineTrace 是环形缓冲，刷屏的代价
+                // 是历史更快被挤掉，比看不到拒绝原因可接受。
+                it.verbose = true
             }
             userScannerPkg = pkg
         }
@@ -1625,7 +1629,7 @@ class SkipAccessibilityService : AccessibilityService() {
                 )
             }
             kwScanner = if (rules.isEmpty()) null else NodeScanner(rules, factsCache, excludes).also {
-                it.verbose = Log.isLoggable(TAG, Log.VERBOSE)
+                it.verbose = true
             }
             kwPkg = pkg
         }
