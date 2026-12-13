@@ -174,7 +174,18 @@ class NodeScanner(
                         ) {
                             val selfRect = runCatching { f.rect }.getOrNull()
                             val selfVisible = runCatching { f.visible }.getOrDefault(false)
-                            if (selfRect != null && selfVisible && NodeGates.shouldFallbackToSelf(
+                            // 关键前提：**自身必须可点**才允许退回点自身。
+                            //
+                            // 真实广告里常见这种布局：整块广告图（或整屏容器）设成 clickable，
+                            // 用来做「点任意处跳落地页」；「跳过」只是画在上面的一层
+                            // clickable=false 的装饰。此时退回点自身的坐标，触摸命中的
+                            // 仍然是那个可点容器——点了等于打开广告。
+                            //
+                            // 2026-12-13 用探针 R6 复现过：命中「跳过」→ 祖先过大 → 点自身
+                            // → 探针收到的是父容器的点击（打开广告）。这类布局是反跳过的，
+                            // 唯一安全动作是放弃。
+                            if (selfRect != null && selfVisible && f.clickable &&
+                                NodeGates.shouldFallbackToSelf(
                                     rect.width(), rect.height(),
                                     selfRect.width(), selfRect.height(),
                                     screenW, screenH, matched.node.rule.maxAreaRatio,
@@ -183,6 +194,9 @@ class NodeScanner(
                                 target = node
                                 rect = selfRect
                                 fellBack = true
+                            } else if (!f.clickable) {
+                                reject = "「${(text ?: vid)?.take(12)}」祖先过大且自身不可点（点了会打开广告）"
+                                continue
                             }
                         }
                         // 日志用像素尺寸，不用占屏百分比。

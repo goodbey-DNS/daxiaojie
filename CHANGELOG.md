@@ -142,6 +142,43 @@ D DaxiaojieEngine: match com.test.splashprobe 1ms: HIT「关闭按钮」120x120 
 说明真实 UI 建规则的完整闭环在 release 包上也是通的（之前那次没命中是点错了列表行，
 不是规则或引擎的问题）。
 
+### 真实广告形态测试：修复「点跳过反而打开广告」（2026-12-13）
+
+按国内主流 SDK（穿山甲 / 优量汇 / 快手 / 百度 / 华为 / 小米 / TopOn / 自绘）的命名与布局，
+在探针里加了 12 个开屏与插屏场景（C1–C8、I1–I4）。其中 R6 复现了一个真实存在的严重问题：
+
+> 整块广告图（或整屏容器）设成 clickable，用来「点任意处跳落地页」；
+> 「跳过」只是画在上面的一层 clickable=false 的装饰。
+
+旧逻辑在「可点祖先面积超限」时会退回点命中节点自身。但自身不可点，坐标点击会穿透到父容器
+——**用户点跳过，结果是打开广告**。探针实测：`HIT「跳过」规则=splash-common-text(祖先过大→点自身)`
+→ `SCENE R6 CLICK WRONG-PARENT`。
+
+修复：退回点自身的前提加上「自身必须可点」；自身不可点且祖先过大时直接放弃。
+
+```
+scan … reject=「跳过」祖先过大且自身不可点（点了会打开广告）
+```
+
+同一轮 SDK 覆盖实测：
+
+| 场景 | viewId | 结果 |
+|---|---|---|
+| C1 穿山甲 | `tt_splash_skip_btn` | ✅ `ad-skip-viewid` |
+| C2 优量汇 | `gdt_btn_close` | ✅ `ad-sdk-viewid` |
+| C3 快手 | `ksad_skip_view` | ✅ `ad-skip-viewid` |
+| C4 百度 | `bd_btn_close` | ❌ 未命中（`bd_` 不在 `SDK_PREFIXES`） |
+| C5 华为 | `hiad_skip_btn` | ✅ |
+| C6 小米 | `mimo_skip` | ✅ |
+| C7 TopOn | `anythink_close` | ✅ |
+| C8 自绘 | 无 id，只有「跳过」 | ✅ 靠文字 |
+| I1 通用插屏 | `dialog_close` | ❌ 未命中（无 SDK 前缀） |
+| I2 优量汇插屏 | 文字「关闭」 | ❌ 未命中（内置词不含「关闭」） |
+| I3 快手插屏 | `desc=关闭` | ❌ 未命中 |
+| I4 百度插屏 | `bd_btn_close` | ❌ 未命中 |
+
+两个覆盖缺口待决定：百度 `bd_` 前缀、插屏类的「关闭」语义。
+
 ### CI
 
 `.github/workflows/build.yml` 的平台准备步骤从 `platforms;android-36` 改为 `platforms;android-37.0`
