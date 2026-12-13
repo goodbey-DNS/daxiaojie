@@ -57,10 +57,14 @@ object PageAdScanner {
 
     /** 广告词：出现在容器里就算有广告迹象 */
     val AD_WORDS = listOf(
-        "广告", "推广", "赞助", "广告推广",
+        "广告", "推广", "赞助",
         "下载", "立即下载", "立即安装", "安装",
         "查看详情", "了解更多", "点击查看", "立即查看",
         "打开", "领取", "试玩", "去逛逛",
+        // 电商营销弹窗（淘宝消费券这类）：整张卡片没有「广告」二字，
+        // 有的是券、红包、金额、去使用。缺了这组，真机上最常见的一类会判不出。
+        "消费券", "优惠券", "红包", "领券", "去使用", "立即使用",
+        "立即购买", "立即抢购", "抢购", "秒杀", "特惠", "折扣", "补贴", "满减",
     )
 
     /** 危险词：命中即放弃。权限 / 支付 / 账号类弹窗绝不能碰 */
@@ -163,26 +167,30 @@ object PageAdScanner {
             if (own.isNotEmpty() && CLOSE_WORDS.none { own.equals(it, ignoreCase = true) }) continue
             if (own.length > 4) continue
 
-            // 往上找最近的大容器：优先 22%~88% 屏的「卡片层」，
-            // 没有再退到「整屏媒体 / 极简遮罩」。整屏普通页面不作为容器——
-            // 否则页面底部导航那些小图标会被当成 X。
-            val container = nearestContainer(n, nodes, minContainer, maxContainer)
-                ?: fullScreenContainer(n, nodes, fullContainer, children)
-                ?: continue
-
-            // 广告迹象：容器子树里有广告词 / SDK 前缀 viewId / 大面积图片 / 纯图无文字
-            val evidence = evidenceOf(container, children, adPrefixes, screenW, screenH)
-                ?: continue
-            // 危险词一票否决：授权、支付、实名这些弹窗的 X 与广告没有区别
-            if (hasDangerWord(container, children)) continue
+            // 容器候选（按可信度排序）：
+            // 1) X 的祖先里 22%~88% 屏的卡片层（最常见：X 长在卡片里）；
+            // 2) 与 X 几何上紧贴的同级卡片（淘宝消费券弹窗：整个 X 独立浮在卡片
+            //    下沿外侧，和卡片是兄弟节点，靠 parent 链永远找不到容器）；
+            // 3) 整屏媒体 / 极简遮罩兜底。
+            var container: Snap? = null
+            var evidence: String? = null
+            for (c in containerCandidates(n, nodes, minContainer, maxContainer, fullContainer, children)) {
+                if (hasDangerWord(c, children)) continue
+                val ev = evidenceOf(c, children, adPrefixes, screenW, screenH) ?: continue
+                container = c
+                evidence = ev
+                break
+            }
+            val box = container ?: continue
+            val why = evidence ?: continue
 
             cands.add(
                 Cand(
                     index = n.index,
                     area = n.area,
-                    containerIdx = container.index,
-                    evidence = evidence,
-                    corner = inCorner(n, container),
+                    containerIdx = box.index,
+                    evidence = why,
+                    corner = inCorner(n, box),
                     closeSemantic = isCloseSemantic(n),
                 )
             )
@@ -201,6 +209,62 @@ object PageAdScanner {
             if (cur == null || pick.area < cur.area) best = pick
         }
         return best?.let { Hit(it.index, it.evidence) }
+    }
+
+    /**
+     * 给一个候选 X 排出可能的容器，按可信度从高到低。
+     *
+     * 三档的来源各不相同，都是真机/截图撞出来的：
+     * 1. **祖先卡片**：X 长在弹窗里（绝大多数）；
+     * 2. **紧贴的同级卡片**：淘宝那张消费券弹窗——红色卡片和灰圆 X 是兄弟节点，
+     *    X 浮在卡片下沿外侧 20% 卡高的位置。靠 parent 链永远找不到卡片，
+     *    只能按几何关系认；
+     * 3. **整屏层**：整屏一张图 / 极简遮罩。
+     */
+    private fun containerCandidates(
+        n: Snap,
+        nodes: List<Snap>,
+        minArea: Long,
+        maxArea: Long,
+        fullArea: Long,
+        children: Map<Int, MutableList<Snap>>,
+    ): List<Snap> {
+        val out = ArrayList<Snap>(4)
+        nearestContainer(n, nodes, minArea, maxArea)?.let { out.add(it) }
+        if (out.isEmpty()) {
+            // 同级紧贴：面积大的优先（一张卡片比一个角标更可能是弹窗本体）
+            nodes.asSequence()
+                .filter { it.index != n.index && it.visible && it.area in minArea..maxArea }
+                .filter { isAdjacent(n, it) }
+                .sortedByDescending { it.area }
+                .take(2)
+                .forEach { out.add(it) }
+        }
+        if (out.isEmpty()) fullScreenContainer(n, nodes, fullArea, children)?.let { out.add(it) }
+        return out
+    }
+
+    /**
+     * X 是否紧贴在卡片外侧。
+     *
+     * 判据：与卡片相交，或者「横向压在卡片宽度范围内、纵向间隙 ≤ 25% 卡高」，
+     * 或者反过来。25% 是照截图量的——淘宝那个 X 中心离卡片下沿约 20% 卡高。
+     */
+    private fun isAdjacent(x: Snap, c: Snap): Boolean {
+        val cw = c.width
+        val ch = c.height
+        if (cw <= 0 || ch <= 0) return false
+        // 相交（浮在卡片边缘）
+        val ix = minOf(x.r, c.r) - maxOf(x.l, c.l)
+        val iy = minOf(x.b, c.b) - maxOf(x.t, c.t)
+        if (ix > 0 && iy > 0) return true
+        // 横向在卡片范围内（允许两侧各溢出 15% 卡宽）
+        val hOverlap = x.l < c.r + cw * 0.15f && x.r > c.l - cw * 0.15f
+        // 纵向在卡片范围内（允许上下各溢出 15% 卡高）
+        val vOverlap = x.t < c.b + ch * 0.15f && x.b > c.t - ch * 0.15f
+        val gapX = maxOf(0, maxOf(c.l - x.r, x.l - c.r))
+        val gapY = maxOf(0, maxOf(c.t - x.b, x.t - c.b))
+        return (hOverlap && gapY <= ch * 0.25f) || (vOverlap && gapX <= cw * 0.25f)
     }
 
     /** 有没有「这就是关闭钮」的语义：id 含 close/dismiss/skip/cancel，或自身写着 × / 关闭 */

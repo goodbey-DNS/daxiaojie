@@ -257,6 +257,37 @@ class PageAdScannerTest {
     }
 
     @Test
+    fun `X 独立浮在卡片下沿外 与卡片同级 命中`() {
+        // 淘宝消费券弹窗的真实结构：红色卡片和灰圆白 X 是兄弟节点，
+        // X 在卡片下沿外侧约 20% 卡高处，没有被任何卡片包住。
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            // 卡片：760x1090
+            n(1, 0, 140, 640, 900, 1730, cls = "android.widget.FrameLayout"),
+            n(2, 1, 200, 700, 840, 1200, text = "您还有消费券没使用哦", cls = "android.widget.TextView"),
+            n(3, 1, 200, 1250, 840, 1400, text = "消费券待使用", cls = "android.widget.TextView"),
+            n(4, 1, 200, 1560, 840, 1680, text = "去使用", clickable = true),
+            // 独立 X：与卡片同级，贴在卡片下沿外侧约 20% 卡高
+            n(5, 0, 500, 1950, 620, 2070, cls = "android.widget.ImageView", clickable = true),
+        )
+        val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
+        assertNotNull(hit)
+        assertEquals(5, hit!!.index)
+    }
+
+    @Test
+    fun `离卡片太远的小图标 不命中`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 140, 640, 900, 1200),
+            n(2, 1, 200, 700, 840, 1100, text = "消费券待领取", cls = "android.widget.TextView"),
+            // 卡片下沿 1200，这个图标在屏幕最上方，相距远超 25% 卡高
+            n(3, 0, 900, 100, 1010, 210, cls = "android.widget.ImageView", clickable = true),
+        )
+        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
     fun `尺寸过大的按钮不当成X`() {
         val nodes = mutableListOf(
             n(0, -1, 0, 0, screenW, screenH),
