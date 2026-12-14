@@ -497,5 +497,41 @@ class PageAdScannerTest {
     fun `空树与非法尺寸返回空`() {
         assertNull(PageAdScanner.findClose(emptyList(), screenW, screenH, prefixes))
         assertNull(PageAdScanner.findClose(listOf(n(0, -1, 0, 0, 0, 0)), 0, 0, prefixes))
+        assertNull(PageAdScanner.bannerProbe(emptyList(), screenW, screenH))
+        assertNull(PageAdScanner.bannerProbe(listOf(n(0, -1, 0, 0, 0, 0)), 0, 0))
+    }
+
+    /**
+     * 中屏满宽红包条（京东首页真实形态的等比缩小）：探针必须报出
+     * 「cands=1 但 atEdge=false」——这条横幅不进位置闸，是已知的不关。
+     */
+    @Test
+    fun `中屏满宽红包条 探针报出候选数与位置`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            // 满宽矮条：1080x137 ≈ 5.7% 屏高，中心在 24% 高处
+            n(1, 0, 0, 500, screenW, 637, cls = "android.widget.LinearLayout"),
+            n(2, 1, 20, 520, 420, 617, text = "惊喜无门槛红包"),
+            n(3, 1, 760, 530, 1040, 610, text = "去使用", clickable = true),
+            // 右端 60x60 的 ✕，近似方形、可点、无文字
+            n(4, 1, 990, 540, 1050, 600, cls = "android.widget.FrameLayout", clickable = true),
+        )
+        val probe = PageAdScanner.bannerProbe(nodes, screenW, screenH)
+        assertNotNull(probe)
+        assertTrue(probe!!.contains("cands=1"))
+        assertTrue(probe.contains("atEdge=false"))
+        // 位置闸不放行：这条横幅现状是「不关」
+        assertNull(PageAdScanner.findBannerClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `没有满宽矮条的干净页面 探针返回空`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 40, 300, 1040, 1200, cls = "android.widget.RecyclerView"),
+            n(2, 1, 60, 320, 1020, 700, text = "商品标题", clickable = true),
+            n(3, 1, 60, 720, 1020, 1100, text = "商品标题二", clickable = true),
+        )
+        assertNull(PageAdScanner.bannerProbe(nodes, screenW, screenH))
     }
 }

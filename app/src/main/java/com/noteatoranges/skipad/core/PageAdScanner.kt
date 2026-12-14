@@ -420,6 +420,57 @@ object PageAdScanner {
         return null
     }
 
+    /**
+     * 诊断用：满宽矮条被位置闸挡掉时，给出一行现场描述（只读，不判定）。
+     *
+     * 起因（0.17.98）：京东首页「¥9.36 惊喜无门槛红包 去使用」红色横幅，
+     * 满宽 1220×137，中心在屏幕 28% 高处——不进 `findBannerClose` 的
+     * 「贴顶/贴底 20%」闸，而那条路静默返回 null，日志里一个字都没有，
+     * 只能靠人肉猜「是没扫到还是判掉了」。现在每次扫完把这条横幅的几何、
+     * 命中的广告词、以及条内「近似方形可点小控件」的个数写一行。
+     *
+     * `cands` 是关键信息：0 说明 ✕ 根本不在无障碍树里（图片渲染），
+     * ≥1 才谈得上要不要放宽位置闸。
+     */
+    fun bannerProbe(nodes: List<Snap>, screenW: Int, screenH: Int): String? {
+        if (nodes.isEmpty() || screenW <= 0 || screenH <= 0) return null
+        val children = HashMap<Int, MutableList<Snap>>()
+        for (n in nodes) {
+            if (n.parent >= 0) children.getOrPut(n.parent) { ArrayList() }.add(n)
+        }
+        val minW = screenW * 0.85f
+        val minH = screenH * 0.022f
+        val maxH = screenH * 0.12f
+        val shortSide = minOf(screenW, screenH).toFloat()
+        val minSide = (shortSide * 0.03f).toInt()
+        val maxSide = (shortSide * 0.10f).toInt()
+        for (c in nodes) {
+            if (!c.visible) continue
+            if (c.width < minW) continue
+            if (c.height < minH || c.height > maxH) continue
+            val word = adWordIn(c, children) ?: continue
+            var cands = 0
+            var closeSem = 0
+            var withText = 0
+            forEachInSubtree(c, children) { s ->
+                if (!s.clickable || !s.visible) return@forEachInSubtree
+                if (s.width < minSide || s.height < minSide) return@forEachInSubtree
+                if (s.width > maxSide || s.height > maxSide) return@forEachInSubtree
+                val aspect = s.width.toFloat() / s.height
+                if (aspect !in MIN_ASPECT..MAX_ASPECT) return@forEachInSubtree
+                if (isNotCloseTarget(s)) return@forEachInSubtree
+                cands++
+                if (isCloseSemantic(s)) closeSem++
+                if ((s.text.ifBlank { s.desc }).trim().isNotEmpty()) withText++
+            }
+            val cy = (c.t + c.b) / 2f / screenH * 100f
+            val atEdge = cy >= 80f || cy <= 20f
+            return "strip w=${c.width} h=${c.height} cy=${cy.toInt()}% word=$word " +
+                "cands=$cands closeSem=$closeSem withText=$withText atEdge=$atEdge"
+        }
+        return null
+    }
+
     /** 容器子树里第一个命中的广告词 */
     private fun adWordIn(root: Snap, children: Map<Int, MutableList<Snap>>): String? {
         var found: String? = null
