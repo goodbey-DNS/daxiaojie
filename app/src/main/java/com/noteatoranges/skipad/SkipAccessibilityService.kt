@@ -1260,21 +1260,40 @@ class SkipAccessibilityService : AccessibilityService() {
         val nodeByIndex = HashMap<Int, AccessibilityNodeInfo>(160)
         flattenForPageAd(root, snaps, nodeByIndex)
         if (snaps.size < 3) return false
+        // 横幅通道优先：满宽矮条（淘宝消费券横幅 4.3% 屏高）永远进不了弹窗的
+        // 22% 容器门槛，必须在弹窗判定之前单独试一次。
+        val banner = PageAdScanner.findBannerClose(snaps, w, h, BuiltinRules.AD_EVIDENCE_PREFIXES)
+        if (banner != null) {
+            val bn = nodeByIndex[banner.index]
+            if (bn != null && firePageAd(pkg, root, bn, now, banner.reason, "banner")) return true
+        }
         val hit = PageAdScanner.findClose(snaps, w, h, BuiltinRules.AD_EVIDENCE_PREFIXES)
             ?: return false
         val node = nodeByIndex[hit.index] ?: return false
+        return firePageAd(pkg, root, node, now, hit.reason, "page-ad")
+    }
+
+    /** 页内 / 横幅通道共用的落点：冷却 → 落盘诊断树 → 点击 → 记账 */
+    private fun firePageAd(
+        pkg: String,
+        root: AccessibilityNodeInfo,
+        node: AccessibilityNodeInfo,
+        now: Long,
+        reason: String,
+        tag: String,
+    ): Boolean {
         val rule = BuiltinRules.PAGE_AD_RULE
         if (!gate("$pkg|${rule.id}", rule.cooldownMs, rule.maxCount, now)) return false
-        dumpTree(root, pkg, "page-ad")
+        dumpTree(root, pkg, tag)
         if (!clickNodeOnce(node)) {
-            traceD("page-ad-fail $pkg ${hit.reason}")
+            traceD("$tag-fail $pkg $reason")
             return false
         }
         // 不走开屏那套收手逻辑：这里没有热窗口，也不该关掉开屏窗口状态
         lastSkipPkg = pkg
         lastSkipAt = now
-        traceD("page-ad-hit $pkg ${hit.reason}")
-        runCatching { StatsStore.logEvent(this, "页内广告已关 $pkg（${hit.reason}）") }
+        traceD("$tag-hit $pkg $reason")
+        runCatching { StatsStore.logEvent(this, "$tag 已关 $pkg（$reason）") }
         return true
     }
 

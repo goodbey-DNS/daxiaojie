@@ -346,6 +346,94 @@ object PageAdScanner {
         return (n.text.ifBlank { n.desc }).trim().isNotEmpty()
     }
 
+    /**
+     * 横幅广告的关闭钮（0.17.97）。
+     *
+     * 与弹窗通道分开的原因：横幅是「满宽 + 矮条」，面积只有屏幕 3%~8%，
+     * 永远进不了弹窗的 22% 容器门槛。真机实测（淘宝首页「3张共186元消费券待使用」
+     * 横幅，1220x117 = 4.3% 屏）里，它的 ✕ 是一个 91x91、可点、宽高比 1.0 的
+     * FrameLayout，**节点完全可读**，只是被容器门槛挡住。
+     *
+     * 判据（全部满足）：
+     * 1. 容器宽 ≥ 85% 屏、高 2.2%~12% 屏，且贴屏幕底/顶 20%；
+     * 2. 容器内有营销词（消费券 / 红包 / 去使用 …）；
+     * 3. 没有危险词（登录/权限/支付…）；
+     * 4. 容器内「近似方形、可点、3%~10% 短边、无文字或关闭词」的候选只有一个。
+     *    多个时必须有 close 语义，否则不动——横幅里常同时有 CTA 和 ✕。
+     */
+    fun findBannerClose(
+        nodes: List<Snap>,
+        screenW: Int,
+        screenH: Int,
+        adPrefixes: List<String>,
+    ): Hit? {
+        if (nodes.isEmpty() || screenW <= 0 || screenH <= 0) return null
+        val children = HashMap<Int, MutableList<Snap>>()
+        for (n in nodes) {
+            if (n.parent >= 0) children.getOrPut(n.parent) { ArrayList() }.add(n)
+        }
+        val minW = screenW * 0.85f
+        val minH = screenH * 0.022f
+        val maxH = screenH * 0.12f
+        val shortSide = minOf(screenW, screenH).toFloat()
+        val minSide = (shortSide * 0.03f).toInt()
+        val maxSide = (shortSide * 0.10f).toInt()
+
+        for (c in nodes) {
+            if (!c.visible) continue
+            if (c.width < minW) continue
+            if (c.height < minH || c.height > maxH) continue
+            val cy = (c.t + c.b) / 2f
+            val atEdge = cy >= screenH * 0.80f || cy <= screenH * 0.20f
+            if (!atEdge) continue
+            if (hasDangerWord(c, children)) continue
+            if (hasPageControl(c, children)) continue
+            val word = adWordIn(c, children) ?: continue
+
+            // 候选：近似方形的小可点节点（CTA 是长条，形状上过不来）
+            val cands = ArrayList<Snap>(4)
+            forEachInSubtree(c, children) { s ->
+                if (!s.clickable || !s.visible) return@forEachInSubtree
+                if (s.width < minSide || s.height < minSide) return@forEachInSubtree
+                if (s.width > maxSide || s.height > maxSide) return@forEachInSubtree
+                val aspect = s.width.toFloat() / s.height
+                if (aspect !in MIN_ASPECT..MAX_ASPECT) return@forEachInSubtree
+                if (isNotCloseTarget(s)) return@forEachInSubtree
+                val own = (s.text.ifBlank { s.desc }).trim()
+                val okOwn = own.length <= 4 &&
+                    (own.isEmpty() || CLOSE_WORDS.any { own.equals(it, ignoreCase = true) })
+                // 图标字体的「✕」在无障碍里常是私用区乱码（实测淘宝是「뉜」）：
+                // 无 id、无 desc 时也允许，前提是同屏只有一个这种方形小按钮。
+                if (!okOwn && s.viewId.isEmpty() && s.desc.isEmpty()) {
+                    cands.add(s)
+                    return@forEachInSubtree
+                }
+                if (okOwn) cands.add(s)
+            }
+            val pick = when {
+                cands.isEmpty() -> null
+                cands.size == 1 -> cands[0]
+                else -> cands.firstOrNull { isCloseSemantic(it) }
+            } ?: continue
+            return Hit(pick.index, "横幅含广告词「${word.take(10)}」")
+        }
+        return null
+    }
+
+    /** 容器子树里第一个命中的广告词 */
+    private fun adWordIn(root: Snap, children: Map<Int, MutableList<Snap>>): String? {
+        var found: String? = null
+        forEachInSubtree(root, children) { s ->
+            if (found == null) {
+                val t = s.text.ifBlank { s.desc }.trim()
+                if (t.isNotEmpty()) {
+                    AD_WORDS.firstOrNull { t.contains(it, ignoreCase = true) }?.let { found = it }
+                }
+            }
+        }
+        return found
+    }
+
     /** 沿 parent 链找第一个落在「卡片层」面积区间里的祖先（不含自身） */
     private fun nearestContainer(
         n: Snap,

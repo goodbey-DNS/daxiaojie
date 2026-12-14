@@ -328,6 +328,61 @@ class PageAdScannerTest {
     }
 
     @Test
+    fun `淘宝底部消费券横幅 右侧X 命中`() {
+        // 真机结构（0.17.96 实测，1220x2712 设备）：满宽 117 高横幅，
+        // 「3张共186元消费券待使用」+ 去使用(172x78) + ✕(91x91, 宽高比 1.0)
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            // 横幅容器：满宽 117 高，贴底
+            n(1, 0, 0, 2300, screenW, 2417, cls = "android.widget.FrameLayout", clickable = true),
+            n(2, 1, 26, 2300, 855, 2417, cls = "android.widget.LinearLayout"),
+            n(3, 2, 149, 2330, 600, 2386, text = "3张共186元消费券待使用", cls = "android.view.View"),
+            // CTA：长条，宽高比 2.2
+            n(4, 1, 954, 2320, 1126, 2398, text = "去使用", clickable = true),
+            // ✕：近似方形
+            n(5, 1, 1026, 2322, 1117, 2413, cls = "android.widget.FrameLayout", clickable = true),
+        )
+        val hit = PageAdScanner.findBannerClose(nodes, screenW, screenH, prefixes)
+        assertNotNull(hit)
+        assertEquals(5, hit!!.index)
+    }
+
+    @Test
+    fun `顶部网络异常提示条 没有营销词 不命中`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 0, 60, screenW, 200, cls = "android.widget.FrameLayout", clickable = true),
+            n(2, 1, 30, 90, 800, 170, text = "网络异常，请检查网络设置", cls = "android.widget.TextView"),
+            n(3, 1, 960, 90, 1050, 180, cls = "android.widget.ImageView", clickable = true),
+        )
+        assertNull(PageAdScanner.findBannerClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `登录引导横幅 危险词否决`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 0, 2300, screenW, 2417, cls = "android.widget.FrameLayout", clickable = true),
+            n(2, 1, 30, 2330, 700, 2390, text = "登录后查看更多精彩", cls = "android.widget.TextView"),
+            n(3, 1, 1026, 2322, 1117, 2413, cls = "android.widget.FrameLayout", clickable = true),
+        )
+        assertNull(PageAdScanner.findBannerClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `横幅里有两个方形按钮 没close语义就不动`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 0, 2300, screenW, 2417, cls = "android.widget.FrameLayout", clickable = true),
+            n(2, 1, 30, 2330, 700, 2390, text = "消费券待使用", cls = "android.widget.TextView"),
+            // 两个近似方形、无文字、无 id 的可点节点
+            n(3, 1, 900, 2320, 990, 2410, cls = "android.widget.ImageView", clickable = true),
+            n(4, 1, 1000, 2320, 1090, 2410, cls = "android.widget.ImageView", clickable = true),
+        )
+        assertNull(PageAdScanner.findBannerClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
     fun `小气泡 面积不足22pct 即使有广告词也不碰`() {
         val nodes = mutableListOf(
             n(0, -1, 0, 0, screenW, screenH),
