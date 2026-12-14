@@ -2,6 +2,65 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.0 - 2026-12-15 · 内置「跳过」文本规则加主界面闸：页内跳过关键字不点
+
+### 用户要求（2026-12-15）
+
+> 开屏跳过的规则不能误碰页内跳过的关键字。
+
+### 破口在哪
+
+开屏窗口是**按时间**算的：切到 App 起 4 秒（`SPLASH_WINDOW_MS`），只有真的点掉过一次
+才提前关。这 4 秒里 App 完全可能已经进到首页 / 引导页 / 列表页——那些页面上照样有
+「跳过」两个字（引导页的「跳过」、视频页的「跳过片头」、列表标题里的「跳过」）。
+`kwSc` 在 `splash == true` 时无条件跑，命中就点。
+
+0.17.99 加的「页内通道见跳过就让位」只管页内通道（`PageAdScanner`），
+**管不到**开屏这条内置词表通道——用户这句话正好点在剩下的半个口子上。
+
+### 改了什么
+
+`NodeGates.looksLikeMainPage(nodeCount, classNames)`（纯函数，可单测）+ 服务层
+`inAppPage(root)` 采样，命中内置文本规则时先过这道闸：
+
+```kotlin
+if (kwHit != null && isSplashTextRule(kwHit.second.id) && inAppPage(root)) {
+    traceD("splash-text-in-app $pkg 规则=${kwHit.second.id} 页面像主界面，不点")
+    dbg = "reject=splash-text-in-app 规则=${kwHit.second.id}"
+} else {
+    hit = kwHit
+}
+```
+
+判据（任一即判「像主界面」）：
+
+| 闸 | 条件 | 依据 |
+|---|---|---|
+| 节点数 | 前 60 个节点内数到 > 40 | 与 USERFREE_MAINSCREEN_NODES 同阈值；开屏页个位数，主界面几十上百 |
+| 滚动容器 | RecyclerView / ListView / ScrollView / ViewPager | 开屏是整屏一张图，没有列表 |
+| 输入框 | EditText / SearchView / AutoCompleteTextView | 开屏不会让你打字 |
+
+只管两族规则：`splash-common-text`、`splash-countdown-*`。
+`ad-skip-viewid` / `ad-sdk-viewid` 这类 **viewId 规则不放这道闸**——`tt_splash_skip_btn`
+这种名字本身就是强证据，不靠猜。
+
+### 影响面
+
+- 开屏页（S1/C1 等：3~10 个节点、无滚动容器）判定不变，照常命中
+- 主界面/列表页/引导页上的「跳过」文字：4 秒窗口内不再被点
+- 漏跳代价：如果某 SDK 的开屏页带滚动容器或节点 > 40，它的文本规则会被挡住（viewId 规则仍生效）
+- 单测 169 → **175 条 0 失败**（NodeGatesTest 新增 6 条：开屏页不判主界面 / 超阈值 /
+  正好等于阈值 / 滚动容器 / 输入框 / 类名大小写与包前缀）
+- lintRelease 零 issue；APK 3,184,240 B
+
+### 待办（手机 07:30 关机，没装上去）
+
+- 0.18.0 未装机，真机回归待手机开机
+- 探针新增场景 **N5**（`SplashProbe/SceneActivity.java`）：可滚动列表 + 右上「跳过」可点文字，
+  点了会打 `WRONG-APP-SKIP`。已重新打包 `app-debug.apk`（917,038 B）
+- 开机后：装 Skip 0.18.0 + 新探针，跑 N5（期望 `splash-text-in-app`、零点击）、
+  S1（期望仍 `splash-common-text` 命中）、C1（期望 `ad-skip-viewid` 命中）
+
 ## 0.17.99 - 2026-12-14 · 开屏「跳过」与页内「圆圈 ✕」显式分开
 
 ### 用户提的规则（原话意思）

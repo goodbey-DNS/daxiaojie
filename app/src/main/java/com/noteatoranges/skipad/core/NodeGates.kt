@@ -100,4 +100,34 @@ object NodeGates {
             wanted.any { c.contains(it) }
         }
     }
+
+    /**
+     * 「这一页是不是 App 主界面 / 业务页」——内置「跳过」文本规则只在开屏页生效（0.18.0）。
+     *
+     * 起因（用户 2026-12-15）：「开屏跳过的规则不能误碰页内跳过的关键字」。
+     * 开屏窗口是**按时间算的**（切到 App 起 4 秒），这 4 秒里 App 可能已经进到首页/引导页，
+     * 首页里恰好有「跳过」两个字的入口就会被内置词表当成开屏按钮点掉。
+     * 节点数 40 是这里用过的老阈值（USERFREE_MAINSCREEN_NODES）：开屏页只有几个节点，
+     * 主界面动辄上百。滚动容器 / 输入框是第二重证据——开屏是整屏一张图，没有列表，
+     * 也不会让你打字。
+     *
+     * 命中任意一条即判「像主界面」，此时**放弃文本规则**（viewId 规则不受此闸——
+     * `tt_splash_skip_btn` 这种名字本身就是强证据）。
+     */
+    fun looksLikeMainPage(nodeCount: Int, classNames: List<String>): Boolean {
+        if (nodeCount > MAIN_PAGE_NODES) return true
+        return classNames.any { cls ->
+            val c = cls.lowercase(java.util.Locale.ROOT)
+            MAIN_PAGE_CLASS_HINTS.any { c.contains(it) }
+        }
+    }
+
+    /** 与 [USERFREE_MAINSCREEN_NODES] 同值：开屏页个位数节点，主界面几十上百 */
+    const val MAIN_PAGE_NODES = 40
+
+    /** 主界面/业务页的标志性控件类名片段（小写比较） */
+    val MAIN_PAGE_CLASS_HINTS = listOf(
+        "recyclerview", "listview", "scrollview", "viewpager",
+        "edittext", "searchview", "autocompletetextview",
+    )
 }

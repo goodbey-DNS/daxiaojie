@@ -25,6 +25,7 @@ import com.noteatoranges.skipad.core.ClickPerformer
 import com.noteatoranges.skipad.core.CornerSkipFinder
 import com.noteatoranges.skipad.core.EngineTrace
 import com.noteatoranges.skipad.core.NodeFactsCache
+import com.noteatoranges.skipad.core.NodeGates
 import com.noteatoranges.skipad.core.NodeScanner
 import com.noteatoranges.skipad.core.PageAdScanner
 import com.noteatoranges.skipad.core.PlainActTracker
@@ -1063,8 +1064,19 @@ class SkipAccessibilityService : AccessibilityService() {
         var hit = userSc?.findSkipTarget(root, w, h)
         var dbg = userSc?.lastDebug
         if (hit == null && kwSc != null) {
-            hit = kwSc.findSkipTarget(root, w, h)
+            val kwHit = kwSc.findSkipTarget(root, w, h)
             dbg = kwSc.lastDebug
+            // 0.18.0：内置「跳过」文本规则只在开屏页生效。开屏窗口是 4 秒的时间窗，
+            // 这 4 秒里 App 可能已经进到首页/引导页——页面上照样有「跳过」两个字，
+            // 那不是开屏按钮（用户 2026-12-15 明确要求不能碰页内跳过关键字）。
+            // 判「像主界面」用节点数 + 滚动/输入控件，命中即放弃文本规则；
+            // viewId 规则（tt_splash_skip_btn 这类）是强证据，不走这道闸。
+            if (kwHit != null && isSplashTextRule(kwHit.second.id) && inAppPage(root)) {
+                traceD("splash-text-in-app $pkg 规则=${kwHit.second.id} 页面像主界面，不点")
+                dbg = "reject=splash-text-in-app 规则=${kwHit.second.id}"
+            } else {
+                hit = kwHit
+            }
         }
 
         // 同包的其它窗口（0.17.37）：广告 SDK 把关闭钮放进独立窗口 / Dialog / 悬浮窗时，
@@ -1958,7 +1970,37 @@ class SkipAccessibilityService : AccessibilityService() {
         return n
     }
 
+    /** 内置「跳过」文本规则（受「不能碰页内跳过关键字」这条约束管的只有这两族） */
+    private fun isSplashTextRule(id: String): Boolean =
+        id == "splash-common-text" || id.startsWith("splash-countdown")
+
+    /**
+     * 这一页像不像 App 主界面/业务页（0.18.0）。
+     *
+     * 只数前 60 个节点：开屏页个位数，主界面第一批子节点就几十个，
+     * 数到 60 还没有定论时就按「像主界面」处理（宁可漏跳）。
+     * 判据本身在 [NodeGates.looksLikeMainPage]，这里只负责采类名。
+     */
+    private fun inAppPage(root: AccessibilityNodeInfo?): Boolean {
+        root ?: return false
+        var n = 0
+        val classes = ArrayList<String>(48)
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty() && n <= PAGE_SHAPE_MAX_NODES) {
+            val cur = queue.removeFirst()
+            n++
+            runCatching { cur.className?.toString() }.getOrNull()?.let { if (it.isNotEmpty()) classes.add(it) }
+            val c = runCatching { cur.childCount }.getOrDefault(0)
+            for (i in 0 until minOf(c, 20)) {
+                runCatching { cur.getChild(i) }.getOrNull()?.let { queue.add(it) }
+            }
+        }
+        return NodeGates.looksLikeMainPage(n, classes)
+    }
+
     private fun hasAdEvidence(root: AccessibilityNodeInfo?, hit: AccessibilityNodeInfo): Boolean {
+
         var cur: AccessibilityNodeInfo? = hit
         var depth = 0
         while (cur != null && depth < 4) {
@@ -2787,6 +2829,9 @@ class SkipAccessibilityService : AccessibilityService() {
          * 即使命中也不点。开屏页通常只有几十个节点。
          */
         const val USERFREE_MAINSCREEN_NODES = 40
+
+        /** 判「像主界面」时最多数多少个节点（0.18.0，数到即止，宁可当主界面） */
+        const val PAGE_SHAPE_MAX_NODES = 60
 
         /**
          * 「内容变化兜底」打开开屏窗的最小间隔。

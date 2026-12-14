@@ -204,4 +204,62 @@ class NodeGatesTest {
             ),
         )
     }
+
+    // —— 主界面 / 业务页判定（0.18.0，内置「跳过」文本规则的负向闸） ——
+
+    @Test
+    fun `开屏页 个位数节点 只有图与按钮 不算主界面`() {
+        assertFalse(
+            NodeGates.looksLikeMainPage(
+                5,
+                listOf("android.widget.FrameLayout", "android.widget.ImageView", "android.widget.Button"),
+            ),
+        )
+    }
+
+    @Test
+    fun `节点数超过阈值 算主界面`() {
+        assertTrue(NodeGates.looksLikeMainPage(NodeGates.MAIN_PAGE_NODES + 1, listOf("android.widget.FrameLayout")))
+    }
+
+    @Test
+    fun `节点数正好等于阈值 不因数量判主界面`() {
+        assertFalse(NodeGates.looksLikeMainPage(NodeGates.MAIN_PAGE_NODES, listOf("android.widget.FrameLayout")))
+    }
+
+    @Test
+    fun `页面里有滚动容器 即使节点少也算主界面`() {
+        assertTrue(
+            NodeGates.looksLikeMainPage(
+                8,
+                listOf("android.widget.FrameLayout", "androidx.recyclerview.widget.RecyclerView"),
+            ),
+        )
+        assertTrue(
+            NodeGates.looksLikeMainPage(
+                6,
+                listOf("android.widget.ScrollView", "android.widget.LinearLayout"),
+            ),
+        )
+    }
+
+    @Test
+    fun `页面里有输入框 算主界面`() {
+        assertTrue(
+            NodeGates.looksLikeMainPage(
+                10,
+                listOf("android.widget.FrameLayout", "android.widget.EditText"),
+            ),
+        )
+    }
+
+    @Test
+    fun `类名大小写与包前缀不影响判定`() {
+        assertTrue(
+            NodeGates.looksLikeMainPage(
+                12,
+                listOf("android.widget.FrameLayout", "androidx.viewpager.widget.ViewPager"),
+            ),
+        )
+    }
 }
