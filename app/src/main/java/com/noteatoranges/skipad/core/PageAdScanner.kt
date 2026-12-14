@@ -52,19 +52,41 @@ object PageAdScanner {
     /** 纯图弹窗：图像占容器比例（真实广告弹窗最常见的形态） */
     const val PURE_IMAGE_AREA_RATIO = 0.40f
 
-    /** 纯图弹窗：容器子树里允许出现的可读文字总长度（超过说明是业务弹窗） */
-    const val PURE_IMAGE_MAX_TEXT = 6
+    /**
+     * 纯图弹窗：容器内**除候选 X 自身外**允许出现的可读文字长度。
+     *
+     * 0 表示严格「一个字都没有」。0.17.93 从 6 收紧到 0 并排除 X 自身：
+     * 活动页 banner 是「大图 + 4 个字跨店满减」，按 6 个字算就成了纯图广告。
+     * 真实纯图广告弹窗里，X 之外确实没有可读文字。
+     */
+    const val PURE_IMAGE_MAX_TEXT = 0
 
-    /** 广告词：出现在容器里就算有广告迹象 */
+    /**
+     * 广告词：出现在容器里才算有广告迹象（0.17.93 精简）。
+     *
+     * 删掉的全是「正常页面到处都是」的词：查看详情 / 点击查看 / 打开 / 安装 /
+     * 满减 / 折扣 / 补贴 / 抢购 / 秒杀 / 特惠 / 领券。结构级误杀模拟（12 个正常
+     * 页面）里，订单页、搜索列表页、活动页正是被这几个词判成广告的。
+     * 留下的都是「正常页面不会整块出现」的强营销词。
+     */
     val AD_WORDS = listOf(
         "广告", "推广", "赞助",
-        "下载", "立即下载", "立即安装", "安装",
-        "查看详情", "了解更多", "点击查看", "立即查看",
-        "打开", "领取", "试玩", "去逛逛",
-        // 电商营销弹窗（淘宝消费券这类）：整张卡片没有「广告」二字，
-        // 有的是券、红包、金额、去使用。缺了这组，真机上最常见的一类会判不出。
-        "消费券", "优惠券", "红包", "领券", "去使用", "立即使用",
-        "立即购买", "立即抢购", "抢购", "秒杀", "特惠", "折扣", "补贴", "满减",
+        "下载", "立即下载", "立即安装",
+        "立即购买", "立即领取", "立即使用", "点击领取", "领取",
+        "消费券", "优惠券", "红包", "去使用",
+        "了解更多", "试玩", "去逛逛",
+    )
+
+    /**
+     * 这些语义的小图标不是关闭钮：分享、收藏、更多、评论、点赞、购物车、菜单、设置。
+     *
+     * 它们与广告的 X 在结构上无法区分（都小、都可点、常常没有文字），只能靠
+     * text/desc/viewId 里的语义排除；命中的直接跳过，宁可漏一个真 X。
+     */
+    val NOT_CLOSE_HINTS = listOf(
+        "share", "favorite", "collect", "more", "menu", "comment",
+        "like", "cart", "setting", "search", "back", "forward", "refresh",
+        "分享", "收藏", "更多", "评论", "点赞", "购物车", "菜单", "设置", "搜索",
     )
 
     /** 危险词：命中即放弃。权限 / 支付 / 账号类弹窗绝不能碰 */
@@ -157,15 +179,22 @@ object PageAdScanner {
         )
 
         val cands = ArrayList<Cand>(8)
-        for (n in nodes) {
-            if (!n.visible || !n.clickable) continue
-            if (n.width < minSide || n.height < minSide) continue
-            if (n.width > maxSide || n.height > maxSide) continue
-            // 自身文字：空、或者只是「关闭 / X」这类短词才算候选。
-            // 「确定 / 取消 / 我知道了」这种是业务按钮，尺寸再小也不碰。
-            val own = (n.text.ifBlank { n.desc }).trim()
-            if (own.isNotEmpty() && CLOSE_WORDS.none { own.equals(it, ignoreCase = true) }) continue
-            if (own.length > 4) continue
+        // 第一遍只挑「形态上像 X」的节点：可点、尺寸合规、自身无文字或只有关闭词。
+        // 这批节点的文字**不算页面内容**——「×」这种符号出现在容器里，不该把
+        // 「纯图弹窗」判成「有文字的页面」。所以后面算证据时整批排除。
+        val shapeOk = nodes.filter { n ->
+            n.visible && n.clickable &&
+                n.width >= minSide && n.height >= minSide &&
+                n.width <= maxSide && n.height <= maxSide &&
+                run {
+                    val own = (n.text.ifBlank { n.desc }).trim()
+                    own.length <= 4 && (own.isEmpty() || CLOSE_WORDS.any { own.equals(it, ignoreCase = true) })
+                }
+        }
+        val shapeSet = shapeOk.mapTo(HashSet()) { it.index }
+        for (n in shapeOk) {
+            // 分享 / 收藏 / 更多 / 菜单这类业务图标：结构上和 X 完全同形，只能按语义排
+            if (isNotCloseTarget(n)) continue
 
             // 容器候选（按可信度排序）：
             // 1) X 的祖先里 22%~88% 屏的卡片层（最常见：X 长在卡片里）；
@@ -176,7 +205,7 @@ object PageAdScanner {
             var evidence: String? = null
             for (c in containerCandidates(n, nodes, minContainer, maxContainer, fullContainer, children)) {
                 if (hasDangerWord(c, children)) continue
-                val ev = evidenceOf(c, children, adPrefixes, screenW, screenH) ?: continue
+                val ev = evidenceOf(c, children, adPrefixes, screenW, screenH, shapeSet) ?: continue
                 container = c
                 evidence = ev
                 break
@@ -295,11 +324,11 @@ object PageAdScanner {
     }
 
     /**
-     * 没有卡片层时的兜底：整屏一张图 / 极简遮罩。
+     * 没有卡片层时的兜底：整屏一张图。
      *
-     * 只认「本身就是媒体节点」或「子树里有 ≥ 40% 面积的媒体节点」的全屏容器。
-     * 普通页面根节点（FrameLayout + 几十个控件）不算——那是底部导航误点的来源；
-     * 贴底的小气泡也不算，它子树里根本没有图片。
+     * 只认 `Image` 类的全屏容器，或子树里 Image 面积 ≥ 40% 的全屏容器。
+     * WebView（浏览器）、SurfaceView/TextureView（视频、直播）都不算——
+     * 那是「页面本体 + 一排工具栏图标」，正是误杀模拟里挂掉的三个场景。
      */
     private fun fullScreenContainer(
         n: Snap,
@@ -312,8 +341,8 @@ object PageAdScanner {
         while (cur >= 0 && guard < 24) {
             val p = nodes.getOrNull(cur) ?: return null
             if (p.visible && p.area >= fullArea) {
-                if (isMediaClass(p.cls)) return p
-                if (mediaAreaOf(p, children) >= (p.area * PURE_IMAGE_AREA_RATIO).toLong()) return p
+                if (isImageClass(p.cls)) return p
+                if (imageAreaOf(p, children) >= (p.area * PURE_IMAGE_AREA_RATIO).toLong()) return p
                 return null
             }
             cur = p.parent
@@ -322,10 +351,10 @@ object PageAdScanner {
         return null
     }
 
-    /** 子树里媒体类节点的面积合计（同一张图可能被多层镜像，调用方按容器面积封顶使用） */
-    private fun mediaAreaOf(root: Snap, children: Map<Int, MutableList<Snap>>): Long {
+    /** 子树里 Image 类节点的面积合计 */
+    private fun imageAreaOf(root: Snap, children: Map<Int, MutableList<Snap>>): Long {
         var area = 0L
-        forEachInSubtree(root, children) { s -> if (isMediaClass(s.cls)) area += s.area }
+        forEachInSubtree(root, children) { s -> if (isImageClass(s.cls)) area += s.area }
         return area
     }
 
@@ -348,19 +377,22 @@ object PageAdScanner {
         return relX <= CORNER_SIDE || relX >= 1f - CORNER_SIDE
     }
 
-    /** 容器子树里的广告迹象；返回一句人能看懂的依据，没有就 null */
+    /** 容器子树里的广告迹象；返回一句人能看懂的依据，没有就 null。{@code exclude} 里的节点不计文字量。 */
     private fun evidenceOf(
         container: Snap,
         children: Map<Int, MutableList<Snap>>,
         adPrefixes: List<String>,
         screenW: Int,
         screenH: Int,
+        exclude: Set<Int>,
     ): String? {
         var imageArea = 0L
+        var webArea = 0L
         var textLen = 0
         var word: String? = null
         var vid: String? = null
         forEachInSubtree(container, children) { s ->
+            if (s.index in exclude) return@forEachInSubtree
             val t = s.text.ifBlank { s.desc }.trim()
             if (t.isNotEmpty()) {
                 textLen += t.length
@@ -373,49 +405,51 @@ object PageAdScanner {
                 val lower = s.viewId.lowercase()
                 adPrefixes.firstOrNull { lower.contains(it) }?.let { vid = s.viewId }
             }
-            if (isMediaClass(s.cls)) imageArea += s.area
+            if (isImageClass(s.cls)) imageArea += s.area
+            else if (s.cls.contains("WebView", ignoreCase = true)) webArea += s.area
         }
         if (word != null) return "容器含广告词「${word.take(10)}」"
         if (vid != null) return "容器内 SDK 控件「${vid.take(40)}」"
         val containerArea = container.area.coerceAtLeast(1L)
         // 纯图弹窗（真实广告最常见的那一类）：一整块图 + 一个 X，一个字都没有。
-        // 0.17.89 第一版只认「图片占 35% 容器」且还要先有文字证据才走到这里，
-        // 真机 P1/P2 打出来的全是「容器含广告词」，等于纯图路径从没被验证过。
-        // 这里把「几乎无文字 + 大块图像」接成一条独立通道。
-        val imagePct = imageArea * 100 / containerArea
+        // 注意 0.17.93 起「图片面积大」**不再单独算证据**——结构级误杀模拟里，
+        // 商品详情、信息流、视频页全是「大图 + 小图标」被判成广告的。
+        // 现在只认「图 + 几乎无文字」这一种组合。
         if (imageArea >= (containerArea * PURE_IMAGE_AREA_RATIO).toLong() &&
             textLen <= PURE_IMAGE_MAX_TEXT
         ) {
-            return "纯图弹窗(图占 $imagePct%，文字 $textLen 字)"
+            return "纯图弹窗(图占 ${imageArea * 100 / containerArea}%，文字 $textLen 字)"
         }
-        // 有文字但图文混排的广告卡片（「立即下载」这类 CTA 常在图片下方）
-        if (imageArea >= (containerArea * IMAGE_AREA_RATIO).toLong()) {
-            return "容器内图片占 $imagePct%"
+        // 卡片层里的 WebView（穿山甲/优量汇插屏常这么渲染）。整屏 WebView 不认：
+        // 那是浏览器页面，里面必然还有工具栏。
+        val isFullScreen = container.area >= screenW.toLong() * screenH.toLong() * FULL_CONTAINER_AREA
+        if (!isFullScreen && webArea >= (containerArea * PURE_IMAGE_AREA_RATIO).toLong() &&
+            textLen <= PURE_IMAGE_MAX_TEXT
+        ) {
+            return "WebView 弹窗(占 ${webArea * 100 / containerArea}%，文字 $textLen 字)"
         }
         // 最后一条：容器几乎铺满屏幕、且结构极简（≤ 6 个节点），通常是全屏广告遮罩
         val count = countInSubtree(container, children)
-        if (container.area >= screenW.toLong() * screenH.toLong() * 0.92 && count <= 6) {
+        if (isFullScreen && count <= 6) {
             return "全屏遮罩($count 个节点)"
         }
         return null
     }
 
     /**
-     * 是不是「像素内容」类节点。
+     * 图片类节点。
      *
-     * WebView 必须算进来：穿山甲 / 优量汇的插屏大量用 WebView 渲染，无障碍树里
-     * 只有它一个节点，没有子节点、没有文字——不算它就等于这类广告永远认不出。
-     * 反过来，WebView 里的 X 也读不到（网页内容对无障碍不透明），所以这类只能
-     * 处理「原生 View 画的广告」，WebView 里点不了，见 CHANGELOG 的局限。
+     * 0.17.93 起只认 `Image`：`Video` / `SurfaceView` / `TextureView` 是视频播放页与
+     * 直播页的本体，`WebView` 是浏览器本体，把它们算成「广告大图」等于见谁点谁。
+     * 视频广告 / WebView 广告请走卡片层那条路（容器 22%~88% 屏）。
      */
-    private fun isMediaClass(cls: String): Boolean {
-        if (cls.isEmpty()) return false
-        return cls.contains("Image", ignoreCase = true) ||
-            cls.contains("Video", ignoreCase = true) ||
-            cls.contains("WebView", ignoreCase = true) ||
-            cls.contains("SurfaceView", ignoreCase = true) ||
-            cls.contains("TextureView", ignoreCase = true) ||
-            cls.contains("Canvas", ignoreCase = true)
+    private fun isImageClass(cls: String): Boolean =
+        cls.isNotEmpty() && cls.contains("Image", ignoreCase = true)
+
+    /** 候选是不是「分享 / 收藏 / 更多」这类业务图标——结构上和 X 分不出来，只能按语义排 */
+    private fun isNotCloseTarget(n: Snap): Boolean {
+        val hay = "${n.viewId} ${n.text} ${n.desc}".lowercase()
+        return NOT_CLOSE_HINTS.any { hay.contains(it) }
     }
 
     private fun hasDangerWord(container: Snap, children: Map<Int, MutableList<Snap>>): Boolean {

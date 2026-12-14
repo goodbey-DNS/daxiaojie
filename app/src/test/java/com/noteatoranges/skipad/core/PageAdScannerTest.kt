@@ -347,7 +347,7 @@ class PageAdScannerTest {
         val nodes = mutableListOf(
             n(0, -1, 0, 0, screenW, screenH),
             n(1, 0, 90, 700, 990, 1700),
-            n(2, 1, 150, 760, 930, 1600, text = "查看详情", clickable = true),
+            n(2, 1, 150, 760, 930, 1600, text = "立即下载", clickable = true),
             n(3, 1, 860, 720, 970, 800, text = "关闭", clickable = true),
         )
         val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
