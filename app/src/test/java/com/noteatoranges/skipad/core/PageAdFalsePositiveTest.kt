@@ -216,6 +216,26 @@ class PageAdFalsePositiveTest {
     }
 
     @Test
+    fun `淘宝首页 顶部搜索框加红包签到图标行 点不动`() {
+        // 真机实测（2026-12-14 20:35，ac250e7d / 0.17.95）：淘宝首页顶部区域含「红包签到」
+        // （AD_WORDS 命中「红包」），整块被判成广告容器，点了无文字小图标，弹出商品浮层。
+        // 修法：容器里有 EditText/SearchView/RecyclerView 或业务词（搜索/签到/购物车…）→ 放弃。
+        val nodes = mutableListOf(
+            root(),
+            // 首页顶部：1220x1100，含搜索框与图标行
+            n(1, 0, 0, 0, screenW, 1600, cls = "android.widget.LinearLayout"),
+            n(2, 1, 30, 180, 1100, 320, cls = "android.widget.EditText", clickable = true),
+            n(3, 1, 1120, 200, 1200, 300, cls = "android.widget.ImageView", clickable = true),
+            // 功能图标行：淘宝闪购 / 淘宝秒杀 / 红包签到 …
+            n(4, 1, 60, 400, 260, 620, text = "淘宝闪购", clickable = true),
+            n(5, 1, 380, 400, 580, 620, text = "红包签到", clickable = true),
+            // 一个无文字的小图标（相机/拍立淘）
+            n(6, 1, 900, 380, 990, 470, cls = "android.widget.ImageView", clickable = true),
+        )
+        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
     fun `已知误杀 商品详情 立即购买加图区 右上是个无语义小图标`() {
         val nodes = mutableListOf(
             root(),

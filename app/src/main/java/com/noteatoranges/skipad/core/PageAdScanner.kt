@@ -107,6 +107,11 @@ object PageAdScanner {
         "实名", "身份证", "登录", "注册", "密码", "验证码",
         "隐私", "用户协议", "服务协议", "位置信息", "通讯录",
         "相机", "麦克风", "相册", "通知权限",
+        // 业务页面特征（0.17.96，真机实测换来的）：淘宝首页顶部区域含「红包签到」
+        // （AD_WORDS 的「红包」命中），把整个首页顶部判成广告容器，点出了商品浮层。
+        // 这些词只出现在「页面」，不会出现在广告弹窗里。
+        "搜索", "购物车", "我的淘宝", "签到", "拍立淘", "领淘券",
+        "淘宝秒杀", "淘宝闪购", "直播",
     )
 
     /** 关闭类短词：X 自身带这些文字时不扣分 */
@@ -224,6 +229,7 @@ object PageAdScanner {
             var evidence: String? = null
             for (c in containerCandidates(n, nodes, minContainer, maxContainer, fullContainer, children)) {
                 if (hasDangerWord(c, children)) continue
+                if (hasPageControl(c, children)) continue
                 // 列表类容器直接放弃（0.17.95，真机实测换来的）：
                 // 小米商店首页「红果免费短剧」卡片文案里有「免费无广告看热门短剧」，
                 // 「广告」二字让整个列表区域成了「广告容器」，点开的是它的落地页
@@ -501,6 +507,28 @@ object PageAdScanner {
         val kids = children[container.index] ?: return false
         val big = kids.count { it.visible && it.area >= (container.area * 0.12).toLong() }
         return big >= 3
+    }
+
+    /**
+     * 容器里有没有「页面级」控件：输入框、搜索框。
+     *
+     * 广告弹窗里不会有 EditText / SearchView；有这两个的容器一定是页面区域
+     * （淘宝首页顶部就是「搜索框 + 功能图标」）。0.17.96 加这刀，比词表更硬。
+     */
+    private fun hasPageControl(container: Snap, children: Map<Int, MutableList<Snap>>): Boolean {
+        var hit = false
+        forEachInSubtree(container, children) { s ->
+            if (!hit) {
+                val c = s.cls
+                if (c.contains("EditText", ignoreCase = true) ||
+                    c.contains("SearchView", ignoreCase = true) ||
+                    c.contains("RecyclerView", ignoreCase = true)
+                ) {
+                    hit = true
+                }
+            }
+        }
+        return hit
     }
 
     private fun hasDangerWord(container: Snap, children: Map<Int, MutableList<Snap>>): Boolean {
