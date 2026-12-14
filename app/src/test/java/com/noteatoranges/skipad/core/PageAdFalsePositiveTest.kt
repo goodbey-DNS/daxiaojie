@@ -190,6 +190,32 @@ class PageAdFalsePositiveTest {
     // 有语义的同一结构见上面 12 条，全部通过。
 
     @Test
+    fun `商店首页列表 卡片文案带广告二字 点不动`() {
+        // 真机实测（2026-12-14 20:16，ac250e7d）：小米商店首页「红果免费短剧」卡片写着
+        // 「免费无广告看热门短剧」，整个列表区域被判成广告容器，点开了落地页
+        // （com.xiaomi.market/.ui.FloatWebActivity）。列表类容器必须放弃。
+        val nodes = mutableListOf(
+            root(),
+            // 列表区域：1080x1900，挂着多张卡片
+            n(1, 0, 0, 300, screenW, 2200, cls = "android.widget.LinearLayout"),
+            n(2, 1, 0, 320, screenW, 700, cls = "android.widget.FrameLayout"),
+            n(3, 2, 40, 340, 260, 680, cls = "android.widget.ImageView"),
+            n(4, 2, 300, 360, 900, 430, text = "红果免费短剧", cls = "android.widget.TextView"),
+            n(5, 2, 300, 450, 1000, 520, text = "免费无广告看热门短剧", cls = "android.widget.TextView"),
+            n(6, 2, 960, 480, 1060, 560, cls = "android.widget.ImageView", clickable = true),
+            // 第二张卡
+            n(7, 1, 0, 720, screenW, 1100, cls = "android.widget.FrameLayout"),
+            n(8, 7, 40, 740, 260, 1080, cls = "android.widget.ImageView"),
+            n(9, 7, 300, 780, 1000, 900, text = "快手极速版", cls = "android.widget.TextView"),
+            // 第三张卡
+            n(10, 1, 0, 1120, screenW, 1500, cls = "android.widget.FrameLayout"),
+            n(11, 10, 40, 1140, 260, 1480, cls = "android.widget.ImageView"),
+            n(12, 10, 300, 1180, 1000, 1300, text = "小红书", cls = "android.widget.TextView"),
+        )
+        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
     fun `已知误杀 商品详情 立即购买加图区 右上是个无语义小图标`() {
         val nodes = mutableListOf(
             root(),

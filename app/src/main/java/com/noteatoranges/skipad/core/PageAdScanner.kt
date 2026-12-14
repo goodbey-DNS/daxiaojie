@@ -224,6 +224,11 @@ object PageAdScanner {
             var evidence: String? = null
             for (c in containerCandidates(n, nodes, minContainer, maxContainer, fullContainer, children)) {
                 if (hasDangerWord(c, children)) continue
+                // 列表类容器直接放弃（0.17.95，真机实测换来的）：
+                // 小米商店首页「红果免费短剧」卡片文案里有「免费无广告看热门短剧」，
+                // 「广告」二字让整个列表区域成了「广告容器」，点开的是它的落地页
+                // （FloatWebActivity）。卡片列表不是弹窗，这一条挡的就是它。
+                if (isListLike(c, children)) continue
                 val ev = evidenceOf(c, children, adPrefixes, screenW, screenH, shapeSet) ?: continue
                 container = c
                 evidence = ev
@@ -482,6 +487,20 @@ object PageAdScanner {
     private fun isNotCloseTarget(n: Snap): Boolean {
         val hay = "${n.viewId} ${n.text} ${n.desc}".lowercase()
         return NOT_CLOSE_HINTS.any { hay.contains(it) }
+    }
+
+    /**
+     * 容器是不是列表页：直接子节点里有 ≥ 3 个占容器 12% 以上的卡片。
+     *
+     * 弹窗只有一层卡片（图、文字、按钮各一个，达到 12% 的通常只有图），
+     * 列表页的容器会挂着一排商品卡。0.17.95 实测：小米商店首页列表里
+     * 「免费无广告看热门短剧」的「广告」二字把整个列表判成广告容器，
+     * 点开的是第三方落地页。
+     */
+    private fun isListLike(container: Snap, children: Map<Int, MutableList<Snap>>): Boolean {
+        val kids = children[container.index] ?: return false
+        val big = kids.count { it.visible && it.area >= (container.area * 0.12).toLong() }
+        return big >= 3
     }
 
     private fun hasDangerWord(container: Snap, children: Map<Int, MutableList<Snap>>): Boolean {
