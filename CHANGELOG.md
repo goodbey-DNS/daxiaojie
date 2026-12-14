@@ -53,13 +53,20 @@ if (kwHit != null && isSplashTextRule(kwHit.second.id) && inAppPage(root)) {
   正好等于阈值 / 滚动容器 / 输入框 / 类名大小写与包前缀）
 - lintRelease 零 issue；APK 3,184,240 B
 
-### 待办（手机 07:30 关机，没装上去）
+### 真机验证（2026-12-15 07:45，0.18.0 / 172 已装机）
 
-- 0.18.0 未装机，真机回归待手机开机
-- 探针新增场景 **N5**（`SplashProbe/SceneActivity.java`）：可滚动列表 + 右上「跳过」可点文字，
-  点了会打 `WRONG-APP-SKIP`。已重新打包 `app-debug.apk`（917,038 B）
-- 开机后：装 Skip 0.18.0 + 新探针，跑 N5（期望 `splash-text-in-app`、零点击）、
-  S1（期望仍 `splash-common-text` 命中）、C1（期望 `ad-skip-viewid` 命中）
+装了 Skip 0.18.0 + 新探针（含 N5），按场景跑：
+
+| 场景 | 日志 | 结论 |
+|---|---|---|
+| **N5** 可滚动列表 + 右上「跳过」可点文字 | 反复 `splash-text-in-app … 规则=splash-common-text 页面像主界面，不点`，`hot-close scans=30 hits=0`，**无 `WRONG-APP-SKIP`** | ✅ 页内跳过文字不再被开屏规则点 |
+| S1 纯文字「跳过」（无滚动容器、个位数节点） | `HIT「跳过」264x132 规则=splash-common-text` → `SCENE S1 CLICK skip-text-button` | ✅ 开屏文字跳过照常 |
+| C1 穿山甲开屏（tt_splash_skip_btn） | `规则=ad-skip-viewid` → `SCENE C1 CLICK OK-SKIP` | ✅ viewId 规则不受闸影响 |
+| P1 页内广告卡片 | `page-ad-hit 容器含广告词「立即下载」` → `OK-CLOSE` | ✅ 页内照常关 |
+| P3 权限框 | 只 `page-ad-defer`，无 hit、无点击 | ✅ 不碰 |
+
+探针 N5 场景源码：`SplashProbe/SceneActivity.java`（`buildN5`），可点「跳过」点了会打
+`WRONG-APP-SKIP`——本轮该标记一次都没出现。
 
 ## 0.17.99 - 2026-12-14 · 开屏「跳过」与页内「圆圈 ✕」显式分开
 
