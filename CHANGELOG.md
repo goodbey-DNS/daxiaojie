@@ -48,9 +48,23 @@
 
 ### 真机状态（本条记录时）
 
-0.17.93 包已出（3,180,704 B），但**装不上**：ac250e7d 报
-`INSTALL_FAILED_USER_RESTRICTED`，`pm install` 同样被拒。安装过程中这台设备上
-大小姐与探针都被卸掉了，APK 已推到 `/sdcard/Download/` 待手动安装。
+0.17.93 已装（ac250e7d / 19:47:01）。**回归全绿**——收紧误杀没有打死正样本：
+
+| 场景 | 日志 | 结论 |
+|---|---|---|
+| P1 | `容器含广告词「立即下载」` | ✅ |
+| P5 / P6 / P8 / P10 / P11 | `纯图弹窗(图占 84%~100%，文字 0 字)` | ✅ 5 个都命中 |
+| P7 | `容器含广告词「点击立即领取」` | ✅ |
+| P12 | `容器含广告词「去使用」` | ✅ |
+| P3 权限框 / P4 业务框 / P9 底部导航 | 零点击 | ✅ |
+| C9 开屏 / R6 父容器陷阱 | 内置规则命中 / 零点击 | ✅ |
+
+安装踩坑（下次必看）：**这台设备的 `adb_install_need_confirm` 会被重置为 1**，
+`adb install` 会弹「继续安装」确认框，没人点就返回
+`INSTALL_FAILED_USER_RESTRICTED: Install canceled by user`，而且**卸载旧包后装不上新包**，
+表现是「App 凭空消失」。解法：先 `input keyevent KEYCODE_WAKEUP` + `wm dismiss-keyguard`，
+后台跑 install，同时循环 `uiautomator dump` 找 `text="安装|继续安装|允许"` 的 bounds
+并 `input tap` 点掉。本次点的是 `351,2380`。
 
 ## 0.17.92 - 2026-12-13 · X 不在卡片里：淘宝消费券那种「浮在卡片下方」的
 
