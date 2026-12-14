@@ -41,6 +41,17 @@ object PageAdScanner {
     const val MIN_TARGET_SIDE = 0.025f
     const val MAX_TARGET_SIDE = 0.16f
 
+    /**
+     * 宽高比区间：**圆圈 ✕ 的核心特征**。
+     *
+     * 0.17.94 之前只限「宽、高各自 ≤ 16% 短边」，等于把「150×50 的关闭长条按钮」
+     * 「30×100 的竖排图标」也算成 X——它们和圆圈 ✕ 在尺寸上完全一样合规。
+     * 真实圆圈 ✕ 是无障碍树里唯一能测的形状特征：包围盒近似正方形。
+     * 0.70~1.43 容纳内切圆、圆角方形与轻微像素误差；明显长条的排除。
+     */
+    const val MIN_ASPECT = 0.70f
+    const val MAX_ASPECT = 1.43f
+
     /** X 在容器内的「角部」范围：上沿/下沿 30%、左右各 30% */
     const val CORNER_TOP = 0.30f
     const val CORNER_BOTTOM = 0.25f
@@ -101,8 +112,10 @@ object PageAdScanner {
     /** 关闭类短词：X 自身带这些文字时不扣分 */
     val CLOSE_WORDS = listOf(
         "关闭", "关闭广告", "跳过", "跳过广告",
-        // 圆圈里那个 X 在各种 App 里的实现：全角乘号、数学乘号、重影 X、粗体 X
-        "×", "✕", "✖", "╳", "✗", "✘", "⨯",
+        // 圆圈里那个 X 在各种 App 里的实现：全角乘号、数学乘号、重影 X、粗体 X、
+        // emoji ✖️ / ❌、CJK 表意字 㐅、N 元乘号 ⨉、全角 Ｘ
+        "×", "✕", "✖", "╳", "✗", "✘", "⨯", "⨉", "㐅", "Ｘ",
+        "✖️", "❌", "❎",
         "X", "x", "close", "dismiss",
     )
 
@@ -176,6 +189,7 @@ object PageAdScanner {
             val evidence: String,
             val corner: Boolean,
             val closeSemantic: Boolean,
+            val aspect: Float,
         )
 
         val cands = ArrayList<Cand>(8)
@@ -186,6 +200,11 @@ object PageAdScanner {
             n.visible && n.clickable &&
                 n.width >= minSide && n.height >= minSide &&
                 n.width <= maxSide && n.height <= maxSide &&
+                run {
+                    // 圆圈 ✕ 的包围盒近似正方形；长条按钮、竖排图标在这里被排除
+                    val aspect = n.width.toFloat() / n.height
+                    aspect in MIN_ASPECT..MAX_ASPECT
+                } &&
                 run {
                     val own = (n.text.ifBlank { n.desc }).trim()
                     own.length <= 4 && (own.isEmpty() || CLOSE_WORDS.any { own.equals(it, ignoreCase = true) })
@@ -221,18 +240,31 @@ object PageAdScanner {
                     evidence = why,
                     corner = inCorner(n, box),
                     closeSemantic = isCloseSemantic(n),
+                    aspect = n.width.toFloat() / n.height,
                 )
             )
         }
         if (cands.isEmpty()) return null
 
-        // 同一个弹窗里：只有一个候选就是它（CTA 有文字、早被上面的文字闸筛掉了）；
-        // 有多个时，先看有没有 close 语义的 id/文字，再看是否贴角，都没有就不点。
+        // 同一个弹窗里有多个候选时，按可信度挑：
+        // 1. close 语义（id 含 close/dismiss/skip，或自身写着 ×/关闭）——最强；
+        // 2. 包围盒最接近 1:1——圆圈 ✕ 的形状特征，比位置更可靠（位置不固定）；
+        // 3. 贴角——最后的参考。
+        // 单候选直接认（CTA 有文字、早被文字闸筛掉了）。
         var best: Cand? = null
         for ((_, list) in cands.groupBy { it.containerIdx }) {
             val pick = when {
                 list.size == 1 -> list[0]
-                else -> list.firstOrNull { it.closeSemantic } ?: list.firstOrNull { it.corner }
+                else -> {
+                    // 先按「离 1:1 多远」排序，形状接近的算一组（0.05 容差），
+                    // 组内再按贴角挑——形状是硬特征，位置只是同形状时的小参考。
+                    val sorted = list.sortedBy { kotlin.math.abs(1f - it.aspect) }
+                    val bestDev = kotlin.math.abs(1f - sorted.first().aspect)
+                    val tie = sorted.filter { kotlin.math.abs(kotlin.math.abs(1f - it.aspect) - bestDev) < 0.05f }
+                    list.firstOrNull { it.closeSemantic }
+                        ?: tie.firstOrNull { it.corner }
+                        ?: sorted.first()
+                }
             } ?: continue
             val cur = best
             if (cur == null || pick.area < cur.area) best = pick

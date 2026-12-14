@@ -245,6 +245,89 @@ class PageAdScannerTest {
     }
 
     @Test
+    fun `圆圈内一个X 44x44 命中`() {
+        // 截图里的主流形态：圆圈底 + 一个 ✕，包围盒近似正方形
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 0, 900, screenW, 2200),
+            n(2, 1, 0, 900, screenW, 1700, text = "消费券待使用", cls = "android.widget.TextView"),
+            n(3, 1, 100, 1750, 980, 1850, text = "去使用", clickable = true),
+            n(4, 1, 40, 2080, 148, 2188, cls = "android.widget.ImageView", clickable = true),
+        )
+        val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
+        assertNotNull(hit)
+        assertEquals(4, hit!!.index)
+    }
+
+    @Test
+    fun `长条关闭按钮 一眼不是圆圈 不命中`() {
+        // 150x50（ratio 3.0）：尺寸都在区间内，但形状是横条，不是圆圈 ✕
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 0, 900, screenW, 2200),
+            n(2, 1, 0, 900, screenW, 1700, text = "消费券待使用", cls = "android.widget.TextView"),
+            n(3, 1, 460, 1900, 610, 1950, text = "关闭", clickable = true),
+        )
+        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `竖排图标 30x100 不命中`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 0, 900, screenW, 2200),
+            n(2, 1, 0, 900, screenW, 1700, text = "消费券待使用", cls = "android.widget.TextView"),
+            n(3, 1, 1000, 1500, 1030, 1600, cls = "android.widget.ImageView", clickable = true),
+        )
+        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `圆角方形 46x40 也算圆圈X`() {
+        // 真实实现里 44x48、48x42 这类误差很常见
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 0, 900, screenW, 2200),
+            n(2, 1, 0, 900, screenW, 1700, text = "消费券待使用", cls = "android.widget.TextView"),
+            n(3, 1, 40, 2080, 86, 2120, cls = "android.widget.ImageView", clickable = true),
+        )
+        val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
+        assertNotNull(hit)
+        assertEquals(3, hit!!.index)
+    }
+
+    @Test
+    fun `emoji 与 CJK 乘号也算关闭钮`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 0, 900, screenW, 2200),
+            n(2, 1, 0, 900, screenW, 1700, text = "消费券待使用", cls = "android.widget.TextView"),
+            n(3, 1, 40, 2080, 88, 2128, text = "❌", clickable = true),
+            n(4, 1, 900, 2080, 948, 2128, text = "㐅", clickable = true),
+        )
+        val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
+        assertNotNull(hit)
+        assertTrue(hit!!.index == 3 || hit.index == 4)
+    }
+
+    @Test
+    fun `多候选时 圆形优先于更贴角的竖条`() {
+        // 竖条贴角（旧逻辑会选它），圆形在中间偏下（真 X）
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 0, 900, screenW, 2200),
+            n(2, 1, 0, 900, screenW, 1700, text = "消费券待使用", cls = "android.widget.TextView"),
+            // 贴角的竖条 30x100
+            n(3, 1, 1020, 950, 1050, 1050, cls = "android.widget.ImageView", clickable = true),
+            // 圆形 44x44，在中间偏下
+            n(4, 1, 500, 2000, 544, 2044, cls = "android.widget.ImageView", clickable = true),
+        )
+        val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
+        assertNotNull(hit)
+        assertEquals(4, hit!!.index)
+    }
+
+    @Test
     fun `小气泡 面积不足22pct 即使有广告词也不碰`() {
         val nodes = mutableListOf(
             n(0, -1, 0, 0, screenW, screenH),
