@@ -170,6 +170,16 @@ object PageAdScanner {
         val shortSide = minOf(screenW, screenH).toFloat()
         if (screenArea <= 0L) return null
 
+        // 开屏广告和页内弹窗是两种东西，必须分开：
+        // - 开屏的跳过按钮**带文字**（跳过 / 跳过 3 / 跳过广告），由内置词表那条通道处理，
+        //   它有独立的窗口判定、4 秒热窗口、点击后收手逻辑；
+        // - 程序内的圆圈 ✕ **没有文字**，才归这条几何通道。
+        // 「跳过」也在 CLOSE_WORDS 里（有些 App 的 ✕ 就写着跳过），所以开屏页一旦
+        // 漏判成页内，整屏大图 + 跳过按钮会同时满足「容器 + 大图 + 小按钮」三样，
+        // 被这条通道点掉——结果虽也是关掉，但记错通道、绕开热窗口预算，
+        // 还可能和开屏通道抢同一个按钮点两次。看到跳过语义就整页放弃。
+        if (looksLikeSplashSkip(nodes)) return null
+
         val minContainer = (screenArea * MIN_CONTAINER_AREA).toLong()
         val maxContainer = (screenArea * MAX_CONTAINER_AREA).toLong()
         val fullContainer = (screenArea * FULL_CONTAINER_AREA).toLong()
@@ -337,6 +347,21 @@ object PageAdScanner {
         val gapX = maxOf(0, maxOf(c.l - x.r, x.l - c.r))
         val gapY = maxOf(0, maxOf(c.t - x.b, x.t - c.b))
         return (hOverlap && gapY <= ch * 0.25f) || (vOverlap && gapX <= cw * 0.25f)
+    }
+
+    /**
+     * 页面上有没有「开屏跳过」语义：跳过 / 跳过 3 / 跳过广告 / 5s 跳过 / skip。
+     *
+     * 只认**整串就是跳过**的节点，不认含「跳过」的长文案（「跳过此步骤」这种
+     * 向导页文案不该把整页让出去，那种页面的 X 仍归页内通道）。
+     */
+    private val SPLASH_SKIP_TEXT = Regex(
+        "^(跳过|跳过广告|skip)(\\s*\\d+\\s*[sS]?)?$|^\\d+\\s*[sS]?\\s*(跳过|skip)$",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private fun looksLikeSplashSkip(nodes: List<Snap>): Boolean = nodes.any {
+        it.visible && SPLASH_SKIP_TEXT.matches((it.text.ifBlank { it.desc }).trim())
     }
 
     /** 有没有「这就是关闭钮」的语义：id 含 close/dismiss/skip/cancel，或自身写着 × / 关闭 */

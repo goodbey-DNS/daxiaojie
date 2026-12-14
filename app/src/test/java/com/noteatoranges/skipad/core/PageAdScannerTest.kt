@@ -534,4 +534,60 @@ class PageAdScannerTest {
         )
         assertNull(PageAdScanner.bannerProbe(nodes, screenW, screenH))
     }
+
+    /**
+     * 开屏广告 ≠ 页内弹窗（用户 2026-12-14 明确要求区分）。
+     *
+     * 开屏的跳过按钮**带文字**，归内置词表那条通道；页内圆圈 ✕ **不带文字**，才归这里。
+     * 这条反例：整屏大图 + 方形「跳过」按钮，形态上完全满足页内判据（大容器 + 大图 +
+     * 小按钮），一旦漏判就会绕开开屏的热窗口预算、还可能和开屏通道抢着点同一颗。
+     * 所以看到跳过语义就整页让出。
+     */
+    @Test
+    fun `开屏页有跳过文字 整页让给开屏通道 不命中`() {
+        val splash = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            // 整屏一张广告图
+            n(1, 0, 0, 0, screenW, screenH, cls = "android.widget.ImageView"),
+            // 右上「跳过」按钮：120x100，近似方形，可点，无 id 无 desc
+            n(2, 0, 900, 120, 1020, 220, text = "跳过", clickable = true),
+        )
+        assertNull(PageAdScanner.findClose(splash, screenW, screenH, prefixes))
+
+        // 对照：同样的几何（大图 + 方形小按钮），页面里没有「跳过」时照常命中，
+        // 说明挡住的不是形状，而是「这是开屏页」这个语义
+        val popup = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 90, 700, 990, 1700, cls = "android.widget.LinearLayout"),
+            n(2, 1, 100, 710, 980, 1600, cls = "android.widget.ImageView", clickable = true),
+            n(3, 1, 200, 1620, 880, 1680, text = "立即下载", clickable = true),
+            n(4, 1, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true),
+        )
+        assertNotNull(PageAdScanner.findClose(popup, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `跳过 3 这种带计数的跳过也算开屏 不命中`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 0, 0, screenW, screenH, cls = "android.widget.ImageView"),
+            n(2, 0, 880, 100, 1000, 200, text = "跳过 3", clickable = true),
+        )
+        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `向导页文案里含跳过二字 不整页让出 弹窗照常命中`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 40, 200, 1040, 500, text = "跳过此步骤可稍后在设置中完成", clickable = false),
+            n(2, 0, 90, 700, 990, 1700, cls = "android.widget.LinearLayout"),
+            n(3, 2, 100, 710, 980, 1600, cls = "android.widget.ImageView", clickable = true),
+            n(4, 2, 200, 1620, 880, 1680, text = "立即下载", clickable = true),
+            n(5, 2, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true),
+        )
+        val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
+        assertNotNull(hit)
+        assertEquals(5, hit!!.index)
+    }
 }
