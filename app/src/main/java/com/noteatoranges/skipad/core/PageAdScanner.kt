@@ -377,6 +377,84 @@ object PageAdScanner {
     }
 
     /**
+     * 自绘整图弹窗：容器 desc 含「弹窗」且面积 ≥ 该比例屏（0.18.3，抖音商城「狂欢季消费券」实测）。
+     */
+    const val SELF_DRAWN_MIN_AREA = 0.20f
+
+    /**
+     * 「自绘整图弹窗」的关闭钮（0.18.3）——独立于 [findClose] 的一条窄通道。
+     *
+     * 实测对象（抖音 → 商城 → 年终狂欢季消费券弹窗）：整个弹窗是 ViewGroup desc="弹窗"
+     * [0,0][1220,2423]（≈89.3% 屏），子树 12 个节点**全部 clickable=false**：
+     * ✕ 是 ImageView [1064,1195][1168,1274]（104×79，无文字/无 desc），
+     * 「领取并使用」是 ViewGroup，文字全是图/自绘，树里读不到任何广告词。
+     * findClose 的入口 `shapeOk` 要求可点 → 0 候选，永远关不了这类弹窗。
+     *
+     * 判据（全部满足；任何一条不满足就退出，交给别的通道或漏掉）：
+     * 1. 有 visible 节点，text/desc 含「弹窗」，面积 ≥ [SELF_DRAWN_MIN_AREA]（20% 屏）；
+     * 2. 该容器子树**没有任何可点节点**（有的话说明是普通弹窗，走 findClose）；
+     * 3. 容器无危险词（权限/支付/登录/隐私…读得到的部分）；
+     * 4. 容器内找到无文字/无 desc 的 ImageView，尺寸 2.5%–16% 短边、宽高比 0.70–1.43，
+     *    且落在它某个 22–88% 祖先容器的角部（`inCorner`）；
+     * 5. 候选去重后非空，取最接近 1:1 的那个。
+     *
+     * 动作：调用方用 ClickPerformer.click(node) —— 不可点节点会自动落到
+     * `dispatchGesture` 点中心（实测 input tap 1116 1234 能关掉它）。
+     *
+     * 残余风险（已知、接受）：desc="弹窗" 的其它弹窗（隐私协议/青少年/支付类）若文字也读不到，
+     * 危险词闸拦不住，只能靠「弹窗 + 面积 + 无字小图 + 角部」这一组几何条件。
+     */
+    fun findSelfDrawnClose(
+        nodes: List<Snap>,
+        screenW: Int,
+        screenH: Int,
+        adPrefixes: List<String>,
+    ): Hit? {
+        if (nodes.isEmpty() || screenW <= 0 || screenH <= 0) return null
+        val screenArea = screenW.toLong() * screenH.toLong()
+        if (screenArea <= 0L) return null
+        val shortSide = minOf(screenW, screenH).toFloat()
+        val minContainer = (screenArea * MIN_CONTAINER_AREA).toLong()
+        val maxContainer = (screenArea * MAX_CONTAINER_AREA).toLong()
+        val minSide = (shortSide * MIN_TARGET_SIDE).toInt()
+        val maxSide = (shortSide * MAX_TARGET_SIDE).toInt()
+        val children = HashMap<Int, MutableList<Snap>>()
+        for (n in nodes) if (n.parent >= 0) children.getOrPut(n.parent) { ArrayList() }.add(n)
+        val minBoxArea = (screenArea * SELF_DRAWN_MIN_AREA).toLong()
+        for (box in nodes) {
+            if (!box.visible) continue
+            if (!(box.text + " " + box.desc).contains("弹窗")) continue
+            if (box.area < minBoxArea) continue
+            if (hasDangerWord(box, children)) continue
+            var clickableInside = 0
+            forEachInSubtree(box, children) { s -> if (s.clickable) clickableInside++ }
+            if (clickableInside > 0) continue
+            val cands = ArrayList<Snap>(4)
+            forEachInSubtree(box, children) { s ->
+                if (s.index == box.index) return@forEachInSubtree
+                if (!s.visible) return@forEachInSubtree
+                if (s.text.isNotBlank() || s.desc.isNotBlank()) return@forEachInSubtree
+                if (!isImageClass(s.cls)) return@forEachInSubtree
+                if (s.width < minSide || s.height < minSide) return@forEachInSubtree
+                if (s.width > maxSide || s.height > maxSide) return@forEachInSubtree
+                val aspect = s.width.toFloat() / s.height
+                if (aspect !in MIN_ASPECT..MAX_ASPECT) return@forEachInSubtree
+                val anc = nearestContainer(s, nodes, minContainer, maxContainer) ?: return@forEachInSubtree
+                if (!inCorner(s, anc)) return@forEachInSubtree
+                // 同一 bounds 的重复节点只算一个
+                if (cands.any { it.l == s.l && it.t == s.t && it.r == s.r && it.b == s.b }) {
+                    return@forEachInSubtree
+                }
+                cands.add(s)
+            }
+            if (cands.isEmpty()) continue
+            val best = cands.minByOrNull { kotlin.math.abs(1f - it.width.toFloat() / it.height) } ?: continue
+            return Hit(best.index, "自绘弹窗(「弹窗」容器内无文字方形小图)")
+        }
+        return null
+    }
+
+    /**
      * 给一个候选 X 排出可能的容器，按可信度从高到低。
      *
      * 三档的来源各不相同，都是真机/截图撞出来的：

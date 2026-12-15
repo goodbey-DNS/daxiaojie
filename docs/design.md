@@ -303,6 +303,7 @@
     | 0.17.99 | `looksLikeSplashSkip`：页面出现「跳过 / 跳过 3 / skip」整串文本时整页让给开屏通道 | 用户要求区分「开屏带跳过文字」与「页内圆圈 ✕ 无文字」；`CLOSE_WORDS` 含跳过是历史破口 |
     | 0.18.0 | `looksLikeMainPage`：内置「跳过」文本规则在主界面/列表页/输入框页一律不点（节点 >40 或含滚动容器/输入框） | 用户：开屏跳过规则不能误碰页内跳过关键字；开屏窗口是 4 秒时间窗，这 4 秒里页面可能已是首页/引导页 |
     | 0.18.2 | `findCloseProbe` + `page-ad-miss` 日志（`shapes/words/pick/rej` 计数，同包 10s 一条）；`shapeOkOf` 抽公共 filter | 页内几何通道在真实 App 0 命中且静默，无法知道「没候选」还是「被闸拦」 |
+    | 0.18.3 | `findSelfDrawnClose` 新通道：desc 含「弹窗」+ 面积 ≥20% 屏 + 子树无任何 clickable + 无危险词 + 无字方形 ImageView 在 22–88% 祖先角部 → `dispatchGesture` 点中心 | 抖音商城「狂欢季消费券」弹窗：12 节点全 clickable=false，✕ 是不可点 ImageView、文字全是图 |
 
     位置闸在 0.17.98 有直接证据支撑不放宽：京东首页红包条 `w=1220 h=228 cy=22%`
     的 `strip-miss` 里 `cands=0`——条内一个可点小控件都没有，✕ 是自绘/图片。

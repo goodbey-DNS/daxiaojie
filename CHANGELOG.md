@@ -2,6 +2,43 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.3 - 2026-12-15 · 新增「自绘整图弹窗」通道：抖音商城狂欢季消费券弹窗
+
+### 起因
+
+用户给了抖音商城打开后的弹窗截图；真机复现并 dump 成功：容器 `desc="弹窗"` [0,0][1220,2423]
+（89.3% 屏），子树 12 节点**全部 clickable=false**，✕ 是 `ImageView [1064,1195][1168,1274]`
+（104×79，无文字/desc），文字全是图，树里读不到任何广告词。现有 findClose 要求可点 → 永远关不了。
+
+### 改了什么
+
+`PageAdScanner.findSelfDrawnClose(nodes, w, h, adPrefixes)`（新通道，不改 findClose 一行）：
+
+1. 找 visible、text/desc 含「弹窗」、面积 ≥ `SELF_DRAWN_MIN_AREA = 0.20` 屏的容器
+2. 容器**无危险词**、且子树**没有任何可点节点**（有 → 普通弹窗，交回 findClose）
+3. 容器内找无文字/desc 的 ImageView：尺寸 2.5%–16% 短边、宽高比 0.70–1.43、
+   落在某 22–88% 祖先容器的角部（`inCorner`），同 bounds 去重
+4. 取最接近 1:1 的那个 → `Hit`
+
+服务层 `tryPageAdClose`：banner → findClose → **findSelfDrawnClose**（tag=`selfdrawn`）。
+动作复用 `firePageAd` → `ClickPerformer.click(node)`：不可点节点会自然落到
+`dispatchGesture` 点中心（实测 `input tap 1116 1234` 能关掉这个弹窗）。
+
+### 影响面
+
+- 现有通道零改动（只加分支）；仅当「弹窗」容器子树全无 clickable 才走这条
+- 已知残余风险：desc="弹窗" 的其它弹窗（隐私/青少年/支付）若文字也读不到，危险词闸拦不住
+- 单测 183 → **189 条 0 失败**（6 条新用例：正例命中 / 有可点节点不走 / 危险词拒绝 /
+  无弹窗描述拒绝 / 中央小图拒绝 / 带文字 ImageView 拒绝）；lintRelease 零 issue；
+  APK 3,186,532 B；已装机 0.18.3 / 175
+- 用真实 dump（380 节点）核对：弹窗子树 12 节点、clickable=0、无危险词、合格无字 ImageView
+  只有 ✕（104×79，aspect 1.32，其余是 1220×1286 / 1220×222 被尺寸/宽高比排除）
+
+### 待验
+
+装 0.18.3 后重进抖音商城，弹窗**没有再现**（疑似关掉后当天不再弹）。真机命中待下次弹窗复现；
+届时日志应为 `selfdrawn-hit com.ss.android.ugc.aweme 自绘弹窗(「弹窗」容器内无文字方形小图)`。
+
 ## 0.18.2 - 2026-12-15 · 页内弹窗通道加「为什么没关」诊断行 page-ad-miss
 
 ### 起因

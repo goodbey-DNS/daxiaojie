@@ -1287,6 +1287,14 @@ class SkipAccessibilityService : AccessibilityService() {
         }
         val hit = PageAdScanner.findClose(snaps, w, h, BuiltinRules.AD_EVIDENCE_PREFIXES)
             ?: run {
+                // 0.18.3：自绘整图弹窗（抖音商城「狂欢季消费券」那类）——整屏「弹窗」容器里
+                // 一个可点节点都没有，✕ 是不可点的 ImageView，只能靠几何 + dispatchGesture。
+                // 放在 findClose 之后：普通弹窗永远走原通道。
+                PageAdScanner.findSelfDrawnClose(snaps, w, h, BuiltinRules.AD_EVIDENCE_PREFIXES)?.let { sd ->
+                    nodeByIndex[sd.index]?.let { node ->
+                        if (firePageAd(pkg, root, node, now, sd.reason, "selfdrawn")) return true
+                    }
+                }
                 probeBannerMiss(pkg, snaps, w, h)
                 probePageAdMiss(pkg, snaps, w, h)
                 return false

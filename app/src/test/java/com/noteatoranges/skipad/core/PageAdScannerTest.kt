@@ -646,4 +646,61 @@ class PageAdScannerTest {
         assertTrue("实际: $p", p.contains("noBox=1"))
         assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
     }
+
+    // —— findSelfDrawnClose（0.18.3：抖音商城「狂欢季消费券」自绘整图弹窗，按 1220×2712 等比缩到 1080×2400） ——
+
+    /** 抖音商城弹窗的等比缩小版：desc="弹窗" 容器、12 节点全不可点、✕=104×79 无字 ImageView、无文字证据 */
+    private fun douyinMallPopup(): MutableList<PageAdScanner.Snap> = mutableListOf(
+        n(0, -1, 0, 0, screenW, screenH),
+        n(1, 0, 0, 0, screenW, 2143, desc = "弹窗", cls = "android.view.ViewGroup"),
+        n(2, 1, 0, 1057, screenW, 2103, cls = "android.view.ViewGroup"),
+        n(3, 2, 941, 1057, 1034, 1127, cls = "android.widget.ImageView"),
+        n(4, 2, 292, 1803, 788, 1941, cls = "android.view.ViewGroup"),
+        n(5, 2, 333, 1976, 747, 2011, desc = "收下后将放入「券红包」中", cls = "android.view.ViewGroup"),
+    )
+
+    @Test
+    fun `抖音商城自绘弹窗 弹窗容器加无字方形小图 走自绘通道命中`() {
+        val nodes = douyinMallPopup()
+        // 现有通道不认它（✕ 不可点）
+        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+        val hit = PageAdScanner.findSelfDrawnClose(nodes, screenW, screenH, prefixes)
+        assertNotNull(hit)
+        assertEquals(3, hit!!.index)
+    }
+
+    @Test
+    fun `自绘弹窗内出现可点节点 交回普通通道 不走自绘`() {
+        val nodes = douyinMallPopup()
+        nodes[4] = n(4, 2, 292, 1803, 788, 1941, cls = "android.view.ViewGroup", clickable = true)
+        assertNull(PageAdScanner.findSelfDrawnClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `自绘弹窗容器有危险词 不点`() {
+        val nodes = douyinMallPopup()
+        nodes.add(n(6, 2, 100, 1200, 900, 1300, text = "开启权限", cls = "android.view.ViewGroup"))
+        assertNull(PageAdScanner.findSelfDrawnClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `没有弹窗描述的容器 不走自绘通道`() {
+        val nodes = douyinMallPopup()
+        nodes[1] = n(1, 0, 0, 0, screenW, 2143, desc = "页面", cls = "android.view.ViewGroup")
+        assertNull(PageAdScanner.findSelfDrawnClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `无字方形小图在容器中央而非角部 不点`() {
+        val nodes = douyinMallPopup()
+        nodes[3] = n(3, 2, 500, 1500, 593, 1570, cls = "android.widget.ImageView")
+        assertNull(PageAdScanner.findSelfDrawnClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `带文字的方形图不当关闭钮`() {
+        val nodes = douyinMallPopup()
+        nodes[3] = n(3, 2, 941, 1057, 1034, 1127, text = "去逛逛", cls = "android.widget.ImageView")
+        assertNull(PageAdScanner.findSelfDrawnClose(nodes, screenW, screenH, prefixes))
+    }
 }
