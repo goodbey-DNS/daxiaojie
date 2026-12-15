@@ -915,6 +915,100 @@ object PageAdScanner {
         return hit
     }
 
+    // ———— 应用升级弹窗：识别「取消」并点击（0.18.5） ————
+
+    /** 升级弹窗的标题词：容器里某节点文本含这些词，才可能是升级弹窗 */
+    val UPDATE_TITLE_WORDS = listOf(
+        "发现新版本", "新版本", "版本更新", "版本升级", "升级到最新",
+        "升级新版本", "更新提示", "应用更新", "软件更新", "发现更新",
+    )
+
+    /** 升级弹窗的「升级」主按钮（不能点的那个）：容器里必须有它才算升级弹窗 */
+    val UPDATE_ACTION_WORDS = listOf(
+        "立即升级", "立即更新", "马上升级", "马上更新", "去升级", "去更新",
+        "升级到最新", "立即安装", "立即下载", "立即体验", "升级", "更新", "安装",
+    )
+
+    /** 升级弹窗的「取消」类按钮（要点它） */
+    val UPDATE_CANCEL_WORDS = listOf(
+        "取消", "暂不升级", "暂不更新", "暂不", "以后再说", "下次再说", "稍后再说",
+        "稍后再升级", "稍后升级", "稍后", "暂缓", "不了", "忽略", "关闭",
+    )
+
+    /**
+     * 应用升级弹窗 → 找到「取消」按钮（0.18.5）。
+     *
+     * 起因（用户 2026-12-15）：各种 App 弹「发现新版本 / 立即升级」也是广告，
+     * 要识别并点取消而不是点安装（迅雷 25.3.50.336 的 `XUpgradeActivity`：
+     * 「升级！发现新版本 / 修复一些问题 / 取消 / 安装」）。
+     *
+     * 判定（都在同一祖先容器内，全部满足才返回）：
+     * 1. 有节点文本含升级词（发现新版本 / 新版本 / 版本更新 …）；
+     * 2. 有一个可点的升级 CTA（立即升级 / 升级 / 更新 / 安装 …）——这就是不能点的那个；
+     * 3. 有一个可点的取消类按钮（取消 / 暂不更新 / 以后再说 / 稍后 / 关闭 …）；
+     *    取消候选须唯一（有唯一精确「取消」时优先）；
+     * 4. 容器无危险词（登录/支付/隐私/权限/删除/卸载…）、无页面控件（EditText/SearchView/
+     *    RecyclerView）、不含 WebView。
+     * 从标题节点往上逐层找祖先，取最小满足条件的容器。
+     */
+    fun findUpdateCancel(nodes: List<Snap>, screenW: Int, screenH: Int): Hit? {
+        if (nodes.isEmpty() || screenW <= 0 || screenH <= 0) return null
+        val children = HashMap<Int, MutableList<Snap>>()
+        for (n in nodes) if (n.parent >= 0) children.getOrPut(n.parent) { ArrayList() }.add(n)
+        for (n in nodes) {
+            if (!n.visible) continue
+            val t = n.text.ifBlank { n.desc }.trim()
+            if (t.isEmpty() || t.length > 16) continue
+            if (UPDATE_TITLE_WORDS.none { t.contains(it) }) continue
+            var cur = n.parent
+            var guard = 0
+            while (cur >= 0 && guard < 14) {
+                val c = nodes.getOrNull(cur) ?: break
+                guard++
+                if (c.visible) {
+                    updateContainerHit(c, t, children)?.let { return it }
+                }
+                cur = c.parent
+            }
+        }
+        return null
+    }
+
+    private fun updateContainerHit(
+        c: Snap,
+        title: String,
+        children: Map<Int, MutableList<Snap>>,
+    ): Hit? {
+        if (hasDangerWord(c, children)) return null
+        if (hasPageControl(c, children)) return null
+        if (hasWebView(c, children)) return null
+        var cta = false
+        val cancelCands = ArrayList<Snap>(2)
+        forEachInSubtree(c, children) { s ->
+            if (!s.visible || !s.clickable) return@forEachInSubtree
+            val t = s.text.ifBlank { s.desc }.trim()
+            if (t.isEmpty() || t.length > 8) return@forEachInSubtree
+            if (UPDATE_CANCEL_WORDS.any { t == it || t.contains(it) }) {
+                cancelCands.add(s)
+            } else if (UPDATE_ACTION_WORDS.any { t.contains(it) }) {
+                cta = true
+            }
+        }
+        if (!cta || cancelCands.isEmpty()) return null
+        val exact = cancelCands.filter { it.text.ifBlank { it.desc }.trim() == "取消" }
+        val pick = if (exact.size == 1) exact[0] else cancelCands.singleOrNull() ?: return null
+        val pts = pick.text.ifBlank { pick.desc }.trim()
+        return Hit(pick.index, "升级弹窗(标题「${title.take(10)}」→ 点「${pts.take(6)}」)")
+    }
+
+    private fun hasWebView(container: Snap, children: Map<Int, MutableList<Snap>>): Boolean {
+        var hit = false
+        forEachInSubtree(container, children) { s ->
+            if (!hit && s.cls.contains("WebView", ignoreCase = true)) hit = true
+        }
+        return hit
+    }
+
     private fun forEachInSubtree(
         root: Snap,
         children: Map<Int, MutableList<Snap>>,

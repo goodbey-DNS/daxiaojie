@@ -2,6 +2,57 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.5 - 2026-12-15 · 应用升级弹窗识别「取消」并点击（迅雷 XUpgradeActivity 那类）
+
+### 起因
+
+用户：各种 App 里弹「升级 App」的弹窗也是广告，要识别「取消」按钮而不是点「安装」。
+18:38 迅雷冷启动出现过 `com.xunlei.upgrade.XUpgradeActivity`（截图：「UPGRADE / 新升级！/ 发现新版本 /
+修复一些问题 / 取消 | 安装」，卡片约 75%×31% 屏），0.18.4 没有这条通道 → 无动作（也没误点安装）。
+
+### 改了什么
+
+`PageAdScanner.findUpdateCancel(nodes, w, h)`（新函数，纯文本结构判定，不碰几何阈值）：
+1. 找一个可见节点文本（≤16 字）含 `UPDATE_TITLE_WORDS`（发现新版本 / 新版本 / 版本更新 / 版本升级 /
+   升级到最新 / 升级新版本 / 更新提示 / 应用更新 / 软件更新 / 发现更新）；
+2. 从它沿 parent 往上逐层找祖先容器，取最小满足的：
+   - 子树里有一个**可点**升级 CTA（`UPDATE_ACTION_WORDS`：立即升级 / 立即更新 / 去升级 / 立即安装 /
+     升级 / 更新 / 安装 …）——这是不能点的那个；
+   - 子树里有**可点**取消类按钮（`UPDATE_CANCEL_WORDS`：取消 / 暂不升级 / 暂不更新 / 暂不 / 以后再说 /
+     下次再说 / 稍后再说 / 稍后升级 / 稍后 / 暂缓 / 不了 / 忽略 / 关闭）；取消候选须唯一，
+     存在唯一精确「取消」时优先；「暂不更新」含「更新」二字仍先判为取消；
+   - 容器无危险词（复用 `hasDangerWord`：登录/支付/隐私/权限/删除/卸载…）、无页面控件
+     （EditText/SearchView/RecyclerView，排除列表/表单）、不含 WebView（排除网页版升级页）。
+
+服务层 `tryPageAdClose`：banner → **findUpdateCancel** → findClose → findSelfDrawnClose；
+命中后 `firePageAd(..., tag="update-cancel")`，`update-cancel-hit <pkg> 升级弹窗(标题「…」→ 点「取消」)`。
+
+### 影响面
+
+- 只在「升级标题 + 升级 CTA + 唯一取消钮」三者同时存在且无危险词时点取消；普通确认弹窗
+  （取消/确定，无升级标题）、应用商店「应用升级」列表页（升级/忽略本次，无升级标题）都不命中
+- 单测 196 → **208 条 0 失败**（12 条新用例：迅雷形态正例 / 普通确认弹窗 / 无 CTA / 无取消 /
+  危险词 / RecyclerView / WebView / 两个取消候选无精确取消 / 精确取消优先 / 暂不更新仍算取消 /
+  应用商店升级页 / 空树）；lintRelease 零 issue；APK 3,188,788 B；装机 0.18.5 / 177（ac250e7d）
+
+### 真机验证（18:47–18:49，0.18.5 / 177，探针新增 U1 场景）
+
+U1 = 迅雷 XUpgradeActivity 形态复刻（卡片：「新升级！」「发现新版本」「修复一些问题」+ 左下「取消」+
+右下「安装」；分别打 OK-CANCEL / WRONG-INSTALL / WRONG-CARD）：
+
+```
+SCENE U1 CLICK OK-CANCEL
+update-cancel-hit com.test.splashprobe 升级弹窗(标题「发现新版本」→ 点「取消」)
+page-ad-hit com.test.splashprobe
+```
+
+无 WRONG-INSTALL / WRONG-CARD → 点中的是「取消」。
+
+真机迅雷：0.18.5 装机后 6 次冷启动未再现 XUpgradeActivity（18:38 那次是 0.18.4），线上命中待再现确认。
+踩坑：18:49 迅雷自行调起小米安装器（`START … content://com.xunlei.downloadprovider.XUpgradeFileProvider/...
+cmp=com.miui.packageinstaller/.InstallStart`，callingPackage 迅雷）弹出「已升级防护能力 / 知道了」；
+引擎未点（`page-ad-miss com.miui.packageinstaller shapes=0 words=了解更多`），未误触。
+
 ## 0.18.4 - 2026-12-15 · 横幅通道支持「无广告词的自营推广条」（小米商店果园横幅）
 
 ### 起因

@@ -783,4 +783,130 @@ class PageAdScannerTest {
         nodes[6] = n(6, 1, 928, 342, 1048, 408, viewId = "com.xiaomi.market:id/orchard_banner_close", cls = "android.widget.ImageView", clickable = true)
         assertNull(PageAdScanner.findBannerClose(nodes, screenW, screenH, prefixes))
     }
+
+    // —— findUpdateCancel（0.18.5：应用升级弹窗 → 点「取消」）——
+
+    /** 迅雷 XUpgradeActivity 形态：标题「发现新版本」+ 说明 + 「取消」「安装」 */
+    private fun xunleiUpgradeDialog(): MutableList<PageAdScanner.Snap> = mutableListOf(
+        n(0, -1, 0, 0, screenW, screenH),
+        n(1, 0, 90, 700, 990, 1500, cls = "android.widget.FrameLayout"),
+        n(2, 1, 150, 760, 930, 840, text = "发现新版本", cls = "android.widget.TextView"),
+        n(3, 1, 150, 900, 700, 960, text = "修复一些问题", cls = "android.widget.TextView"),
+        n(4, 1, 150, 1380, 540, 1460, text = "取消", cls = "android.widget.TextView", clickable = true),
+        n(5, 1, 540, 1380, 930, 1460, text = "安装", cls = "android.widget.TextView", clickable = true),
+    )
+
+    @Test
+    fun `升级弹窗 发现新版本与取消 命中取消钮不点安装`() {
+        val hit = PageAdScanner.findUpdateCancel(xunleiUpgradeDialog(), screenW, screenH)
+        assertNotNull(hit)
+        assertEquals(4, hit!!.index)
+        assertTrue("实际: ${hit.reason}", hit.reason.contains("升级弹窗"))
+    }
+
+    @Test
+    fun `普通确认弹窗 取消与确定 没有升级标题 不命中`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 90, 700, 990, 1500),
+            n(2, 1, 150, 760, 930, 840, text = "确认删除该文件？", cls = "android.widget.TextView"),
+            n(3, 1, 150, 1380, 540, 1460, text = "取消", cls = "android.widget.TextView", clickable = true),
+            n(4, 1, 540, 1380, 930, 1460, text = "确定", cls = "android.widget.TextView", clickable = true),
+        )
+        assertNull(PageAdScanner.findUpdateCancel(nodes, screenW, screenH))
+    }
+
+    @Test
+    fun `有升级标题与取消 但没有升级CTA 不命中`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 90, 700, 990, 1500),
+            n(2, 1, 150, 760, 930, 840, text = "发现新版本", cls = "android.widget.TextView"),
+            n(3, 1, 150, 1380, 540, 1460, text = "取消", cls = "android.widget.TextView", clickable = true),
+        )
+        assertNull(PageAdScanner.findUpdateCancel(nodes, screenW, screenH))
+    }
+
+    @Test
+    fun `有升级标题与CTA 但没有取消钮 不命中`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 90, 700, 990, 1500),
+            n(2, 1, 150, 760, 930, 840, text = "发现新版本", cls = "android.widget.TextView"),
+            n(3, 1, 540, 1380, 930, 1460, text = "立即升级", cls = "android.widget.TextView", clickable = true),
+        )
+        assertNull(PageAdScanner.findUpdateCancel(nodes, screenW, screenH))
+    }
+
+    @Test
+    fun `升级弹窗内含危险词 不命中`() {
+        val nodes = xunleiUpgradeDialog()
+        nodes.add(n(6, 1, 150, 1000, 930, 1060, text = "需登录后升级", cls = "android.widget.TextView"))
+        assertNull(PageAdScanner.findUpdateCancel(nodes, screenW, screenH))
+    }
+
+    @Test
+    fun `升级弹窗容器含列表控件 不命中`() {
+        val nodes = xunleiUpgradeDialog()
+        nodes.add(n(6, 1, 150, 1000, 930, 1300, cls = "android.widget.RecyclerView"))
+        assertNull(PageAdScanner.findUpdateCancel(nodes, screenW, screenH))
+    }
+
+    @Test
+    fun `升级页在WebView里 不命中`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 0, 0, screenW, screenH, cls = "android.webkit.WebView"),
+            n(2, 1, 150, 760, 930, 840, text = "发现新版本", cls = "android.widget.TextView"),
+            n(3, 1, 150, 1380, 540, 1460, text = "取消", cls = "android.widget.TextView", clickable = true),
+            n(4, 1, 540, 1380, 930, 1460, text = "立即升级", cls = "android.widget.TextView", clickable = true),
+        )
+        assertNull(PageAdScanner.findUpdateCancel(nodes, screenW, screenH))
+    }
+
+    @Test
+    fun `两个取消类按钮 没有精确取消 不命中`() {
+        val nodes = xunleiUpgradeDialog()
+        nodes[4] = n(4, 1, 150, 1380, 400, 1460, text = "暂不更新", cls = "android.widget.TextView", clickable = true)
+        nodes.add(n(6, 1, 420, 1380, 620, 1460, text = "以后再说", cls = "android.widget.TextView", clickable = true))
+        assertNull(PageAdScanner.findUpdateCancel(nodes, screenW, screenH))
+    }
+
+    @Test
+    fun `精确取消与稍后同时存在 优先点取消`() {
+        val nodes = xunleiUpgradeDialog()
+        nodes.add(n(6, 1, 420, 1380, 600, 1460, text = "稍后", cls = "android.widget.TextView", clickable = true))
+        val hit = PageAdScanner.findUpdateCancel(nodes, screenW, screenH)
+        assertNotNull(hit)
+        assertEquals(4, hit!!.index)
+    }
+
+    @Test
+    fun `暂不更新含更新二字 仍算取消钮`() {
+        val nodes = xunleiUpgradeDialog()
+        nodes[4] = n(4, 1, 150, 1380, 400, 1460, text = "暂不更新", cls = "android.widget.TextView", clickable = true)
+        nodes[5] = n(5, 1, 540, 1380, 930, 1460, text = "立即更新", cls = "android.widget.TextView", clickable = true)
+        val hit = PageAdScanner.findUpdateCancel(nodes, screenW, screenH)
+        assertNotNull(hit)
+        assertEquals(4, hit!!.index)
+    }
+
+    @Test
+    fun `应用商店应用升级列表页 升级与忽略 无新版本标题 不命中`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 0, 0, screenW, 300, text = "应用升级", cls = "android.widget.TextView"),
+            n(2, 0, 60, 400, 1020, 700, text = "系统桌面", cls = "android.widget.TextView"),
+            n(3, 0, 800, 420, 1020, 520, text = "升级", cls = "android.widget.TextView", clickable = true),
+            n(4, 0, 200, 720, 500, 780, text = "忽略本次", cls = "android.widget.TextView", clickable = true),
+            n(5, 0, 520, 720, 800, 780, text = "永久忽略", cls = "android.widget.TextView", clickable = true),
+        )
+        assertNull(PageAdScanner.findUpdateCancel(nodes, screenW, screenH))
+    }
+
+    @Test
+    fun `空树与非法尺寸 升级弹窗返回空`() {
+        assertNull(PageAdScanner.findUpdateCancel(emptyList(), screenW, screenH))
+        assertNull(PageAdScanner.findUpdateCancel(listOf(n(0, -1, 0, 0, 0, 0)), 0, 0))
+    }
 }

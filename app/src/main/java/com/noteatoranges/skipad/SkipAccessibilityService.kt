@@ -1285,6 +1285,12 @@ class SkipAccessibilityService : AccessibilityService() {
             val bn = nodeByIndex[banner.index]
             if (bn != null && firePageAd(pkg, root, bn, now, banner.reason, "banner")) return true
         }
+        // 0.18.5：应用升级弹窗（发现新版本 / 立即升级）——点「取消」而不是「安装」
+        val updateCancel = PageAdScanner.findUpdateCancel(snaps, w, h)
+        if (updateCancel != null) {
+            val un = nodeByIndex[updateCancel.index]
+            if (un != null && firePageAd(pkg, root, un, now, updateCancel.reason, "update-cancel")) return true
+        }
         val hit = PageAdScanner.findClose(snaps, w, h, BuiltinRules.AD_EVIDENCE_PREFIXES)
             ?: run {
                 // 0.18.3：自绘整图弹窗（抖音商城「狂欢季消费券」那类）——整屏「弹窗」容器里
