@@ -106,6 +106,9 @@ class SkipAccessibilityService : AccessibilityService() {
     /** 页内广告检测的排程时间戳：同一 App 1.5 秒内只排一次，防止每帧起定时器 */
     private val pageAdSweepAt = HashMap<String, Long>()
 
+    /** 页内几何通道没命中时的诊断落痕：同包 10 秒最多一条（0.18.2） */
+    private val lastPageAdMissAt = HashMap<String, Long>()
+
     /** 横幅「为什么没关」的诊断落痕：同包 10 秒最多一条，避免信息流页刷屏（0.17.98） */
     private val lastStripProbeAt = HashMap<String, Long>()
 
@@ -1285,6 +1288,7 @@ class SkipAccessibilityService : AccessibilityService() {
         val hit = PageAdScanner.findClose(snaps, w, h, BuiltinRules.AD_EVIDENCE_PREFIXES)
             ?: run {
                 probeBannerMiss(pkg, snaps, w, h)
+                probePageAdMiss(pkg, snaps, w, h)
                 return false
             }
         val node = nodeByIndex[hit.index] ?: return false
@@ -1308,6 +1312,25 @@ class SkipAccessibilityService : AccessibilityService() {
         val line = PageAdScanner.bannerProbe(snaps, w, h) ?: return
         lastStripProbeAt[pkg] = now
         traceD("strip-miss $pkg $line")
+    }
+
+    /**
+     * 页内几何通道没命中时留一行现场（0.18.2）。
+     *
+     * 与 [probeBannerMiss] 同一套节流：只在 findClose 返回 null 的路径上调用，
+     * 同包 10 秒一条。判定本身在 [PageAdScanner.findCloseProbe]。
+     */
+    private fun probePageAdMiss(
+        pkg: String,
+        snaps: List<PageAdScanner.Snap>,
+        w: Int,
+        h: Int,
+    ) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - (lastPageAdMissAt[pkg] ?: 0L) < STRIP_PROBE_GAP_MS) return
+        val line = PageAdScanner.findCloseProbe(snaps, w, h, BuiltinRules.AD_EVIDENCE_PREFIXES) ?: return
+        lastPageAdMissAt[pkg] = now
+        traceD("page-ad-miss $pkg $line")
     }
 
     /** 页内 / 横幅通道共用的落点：冷却 → 落盘诊断树 → 点击 → 记账 */

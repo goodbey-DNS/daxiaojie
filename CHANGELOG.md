@@ -2,6 +2,39 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.2 - 2026-12-15 · 页内弹窗通道加「为什么没关」诊断行 page-ad-miss
+
+### 起因
+
+0.17.89–0.18.1，页内几何通道（`findClose`）**在真实 App 上一次都没命中过**（成功案例只有合成探针
+P1/P3/P4），而它没命中时不打任何日志——「是页面没有可点的小方块」还是「有候选、被哪道闸拦了」
+只能靠重新抓 dump 反推，和 0.17.98 之前的横幅通道一模一样的盲区。
+
+### 改了什么（判定逻辑零改动）
+
+1. `PageAdScanner.shapeOkOf(nodes, minSide, maxSide)`：把 `findClose` 里那坨「可见+可点+尺寸+方形+文字≤4
+   且为关闭词」的内联 filter 抽出，`findClose` 与探针共用，防止两边漂移。
+2. `PageAdScanner.findCloseProbe(nodes, w, h, adPrefixes)`：一行现场
+   `shapes=N words=W pick=P rej(notClose=… noBox=… danger=… pageCtl=… list=… noEv=…)`
+   - `shapes`：几何像 ✕ 的节点数（含被语义闸驳回的）；0 = 页面没有可点小方块（图片/自绘）
+   - `words`：shapes=0 时页面上命中的第一个广告词；shapes=0 且无广告词 → 返回 null（普通页面不落日志）
+   - `pick`：过了全部闸的候选数（>0 说明 findClose 本该命中 → 选优阶段 bug）
+   - `rej`：各被哪道闸拦下（notClose 语义 / noBox 找不到容器 / danger 危险词 / pageCtl 页面控件 /
+     list 列表卡 / noEv 无广告证据）
+3. 服务层 `probePageAdMiss`：只在 `findClose` 返回 null 的路径调用，同包 **10 秒一条**
+   （`STRIP_PROBE_GAP_MS`），日志 `page-ad-miss <pkg> …`。
+
+### 影响面
+
+- 只是新增日志 + 等价的 filter 抽取；命中/误点行为不变
+- 单测 179 → **183 条 0 失败**（4 条新用例：普通页返回空 / 有词无候选 shapes=0 / 能命中时 pick=1 /
+  小方块无容器 noBox=1）；lintRelease 零 issue；APK 3,185,484 B
+- 已装机 0.18.2 / 174（ac250e7d）
+
+### 下一步（同一轮继续）
+
+真实 App 采样收 `page-ad-miss` 行 → 判断页内弹窗为何未命中 → 再谈判据调整。
+
 ## 0.18.1 - 2026-12-15 · 补「用户规则 App 隔离」单测：淘宝规则只在淘宝生效
 
 ### 用户问：「淘宝自定义的规则就只在淘宝生效，这个测试过没有」

@@ -590,4 +590,60 @@ class PageAdScannerTest {
         assertNotNull(hit)
         assertEquals(5, hit!!.index)
     }
+
+    // —— findCloseProbe（0.18.2：页内通道「为什么没关」现场行） ——
+
+    @Test
+    fun `普通页面 无候选无广告词 探针返回空`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 60, 320, 1020, 700, text = "商品标题", clickable = true),
+            n(2, 0, 60, 720, 1020, 1100, text = "商品标题二", clickable = true),
+        )
+        assertNull(PageAdScanner.findCloseProbe(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `有广告词但没有方形小控件 探针报 shapes零 并带出广告词`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 90, 700, 990, 1700, cls = "android.widget.LinearLayout"),
+            n(2, 1, 100, 710, 980, 1600, cls = "android.widget.ImageView", clickable = true),
+            n(3, 1, 200, 1620, 880, 1680, text = "立即下载", clickable = true),
+        )
+        val p = PageAdScanner.findCloseProbe(nodes, screenW, screenH, prefixes)
+        assertNotNull(p)
+        assertTrue("实际: $p", p!!.contains("shapes=0"))
+        assertTrue("实际: $p", p.contains("words=下载"))
+        assertTrue("实际: $p", p.contains("pick=0"))
+    }
+
+    @Test
+    fun `能命中的弹窗 探针报 pick一 且 findClose 同树命中`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 90, 700, 990, 1700, cls = "android.widget.LinearLayout"),
+            n(2, 1, 100, 710, 980, 1600, cls = "android.widget.ImageView", clickable = true),
+            n(3, 1, 200, 1620, 880, 1680, text = "立即下载", clickable = true),
+            n(4, 1, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true),
+        )
+        val p = PageAdScanner.findCloseProbe(nodes, screenW, screenH, prefixes)
+        assertNotNull(p)
+        assertTrue("实际: $p", p!!.contains("pick=1"))
+        assertNotNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `小方块找不到合规容器 探针报 noBox`() {
+        // 根容器 1000x2300 ≈ 88.6% 屏：超 88% 上限、又不到 92% 整屏兜底 → 无容器
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, 1000, 2300),
+            n(1, 0, 20, 20, 80, 80, cls = "android.widget.ImageView", clickable = true),
+        )
+        val p = PageAdScanner.findCloseProbe(nodes, screenW, screenH, prefixes)
+        assertNotNull(p)
+        assertTrue("实际: $p", p!!.contains("shapes=1"))
+        assertTrue("实际: $p", p.contains("noBox=1"))
+        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+    }
 }

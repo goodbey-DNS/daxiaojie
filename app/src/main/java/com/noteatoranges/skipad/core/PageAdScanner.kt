@@ -211,20 +211,7 @@ object PageAdScanner {
         // 第一遍只挑「形态上像 X」的节点：可点、尺寸合规、自身无文字或只有关闭词。
         // 这批节点的文字**不算页面内容**——「×」这种符号出现在容器里，不该把
         // 「纯图弹窗」判成「有文字的页面」。所以后面算证据时整批排除。
-        val shapeOk = nodes.filter { n ->
-            n.visible && n.clickable &&
-                n.width >= minSide && n.height >= minSide &&
-                n.width <= maxSide && n.height <= maxSide &&
-                run {
-                    // 圆圈 ✕ 的包围盒近似正方形；长条按钮、竖排图标在这里被排除
-                    val aspect = n.width.toFloat() / n.height
-                    aspect in MIN_ASPECT..MAX_ASPECT
-                } &&
-                run {
-                    val own = (n.text.ifBlank { n.desc }).trim()
-                    own.length <= 4 && (own.isEmpty() || CLOSE_WORDS.any { own.equals(it, ignoreCase = true) })
-                }
-        }
+        val shapeOk = shapeOkOf(nodes, minSide, maxSide)
         val shapeSet = shapeOk.mapTo(HashSet()) { it.index }
         for (n in shapeOk) {
             // 分享 / 收藏 / 更多 / 菜单这类业务图标：结构上和 X 完全同形，只能按语义排
@@ -291,6 +278,102 @@ object PageAdScanner {
             if (cur == null || pick.area < cur.area) best = pick
         }
         return best?.let { Hit(it.index, it.evidence) }
+    }
+
+    /**
+     * 「形态像 X 的节点」过滤（findClose 与 findCloseProbe 共用，0.18.2 抽出）。
+     *
+     * 可点、可见、短边 2.5%~16%、宽高比 0.70~1.43（近似方形）、
+     * 自身文字 ≤4 字且为空或属于 CLOSE_WORDS。
+     */
+    private fun shapeOkOf(nodes: List<Snap>, minSide: Int, maxSide: Int): List<Snap> =
+        nodes.filter { n ->
+            n.visible && n.clickable &&
+                n.width >= minSide && n.height >= minSide &&
+                n.width <= maxSide && n.height <= maxSide &&
+                run {
+                    // 圆圈 ✕ 的包围盒近似正方形；长条按钮、竖排图标在这里被排除
+                    val aspect = n.width.toFloat() / n.height
+                    aspect in MIN_ASPECT..MAX_ASPECT
+                } &&
+                run {
+                    val own = (n.text.ifBlank { n.desc }).trim()
+                    own.length <= 4 && (own.isEmpty() || CLOSE_WORDS.any { own.equals(it, ignoreCase = true) })
+                }
+        }
+
+    /**
+     * 诊断用：页内弹窗通道没命中时，给出一行现场（0.18.2）。
+     *
+     * 起因：从 0.17.89 到 0.18.1，这条通道在**真实 App 上一次都没有命中过**
+     * （成功案例全是合成探针 P1/P3），而 `findClose` 没命中时不打任何日志——
+     * 「是页面上没有方形小控件」还是「有候选、被哪道闸拦了」只能重新抓快照反推。
+     *
+     * 输出字段：
+     * - `shapes`：几何像 X 的节点数（含被语义闸驳回的）；0 = 页面没有可点小方块
+     *   （多半是图片/自绘，如京东券卡）；
+     * - `words`：页面上命中的第一个广告词（只在 shapes=0 时找，用来决定要不要落这行；
+     *   shapes=0 且没广告词 → 普通页面，返回 null 不落日志）；
+     * - `pick`：通过全部闸的候选数（>0 说明 findClose 本该命中而没命中 → 选优阶段的 bug）；
+     * - `rej`：shapes 各被哪道闸拦下——notClose 语义（分享/收藏图标）/ noBox 找不到容器 /
+     *   danger 危险词 / pageCtl 页面控件（输入框、列表）/ list 列表卡片 / noEv 无广告证据。
+     */
+    fun findCloseProbe(
+        nodes: List<Snap>,
+        screenW: Int,
+        screenH: Int,
+        adPrefixes: List<String>,
+    ): String? {
+        if (nodes.isEmpty() || screenW <= 0 || screenH <= 0) return null
+        if (looksLikeSplashSkip(nodes)) return "splash-skip"
+        val screenArea = screenW.toLong() * screenH.toLong()
+        if (screenArea <= 0L) return null
+        val shortSide = minOf(screenW, screenH).toFloat()
+        val minContainer = (screenArea * MIN_CONTAINER_AREA).toLong()
+        val maxContainer = (screenArea * MAX_CONTAINER_AREA).toLong()
+        val fullContainer = (screenArea * FULL_CONTAINER_AREA).toLong()
+        val minSide = (shortSide * MIN_TARGET_SIDE).toInt()
+        val maxSide = (shortSide * MAX_TARGET_SIDE).toInt()
+        val children = HashMap<Int, MutableList<Snap>>()
+        for (n in nodes) if (n.parent >= 0) children.getOrPut(n.parent) { ArrayList() }.add(n)
+        val shapes = shapeOkOf(nodes, minSide, maxSide)
+        var word = ""
+        if (shapes.isEmpty()) {
+            for (n in nodes) {
+                if (!n.visible || n.text.isBlank()) continue
+                val w = AD_WORDS.firstOrNull { n.text.contains(it, ignoreCase = true) } ?: continue
+                word = w
+                break
+            }
+            // 没有候选也没有广告词：普通页面，不值得占一行日志
+            if (word.isEmpty()) return null
+        }
+        val shapeSet = shapes.mapTo(HashSet()) { it.index }
+        var notClose = 0; var noBox = 0; var danger = 0; var pageCtl = 0
+        var list = 0; var noEv = 0; var pick = 0
+        for (n in shapes) {
+            if (isNotCloseTarget(n)) { notClose++; continue }
+            val cands = containerCandidates(n, nodes, minContainer, maxContainer, fullContainer, children)
+            if (cands.isEmpty()) { noBox++; continue }
+            var stage = "noEv"
+            for (c in cands) {
+                if (hasDangerWord(c, children)) { stage = "danger"; continue }
+                if (hasPageControl(c, children)) { stage = "pageCtl"; continue }
+                if (isListLike(c, children)) { stage = "list"; continue }
+                if (evidenceOf(c, children, adPrefixes, screenW, screenH, shapeSet) == null) { stage = "noEv"; continue }
+                stage = "ok"
+                break
+            }
+            when (stage) {
+                "danger" -> danger++
+                "pageCtl" -> pageCtl++
+                "list" -> list++
+                "ok" -> pick++
+                else -> noEv++
+            }
+        }
+        return "shapes=${shapes.size} words=$word pick=$pick rej(notClose=$notClose noBox=$noBox " +
+            "danger=$danger pageCtl=$pageCtl list=$list noEv=$noEv)"
     }
 
     /**
