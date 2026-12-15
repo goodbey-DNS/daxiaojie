@@ -703,4 +703,84 @@ class PageAdScannerTest {
         nodes[3] = n(3, 2, 941, 1057, 1034, 1127, text = "去逛逛", cls = "android.widget.ImageView")
         assertNull(PageAdScanner.findSelfDrawnClose(nodes, screenW, screenH, prefixes))
     }
+
+    // —— findBannerClose 无广告词路径（0.18.4：小米商店「种果树，领水果」自营横幅） ——
+
+    /** 截图真机（1220×2712）等比缩到 1080×2400：卡片 1016×191 贴顶 15.8%，✕=85×58（1.47）id=orchard_banner_close */
+    private fun xiaomiOrchardBanner(): MutableList<PageAdScanner.Snap> {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 32, 284, 1048, 475, cls = "android.widget.RelativeLayout", clickable = true),
+            n(2, 1, 74, 327, 181, 433, viewId = "com.xiaomi.market:id/orchard_banner_icon", cls = "android.widget.ImageView"),
+            n(3, 1, 202, 328, 820, 430, cls = "android.widget.LinearLayout"),
+            n(4, 3, 202, 328, 481, 381, text = "种果树，领水果", viewId = "com.xiaomi.market:id/orchard_banner_title", cls = "android.widget.TextView"),
+            n(5, 3, 202, 387, 712, 430, text = "多种好礼任你选，最快七天可种成！", viewId = "com.xiaomi.market:id/orchard_banner_subtitle", cls = "android.widget.TextView"),
+            n(6, 1, 963, 342, 1048, 400, viewId = "com.xiaomi.market:id/orchard_banner_close", cls = "android.widget.ImageView", clickable = true),
+            n(7, 1, 851, 342, 1006, 417, text = "去果园", viewId = "com.xiaomi.market:id/orchard_banner_btn", cls = "android.widget.TextView", clickable = true),
+        )
+        return nodes
+    }
+
+    @Test
+    fun `小米果园横幅 无广告词 靠banner与close语义命中`() {
+        val nodes = xiaomiOrchardBanner()
+        // 现有 findClose 不认它（容器 7.5% 屏）
+        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+        val hit = PageAdScanner.findBannerClose(nodes, screenW, screenH, prefixes)
+        assertNotNull(hit)
+        assertEquals(6, hit!!.index)
+        assertTrue("实际: ${hit.reason}", hit.reason.contains("横幅关闭钮"))
+    }
+
+    @Test
+    fun `果园横幅探针报出 banner 与候选数`() {
+        val probe = PageAdScanner.bannerProbe(xiaomiOrchardBanner(), screenW, screenH)
+        assertNotNull(probe)
+        assertTrue("实际: $probe", probe!!.contains("word=-"))
+        assertTrue("实际: $probe", probe.contains("banner=com.xiaomi.market:id/orchard_banner"))
+        assertTrue("实际: $probe", probe.contains("cands=1"))
+        assertTrue("实际: $probe", probe.contains("closeSem=1"))
+        assertTrue("实际: $probe", probe.contains("atEdge=true"))
+    }
+
+    @Test
+    fun `横幅无广告词 也没有banner语义 不点`() {
+        val nodes = xiaomiOrchardBanner()
+        nodes[4] = n(4, 3, 202, 328, 481, 381, text = "种果树，领水果", viewId = "com.xiaomi.market:id/promo_title", cls = "android.widget.TextView")
+        nodes[5] = n(5, 3, 202, 387, 712, 430, text = "多种好礼任你选，最快七天可种成！", viewId = "com.xiaomi.market:id/promo_subtitle", cls = "android.widget.TextView")
+        nodes[6] = n(6, 1, 963, 342, 1048, 400, viewId = "com.xiaomi.market:id/close_btn", cls = "android.widget.ImageView", clickable = true)
+        nodes[7] = n(7, 1, 851, 342, 1006, 417, text = "去看看", viewId = "com.xiaomi.market:id/go_btn", cls = "android.widget.TextView", clickable = true)
+        nodes[2] = n(2, 1, 74, 327, 181, 433, viewId = "com.xiaomi.market:id/icon", cls = "android.widget.ImageView")
+        assertNull(PageAdScanner.findBannerClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `果园横幅内有危险词 不点`() {
+        val nodes = xiaomiOrchardBanner()
+        nodes.add(n(8, 3, 202, 430, 712, 474, text = "登录后领取", cls = "android.widget.TextView"))
+        assertNull(PageAdScanner.findBannerClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `横幅无广告词 close语义候选不唯一 不点`() {
+        val nodes = xiaomiOrchardBanner()
+        // 再加一个 close 语义的方形小按钮
+        nodes.add(n(8, 1, 870, 345, 940, 415, viewId = "com.xiaomi.market:id/orchard_banner_close2", cls = "android.widget.ImageView", clickable = true))
+        assertNull(PageAdScanner.findBannerClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `横幅无广告词 方形按钮没有close语义 不点`() {
+        val nodes = xiaomiOrchardBanner()
+        nodes[6] = n(6, 1, 963, 342, 1048, 400, viewId = "com.xiaomi.market:id/orchard_banner_more", cls = "android.widget.ImageView", clickable = true)
+        assertNull(PageAdScanner.findBannerClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `横幅无广告词 close语义候选宽高比超1_6 不放宽 不点`() {
+        val nodes = xiaomiOrchardBanner()
+        // 120×66 → aspect 1.82
+        nodes[6] = n(6, 1, 928, 342, 1048, 408, viewId = "com.xiaomi.market:id/orchard_banner_close", cls = "android.widget.ImageView", clickable = true)
+        assertNull(PageAdScanner.findBannerClose(nodes, screenW, screenH, prefixes))
+    }
 }

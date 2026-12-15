@@ -42,6 +42,15 @@ object PageAdScanner {
     const val MAX_TARGET_SIDE = 0.16f
 
     /**
+     * 带 close 语义 viewId 的横幅关闭钮，宽高比上限放宽到 1.60（0.18.4）。
+     *
+     * 小米应用商店「种果树，领水果」横幅 ✕（`orchard_banner_close`）是 96×66、宽高比 1.455，
+     * 比圆圈 ✕ 更扁，按通用 1.43 上限会卡掉。只对「viewId 含 close 语义」的候选放宽，
+     * 其余候选仍按 [MIN_ASPECT]..[MAX_ASPECT]。
+     */
+    const val BANNER_CLOSE_MAX_ASPECT = 1.60f
+
+    /**
      * 宽高比区间：**圆圈 ✕ 的核心特征**。
      *
      * 0.17.94 之前只限「宽、高各自 ≤ 16% 短边」，等于把「150×50 的关闭长条按钮」
@@ -542,10 +551,13 @@ object PageAdScanner {
      *
      * 判据（全部满足）：
      * 1. 容器宽 ≥ 85% 屏、高 2.2%~12% 屏，且贴屏幕底/顶 20%；
-     * 2. 容器内有营销词（消费券 / 红包 / 去使用 …）；
+     * 2. 容器内有营销词（消费券 / 红包 / 去使用 …），**或**容器子树里有 viewId 含 `banner`
+     *    的节点（0.18.4，App 自营运营横幅如小米商店果园卡片没有广告词，只有 `orchard_banner_close`）；
      * 3. 没有危险词（登录/权限/支付…）；
      * 4. 容器内「近似方形、可点、3%~10% 短边、无文字或关闭词」的候选只有一个。
      *    多个时必须有 close 语义，否则不动——横幅里常同时有 CTA 和 ✕。
+     *    无广告词（靠 banner 语义）时，候选必须带 close 语义 viewId（`close` 前缀词），
+     *    且宽高比放宽到 [BANNER_CLOSE_MAX_ASPECT]。
      */
     fun findBannerClose(
         nodes: List<Snap>,
@@ -574,7 +586,9 @@ object PageAdScanner {
             if (!atEdge) continue
             if (hasDangerWord(c, children)) continue
             if (hasPageControl(c, children)) continue
-            val word = adWordIn(c, children) ?: continue
+            val word = adWordIn(c, children)
+            val bannerId = if (word == null) bannerIdIn(c, children) else null
+            if (word == null && bannerId == null) continue
 
             // 候选：近似方形的小可点节点（CTA 是长条，形状上过不来）
             val cands = ArrayList<Snap>(4)
@@ -583,7 +597,11 @@ object PageAdScanner {
                 if (s.width < minSide || s.height < minSide) return@forEachInSubtree
                 if (s.width > maxSide || s.height > maxSide) return@forEachInSubtree
                 val aspect = s.width.toFloat() / s.height
-                if (aspect !in MIN_ASPECT..MAX_ASPECT) return@forEachInSubtree
+                val closeId = s.viewId.isNotEmpty() &&
+                    CLOSE_ID_HINTS.any { s.viewId.lowercase().contains(it) }
+                val aspectOk = aspect in MIN_ASPECT..MAX_ASPECT ||
+                    (closeId && aspect in MIN_ASPECT..BANNER_CLOSE_MAX_ASPECT)
+                if (!aspectOk) return@forEachInSubtree
                 if (isNotCloseTarget(s)) return@forEachInSubtree
                 val own = (s.text.ifBlank { s.desc }).trim()
                 val okOwn = own.length <= 4 &&
@@ -596,14 +614,36 @@ object PageAdScanner {
                 }
                 if (okOwn) cands.add(s)
             }
-            val pick = when {
-                cands.isEmpty() -> null
-                cands.size == 1 -> cands[0]
-                else -> cands.firstOrNull { isCloseSemantic(it) }
+            val pick = if (word == null) {
+                // 没有广告词时只认 close 语义 viewId，且必须唯一——宁可漏跳不可误点
+                cands.filter { s ->
+                    s.viewId.isNotEmpty() && CLOSE_ID_HINTS.any { s.viewId.lowercase().contains(it) }
+                }.singleOrNull()
+            } else {
+                when {
+                    cands.isEmpty() -> null
+                    cands.size == 1 -> cands[0]
+                    else -> cands.firstOrNull { isCloseSemantic(it) }
+                }
             } ?: continue
-            return Hit(pick.index, "横幅含广告词「${word.take(10)}」")
+            val why = if (word != null) "横幅含广告词「${word.take(10)}」"
+            else "横幅关闭钮「${bannerId!!.take(40)}」"
+            return Hit(pick.index, why)
         }
         return null
+    }
+
+    /** 横幅容器子树里第一个 viewId 带 `banner` 的节点（App 自营推广横幅的结构特征） */
+    private fun bannerIdIn(root: Snap, children: Map<Int, MutableList<Snap>>): String? {
+        var found: String? = null
+        forEachInSubtree(root, children) { s ->
+            if (found == null && s.viewId.isNotEmpty() &&
+                s.viewId.contains("banner", ignoreCase = true)
+            ) {
+                found = s.viewId
+            }
+        }
+        return found
     }
 
     /**
@@ -634,7 +674,10 @@ object PageAdScanner {
             if (!c.visible) continue
             if (c.width < minW) continue
             if (c.height < minH || c.height > maxH) continue
-            val word = adWordIn(c, children) ?: continue
+            val word = adWordIn(c, children)
+            val banner = bannerIdIn(c, children)
+            // 0.18.4：没有广告词但带 banner 语义的推广条（小米商店果园卡片）也要留现场
+            if (word == null && banner == null) continue
             var cands = 0
             var closeSem = 0
             var withText = 0
@@ -643,7 +686,11 @@ object PageAdScanner {
                 if (s.width < minSide || s.height < minSide) return@forEachInSubtree
                 if (s.width > maxSide || s.height > maxSide) return@forEachInSubtree
                 val aspect = s.width.toFloat() / s.height
-                if (aspect !in MIN_ASPECT..MAX_ASPECT) return@forEachInSubtree
+                val closeId = s.viewId.isNotEmpty() &&
+                    CLOSE_ID_HINTS.any { s.viewId.lowercase().contains(it) }
+                val aspectOk = aspect in MIN_ASPECT..MAX_ASPECT ||
+                    (closeId && aspect in MIN_ASPECT..BANNER_CLOSE_MAX_ASPECT)
+                if (!aspectOk) return@forEachInSubtree
                 if (isNotCloseTarget(s)) return@forEachInSubtree
                 cands++
                 if (isCloseSemantic(s)) closeSem++
@@ -651,7 +698,8 @@ object PageAdScanner {
             }
             val cy = (c.t + c.b) / 2f / screenH * 100f
             val atEdge = cy >= 80f || cy <= 20f
-            return "strip w=${c.width} h=${c.height} cy=${cy.toInt()}% word=$word " +
+            return "strip w=${c.width} h=${c.height} cy=${cy.toInt()}% word=${word ?: "-"} " +
+                "banner=${banner?.take(40) ?: "-"} " +
                 "cands=$cands closeSem=$closeSem withText=$withText atEdge=$atEdge"
         }
         return null
