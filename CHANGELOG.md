@@ -31,9 +31,36 @@ P1/P3/P4），而它没命中时不打任何日志——「是页面没有可点
   小方块无容器 noBox=1）；lintRelease 零 issue；APK 3,185,484 B
 - 已装机 0.18.2 / 174（ac250e7d）
 
-### 下一步（同一轮继续）
+### 真实采样（0.18.2 / 174，11:44–11:47，4 个 App × 3 次冷启动 = 12 次）
 
-真实 App 采样收 `page-ad-miss` 行 → 判断页内弹窗为何未命中 → 再谈判据调整。
+| App | page-ad-miss（每次一致） | 形态/被哪道闸拦 |
+|---|---|---|
+| 淘宝 ×3 | `shapes=3 words= pick=0 rej(danger=3)` | 3 个可点小方块所在容器含「搜索」等危险词 → danger 全拦 |
+| 京东 ×3 | `shapes=3~4 … rej(noBox=3~4)` + `strip-miss`（红包条，cands=0） | 小方块找不到 22–88% 屏的容器 |
+| 抖音 ×3 | `shapes=2~3 … rej(noBox=2~3)` | 同上 |
+| 小米商店 ×3 | `shapes=6 … rej(pageCtl=6)` | 容器含 RecyclerView → pageCtl 闸全拦 |
+
+- **12 次冷启动 0 次出现可被页内通道关闭的弹窗**：`page-ad-hit` 0、`pick=0` 恒成立
+  （说明没有「本该命中却没命中」的选优 bug）
+- 结论：**判定逻辑不需要调整**；每条候选都是被现有闸正确拦下的
+- 另：淘宝的消费券横幅本轮 3 次冷启动都没再出现（昨天连点 3 次后已消失），故无 banner-hit
+
+### 快照点选主流程自测（11:48–11:53，0.18.2）
+
+| 步 | 操作 | 结果 |
+|---|---|---|
+| 1 | appops 授权 `SYSTEM_ALERT_WINDOW allow`（默认 ignore）+ 规则页开「抓取悬浮窗」 | 屏幕右侧出现绿色「抓」 |
+| 2 | 淘宝首页停留 6s → 点悬浮球 (1111,1089) | `snapshot saved …1797306653667_com.taobao.taobao nodes=104 1220x2712` |
+| 3 | 规则页 → 快照区「淘宝 1 份」→ 点开 SnapshotDetailActivity | 显示节点列表（排序：跳过/关闭类 → 可点 → 面积） |
+| 4 | 选 #90 FrameLayout 说明「搜索」(位置 961,256 218×98) → 生成跳过规则 | 确认框：命中 2 个节点（#88/#90）、位置 宽78–96% 高9–13%、只在这一页生效（Welcome） |
+| 5 | 保存 | `rule-gen app=com.taobao.taobao id=2fdaf749… text=搜索 zone=0.7877,0.0944,0.9664,0.1305 action=click` |
+| 6 | 冷启动淘宝 | `match com.taobao.taobao 235ms: HIT「搜索」218x98 规则=user:2fdaf749…` → 前台变 `SearchActivity` |
+| 7 | 清理：删规则 → 删快照 → 关悬浮窗 → appops 还原 ignore | 规则页回到「还没有自建规则 / 还没有快照」 |
+
+踩坑：
+- 悬浮球中心 = (屏宽−球宽−2×pad+球宽/2, 300dp + 球高/2) ≈ (1111,1089)。按缩略图目测的
+  (1118,1001) 偏上 88px，落在球外 → 点到了背后的淘宝 banner，跳去活动页。
+- 悬浮窗开关需要 `appops set com.noteatoranges.skipad SYSTEM_ALERT_WINDOW allow`，测完记得还原。
 
 ## 0.18.1 - 2026-12-15 · 补「用户规则 App 隔离」单测：淘宝规则只在淘宝生效
 
