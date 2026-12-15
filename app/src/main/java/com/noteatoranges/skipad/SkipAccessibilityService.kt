@@ -24,11 +24,16 @@ import com.noteatoranges.skipad.core.BuiltinRules
 import com.noteatoranges.skipad.core.ClickPerformer
 import com.noteatoranges.skipad.core.CornerSkipFinder
 import com.noteatoranges.skipad.core.EngineTrace
+import com.noteatoranges.skipad.core.GateVerdict
 import com.noteatoranges.skipad.core.NodeFactsCache
 import com.noteatoranges.skipad.core.NodeGates
 import com.noteatoranges.skipad.core.NodeScanner
 import com.noteatoranges.skipad.core.PageAdScanner
+import com.noteatoranges.skipad.core.PendingIdentity
 import com.noteatoranges.skipad.core.PlainActTracker
+import com.noteatoranges.skipad.core.RetryDecision
+import com.noteatoranges.skipad.core.RetryWindow
+import com.noteatoranges.skipad.core.RuleGate
 import com.noteatoranges.skipad.core.SkipRule
 import com.noteatoranges.skipad.core.TransitionDemoter
 import com.noteatoranges.skipad.core.VerifyJudge
@@ -84,9 +89,11 @@ class SkipAccessibilityService : AccessibilityService() {
      */
     private var userScannerPkg: String? = null
 
-    /** 每条规则的运行态：上次动作时间与累计次数（换页面清零） */
-    private class RuleRun(var lastAt: Long = 0L, var count: Int = 0)
-    private val ruleState = HashMap<String, RuleRun>()
+    /**
+     * 每条规则的运行态：上次动作时间与累计次数（换页面次数清零、冷却保留）。
+     * 状态机本体在 [RuleGate]，服务只负责查结果与打日志。
+     */
+    private val ruleGate = RuleGate()
 
     /** 每个 App 上次执行规则时的页面，用于判断“换页” */
     private val stateActivity = HashMap<String, String>()
@@ -124,9 +131,7 @@ class SkipAccessibilityService : AccessibilityService() {
      */
     private fun prunePageAdGateKeys(pkg: String) {
         val prefix = "$pkg|${BuiltinRules.PAGE_AD_RULE.id}|"
-        val keys = ruleState.keys.filter { it.startsWith(prefix) }
-        if (keys.size <= 32) return
-        keys.take(keys.size - 24).forEach { ruleState.remove(it) }
+        ruleGate.prune(prefix, 32, 24)
     }
 
     /** 页内几何通道没命中时的诊断落痕：同包 10 秒最多一条（0.18.2） */
@@ -661,24 +666,22 @@ class SkipAccessibilityService : AccessibilityService() {
      *
      * 误点的代价远大于漏跳，所以检查必须在动作之前。
      */
-    private fun gate(key: String, cooldownMs: Long, maxCount: Int, now: Long): Boolean {
-        val st = ruleState.getOrPut(key) { RuleRun() }
-        if (maxCount > 0 && st.count >= maxCount) {
-            traceV("gate-max $key ${st.count}/$maxCount")
-            return false
+    private fun gate(key: String, cooldownMs: Long, maxCount: Int, now: Long): Boolean =
+        when (ruleGate.check(key, cooldownMs, maxCount, now)) {
+            GateVerdict.OK -> true
+            GateVerdict.MAXED -> {
+                traceV("gate-max $key ${ruleGate.countOf(key)}/$maxCount")
+                false
+            }
+            GateVerdict.COOLDOWN -> {
+                traceV("gate-cd $key ${now - ruleGate.lastAtOf(key)}ms/${cooldownMs}ms")
+                false
+            }
         }
-        if (cooldownMs > 0 && st.lastAt > 0 && now - st.lastAt < cooldownMs) {
-            traceV("gate-cd $key ${now - st.lastAt}ms/${cooldownMs}ms")
-            return false
-        }
-        return true
-    }
 
     /** 动作成功后记账：更新冷却时间并累计次数（与 [gate] 配对） */
     private fun commitGate(key: String, now: Long) {
-        val st = ruleState.getOrPut(key) { RuleRun() }
-        st.lastAt = now
-        st.count++
+        ruleGate.commit(key, now)
     }
 
     /** 节点的去重键：按矩形分 8px 桶。坐标抖动 1~2px 不会产生新键 */
@@ -721,8 +724,7 @@ class SkipAccessibilityService : AccessibilityService() {
     private fun onAppSwitched(pkg: String) {
         clickedRects.clear()
         resetRetryState(pkg)
-        val prefix = "$pkg|"
-        ruleState.keys.filter { it.startsWith(prefix) }.forEach { ruleState[it]?.count = 0 }
+        ruleGate.resetCounts("$pkg|")
     }
 
     /**
@@ -742,24 +744,6 @@ class SkipAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * 类名像不像开屏 / 广告 / 启动页（0.18.7，续窗闸）。
-     *
-     * 续窗是为「开屏拆两段且都在自己包里」（360 清理大师 SplashActivity →
-     * SplashRecommendActivity）准备的；主界面类名（MainActivity / MainTabActivity /
-     * HomeActivity …）不在这个表里，不再给续窗，避免点完开屏后又在主界面上点一次。
-     */
-    private fun looksLikeSplashAdActivity(act: String): Boolean {
-        val n = act.substringAfterLast('.').lowercase(java.util.Locale.ROOT)
-        if (n.isEmpty()) return false
-        return retryActHints.any { n.contains(it) }
-    }
-
-    private val retryActHints = listOf(
-        "splash", "advert", "adactivity", "ad_", "_ad", "welcome", "launch",
-        "start", "recommend", "promo", "guide", "opening",
-    )
-
-    /**
      * 点击成功后，若同一个包里换了 Activity 且发生在 [RETRY_AFTER_HIT_MS] 内，续开一次开屏窗口。
      *
      * 0.17.53 实测的形态：360 清理大师 `SplashActivity` 点掉之后紧跟
@@ -776,72 +760,84 @@ class SkipAccessibilityService : AccessibilityService() {
         // 日志里一条都没有。三个提前 return 的条件必须能看见是哪一个挡的。
         // 只在这个包确实点过（有 lastHitAt 或已续过）时才打，否则每次 WSC 都会刷一行。
         val hitAt = lastHitAt[pkg]
-        if (hitAt == null && retriedAfterHit[pkg] != true) return
-        val nowCheck = SystemClock.elapsedRealtime()
+        val retried = retriedAfterHit[pkg] == true
+        if (hitAt == null && !retried) return
+        val now = SystemClock.elapsedRealtime()
+        val hitAct = lastHitAct[pkg].orEmpty()
         traceV(
             "retry-check $pkg new=${newAct.substringAfterLast('.')}" +
-                " lastHit=${lastHitAct[pkg].orEmpty().substringAfterLast('.')}" +
-                " age=${hitAt?.let { nowCheck - it } ?: -1} retried=${retriedAfterHit[pkg]}"
+                " lastHit=${hitAct.substringAfterLast('.')}" +
+                " age=${hitAt?.let { now - it } ?: -1} retried=${retriedAfterHit[pkg]}"
         )
-        // 一轮里只允许续一次。不能只靠「删凭据」——每次点击成功都会重新写 lastHitAt，
-        // 于是「点第 2 段 → 跳到第 3 段 → 又满足 6 秒内且换了类名」会继续续下去。
-        // 受控 App 三连跳实测确认过这个漏洞：不拦的话每一段都会续。
-        if (retriedAfterHit[pkg] == true) return
-        if (hitAt == null) return
-        val now = nowCheck
-        if (now - hitAt > RETRY_AFTER_HIT_MS) {
-            lastHitAt.remove(pkg)
-            lastHitAct.remove(pkg)
-            return
+        // 判定表在 [RetryWindow.decide]（0.18.10 抽出，JVM 单测覆盖）：
+        // 一轮只续一次；续窗只给类名像开屏/广告/启动页的新 Activity（0.18.7，S1 误点修复）。
+        val decision = RetryWindow.decide(
+            hitAt = hitAt,
+            hitAct = hitAct,
+            retried = retried,
+            newAct = newAct,
+            now = now,
+            maxGapMs = RETRY_AFTER_HIT_MS,
+            blacklisted = pkg in blacklist,
+            plainPage = plainTracker.isPlain(pkg, newAct),
+        )
+        when (decision) {
+            RetryDecision.NONE, RetryDecision.NO_HIT,
+            RetryDecision.RETRIED, RetryDecision.SAME_PAGE -> return
+            RetryDecision.EXPIRED -> {
+                lastHitAt.remove(pkg)
+                lastHitAct.remove(pkg)
+                return
+            }
+            RetryDecision.NOT_SPLASH -> {
+                traceV("retry-skip-not-splash $pkg act=${newAct.substringAfterLast('.')}")
+                lastHitAt.remove(pkg)
+                lastHitAct.remove(pkg)
+                return
+            }
+            RetryDecision.BLACKLISTED -> {
+                lastHitAt.remove(pkg)
+                lastHitAct.remove(pkg)
+                return
+            }
+            // design.md 第 21 条：主界面白扫。某个页面连着两次续上来都一次没命中，就不再为它
+            // 开续窗。门槛取「连续两次」而不是一次，是因为第二段广告实测 493–1400ms 才出现，
+            // 偶发一次没填充不该被判成空窗；命中过就立刻作废（见 scanAndAct 命中分支）
+            RetryDecision.PLAIN_PAGE -> {
+                traceV("retry-skip-plain $pkg act=${newAct.substringAfterLast('.')}")
+                lastHitAt.remove(pkg)
+                lastHitAct.remove(pkg)
+                return
+            }
+            RetryDecision.REOPEN -> {
+                lastHitAt.remove(pkg)
+                lastHitAct.remove(pkg)
+                retriedAfterHit[pkg] = true
+                retryAct[pkg] = newAct
+                splashClosedAt.remove(pkg)
+                lastStateChangeAt[pkg] = now
+                splashState[pkg] = false          // 让下面的状态翻转日志能打出 open
+                // 清掉本包所有规则的冷却与计数。
+                //
+                // `onPageChanged` 是故意保留冷却的（同页连点会重复打同一个按钮），
+                // 但续窗面对的是**另一个页面**，冷却留着等于续了个空窗：
+                // 受控 App 实测第 1 段点击后 `splash-common-text` 还在冷却，第 2 段整个
+                // 停在 `cooldown ... 502ms` 里一次都没命中，直到冷却结束才点到第 3 段。
+                ruleGate.resetAll("$pkg|")
+                // 还有一层冷却不在这张表里：scanAndAct 开头的「同 App 冷却」用的是
+                // lastSkipPkg + lastSkipAt（COOLDOWN_MS = 4000ms）。只清规则冷却的话，
+                // 续窗一开就立刻撞上它，日志里是 `cooldown <pkg> 501ms`，整个第二段照样点不动。
+                //
+                // 只解绑包名、不动 lastSkipAt：后者还被 [landedOnAdPage] 用来判断
+                // 「点击后 3 秒内有没有出现下载类 CTA」，清成 0 会让那段判据直接失效。
+                lastSkipPkg = null
+                enterHotWindow(pkg)
+                traceV(
+                    "retry-window $pkg act=${newAct.substringAfterLast('.')}" +
+                        " after=${hitAt?.let { now - it } ?: 0}ms"
+                )
+            }
         }
-        // 同一个页面里刷新内容不算换页，交给正常的 onPageChanged 处理
-        if (newAct.isNotEmpty() && newAct == lastHitAct[pkg].orEmpty()) return
-        // 0.18.7（收尾：S1 探针回归暴露的既有问题）：续窗只给「类名像开屏/广告/启动页」
-        // 的新 Activity。以前任意新页面都续：点掉开屏后进入主界面（MainActivity /
-        // MainTabActivity）也会再开 4 秒热窗口，主界面上恰好有「跳过」文字就被二次点击
-        // （探针 S1 的 `PROBE main skip clicked`，0.18.3 旧日志同样出现）。宁可漏掉
-        // 类名不像的续窗，也不在点完之后再碰主界面。
-        if (!looksLikeSplashAdActivity(newAct)) {
-            traceV("retry-skip-not-splash $pkg act=${newAct.substringAfterLast('.')}")
-            lastHitAt.remove(pkg)
-            lastHitAct.remove(pkg)
-            return
-        }
-        lastHitAt.remove(pkg)
-        lastHitAct.remove(pkg)
-        if (pkg in blacklist) return
-        // design.md 第 21 条：主界面白扫。某个页面连着两次续上来都一次没命中，就不再为它
-        // 开续窗。门槛取「连续两次」而不是一次，是因为第二段广告实测 493–1400ms 才出现，
-        // 偶发一次没填充不该被判成空窗；命中过就立刻作废（见 scanAndAct 命中分支）
-        if (plainTracker.isPlain(pkg, newAct)) {
-            traceV("retry-skip-plain $pkg act=${newAct.substringAfterLast('.')}")
-            return
-        }
-        retriedAfterHit[pkg] = true
-        retryAct[pkg] = newAct
-        splashClosedAt.remove(pkg)
-        lastStateChangeAt[pkg] = now
-        splashState[pkg] = false          // 让下面的状态翻转日志能打出 open
-        // 清掉本包所有规则的冷却与计数。
-        //
-        // `onPageChanged` 是故意保留冷却的（同页连点会重复打同一个按钮），
-        // 但续窗面对的是**另一个页面**，冷却留着等于续了个空窗：
-        // 受控 App 实测第 1 段点击后 `splash-common-text` 还在冷却，第 2 段整个
-        // 停在 `cooldown ... 502ms` 里一次都没命中，直到冷却结束才点到第 3 段。
-        val prefix = "$pkg|"
-        ruleState.keys.filter { it.startsWith(prefix) }.forEach {
-            ruleState[it]?.lastAt = 0L
-            ruleState[it]?.count = 0
-        }
-        // 还有一层冷却不在这张表里：scanAndAct 开头的「同 App 冷却」用的是
-        // lastSkipPkg + lastSkipAt（COOLDOWN_MS = 4000ms）。只清 ruleState 的话，
-        // 续窗一开就立刻撞上它，日志里是 `cooldown <pkg> 501ms`，整个第二段照样点不动。
-        //
-        // 只解绑包名、不动 lastSkipAt：后者还被 [landedOnAdPage] 用来判断
-        // 「点击后 3 秒内有没有出现下载类 CTA」，清成 0 会让那段判据直接失效。
-        lastSkipPkg = null
-        enterHotWindow(pkg)
-        traceV("retry-window $pkg act=${newAct.substringAfterLast('.')} after=${now - hitAt}ms")
     }
 
     /** 换 App / 换页面：清节点属性缓存与规则计数，并强制重建扫描器 */
@@ -852,7 +848,7 @@ class SkipAccessibilityService : AccessibilityService() {
         val prefix = "$pkg|"
         // 换页面只把次数上限归零，**冷却时间必须留着**：点击后页面往往会跳到下一屏，
         // 那里若还有同一个词（App 名、标题），清掉冷却就会紧接着点第二下
-        ruleState.keys.filter { it.startsWith(prefix) }.forEach { ruleState[it]?.count = 0 }
+        ruleGate.resetCounts(prefix)
         userScannerKey = null
         // 同页面重复 WSC 会在上面 early return，这里清空只在真的换页面时发生
         clickedRects.clear()
@@ -1901,28 +1897,18 @@ class SkipAccessibilityService : AccessibilityService() {
         mainHandler.postDelayed({ if (pending === p) verifySkip() }, VERIFY_DELAY_MS)
     }
 
-    /** 路径规则复核的身份校验：类名与位置桶都要与点击时一致（0.18.6，P1-4） */
+    /** 路径规则复核的身份校验：类名与位置桶都要与点击时一致（0.18.6，P1-4；判据在 [PendingIdentity.pathOk]） */
     private fun pathIdentityOk(node: AccessibilityNodeInfo, p: PendingSkip): Boolean {
-        if (p.nodeCls.isNotEmpty()) {
-            val cls = runCatching { node.className?.toString() }.getOrNull().orEmpty()
-            if (cls != p.nodeCls) return false
-        }
-        if (p.rectKey.isNotEmpty()) {
-            val rk = runCatching { rectKeyOf(node) }.getOrNull() ?: return false
-            if (rk != p.rectKey) return false
-        }
-        return true
+        val cls = runCatching { node.className?.toString() }.getOrNull().orEmpty()
+        val rk = runCatching { rectKeyOf(node) }.getOrNull().orEmpty()
+        return PendingIdentity.pathOk(cls, rk, p.nodeCls, p.rectKey)
     }
 
-    /** 用户规则复核的身份校验：页面（已知时）与位置桶都要与点击时一致（0.18.6，P1-4） */
+    /** 用户规则复核的身份校验：页面（已知时）与位置桶都要与点击时一致（判据在 [PendingIdentity.userOk]） */
     private fun userIdentityOk(node: AccessibilityNodeInfo, p: PendingSkip): Boolean {
         val curAct = lastActivityClass[p.pkg].orEmpty()
-        if (p.act.isNotEmpty() && curAct.isNotEmpty() && curAct != p.act) return false
-        if (p.rectKey.isNotEmpty()) {
-            val rk = runCatching { rectKeyOf(node) }.getOrNull() ?: return false
-            if (rk != p.rectKey) return false
-        }
-        return true
+        val rk = runCatching { rectKeyOf(node) }.getOrNull().orEmpty()
+        return PendingIdentity.userOk(rk, p.act, curAct, p.rectKey)
     }
 
     /**

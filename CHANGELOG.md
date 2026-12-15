@@ -2,6 +2,36 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.10 - 2026-12-16 · 服务层状态机抽成纯逻辑 + JVM 单测（行为零变化）
+
+服务类里三段「只能上真机碰」的状态机抽到 `core/`，判据原样搬运、不改行为：
+
+- **`RuleGate`**（`core/RuleGate.kt`）：`gate`/`commitGate` 的「检查不记账、动作成功才 commit」、
+  冷却边界、次数上限、`resetCounts`（换页保留冷却）/`resetAll`（续窗清空冷却）/`prune`（P2-16 裁剪）
+- **`RetryWindow`**（`core/RetryWindow.kt`）：`maybeReopenAfterHit` 的续窗判定表（NONE / RETRIED /
+  EXPIRED / SAME_PAGE / NOT_SPLASH / BLACKLISTED / PLAIN_PAGE / REOPEN）与 `looksLikeSplashAdActivity`
+- **`PendingIdentity`**（`core/PendingIdentity.kt`）：`pathIdentityOk` / `userIdentityOk` 的补刀身份核对
+
+服务里对应函数只保留采集 + 日志 + 状态变更，调用新类；日志文案与时机不变。
+
+### 新增单测（223 → 271 条）
+
+- `RuleGateTest` 15 条：检查不消耗、commit 后冷却、边界时刻放行、MAXED 优先、maxCount/cooldownMs=0、
+  resetCounts 保留冷却、resetAll 清空、前缀不串包、prune 阈值
+- `RetryWindowTest` 18 条：开屏类名表（正例 / 主界面反例 / 空类名 / 包名不算）、
+  续窗判定表各分支与先后顺序（超时先于同页、不像开屏先于黑名单/空窗）
+- `PendingIdentityTest` 15 条：类名/页面/位置桶一致与变化、点击时为空串不要求、当前读不到不放行
+
+### 验证
+
+- 单测 **271 条 0 失败**；lintRelease「No issues found」；APK 3,201,000 B（`dist\daxiaojie-0.18.10-release.apk`）
+- 装机 **0.18.10 / 182**（ac250e7d），无障碍服务在线
+- 探针 8 场景回归：N5 零点击、S1 只点一次（`PROBE main skip clicked` 0 次、`retry#` 0 次）、C1 OK-SKIP、
+  P1 OK-CLOSE、P3 danger=1 零点击、SD1 selfdrawn-hit OK-CLOSE、U1 update-cancel-hit OK-CANCEL；
+  B1 首轮被 SD1 的 10 秒规则冷却挡住（`gate-cd com.test.splashprobe|page-ad-close 8776ms/10000ms`，
+  脚本场景间隔不够），单独重跑 B1：`banner-hit … orchard_banner_b` + OK-CLOSE
+- dist 清理：删除 0.18.0–0.18.9 共 10 个旧包（回收站），只留 0.18.10
+
 ## 0.18.9 - 2026-12-15 · 三条规则作用域闭环（开屏↔页内隔离）
 
 用户要求逐条检查三个作用域不变量：①开屏的自定义规则和内置规则绝不碰页内；②页内采集的规则
