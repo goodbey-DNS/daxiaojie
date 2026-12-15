@@ -34,10 +34,27 @@
 - 用真实 dump（380 节点）核对：弹窗子树 12 节点、clickable=0、无危险词、合格无字 ImageView
   只有 ✕（104×79，aspect 1.32，其余是 1220×1286 / 1220×222 被尺寸/宽高比排除）
 
-### 待验
+### 真机验证（16:37，0.18.3 / 175，探针 SD1）
 
-装 0.18.3 后重进抖音商城，弹窗**没有再现**（疑似关掉后当天不再弹）。真机命中待下次弹窗复现；
-届时日志应为 `selfdrawn-hit com.ss.android.ugc.aweme 自绘弹窗(「弹窗」容器内无文字方形小图)`。
+抖音商城弹窗关掉后当天不再出现（重进商城无弹窗），改用探针新增场景 **SD1** 复刻同一形态：
+容器 `contentDescription="弹窗"` 全屏、内层 FrameLayout `desc="活动卡片"`（66% 屏，作为中间容器）、
+右上 102×78 无文字 ImageView 仅用 `OnTouchListener`（不设 clickable → 无障碍 clickable=false）。
+冷启动 SD1（先回桌面再起，避免抖音残留在前台干扰）日志：
+
+```
+hot-close com.test.splashprobe scans=30 hits=0
+selfdrawn-hit com.test.splashprobe 自绘弹窗(「弹窗」容器内无文字方形小图)
+page-ad-hit com.test.splashprobe
+SCENE SD1 CLICK OK-CLOSE
+```
+
+→ 新通道在真机上命中、dispatchGesture 点中不可点 ImageView 中心并关掉弹窗。
+
+踩坑：SD1 初版没给内层 FrameLayout 加 desc → 引擎树里只剩 3 个节点（内层容器被无障碍折叠），
+`nearestContainer` 找不到 22–88% 祖先 → 不命中；加 `desc="活动卡片"` 后树里可见才通过。
+另：跑探针前若抖音在前台，切到探针后引擎会误把抖音当热窗口（`hot-open com.ss.android.ugc.aweme`），
+P1 那次因此没过——先 `KEYCODE_HOME` 再起场景即可。
+
 
 ## 0.18.2 - 2026-12-15 · 页内弹窗通道加「为什么没关」诊断行 page-ad-miss
 
