@@ -206,6 +206,13 @@ object RuleStore {
     @Volatile
     private var cacheVer: Int = -1
 
+    /**
+     * 0.18.7（codex 审查 P2-19）：读缓存与解析也进同一把锁。以前只有 [write]/[flushHits]
+     * 是 @Synchronized，add/remove/setEnabled/cycleAction/setScope/importFrom 都是
+     * 「read → 改 → write」两步：主线程 UI 操作与 IO 线程备份恢复交错时会基于同一份旧列表
+     * 各自写回，后写覆盖先写（刚加的规则被删、命中统计丢失）。现在整个读改写在同一临界区。
+     */
+    @Synchronized
     private fun read(context: Context): MutableList<SkipAppRule> {
         val v = version(context)
         if (v == cacheVer) return cache.toMutableList()
@@ -345,7 +352,8 @@ object RuleStore {
         cache = out
     }
 
-    /** 只保留一条：同 App 同匹配条件的重复规则没有意义 */
+    /** 只保留一条：同 App 同匹配条件的重复规则没有意义（整段 read-modify-write 原子，P2-19） */
+    @Synchronized
     fun add(context: Context, rule: SkipAppRule) {
         val rules = read(context)
         rules.removeAll { sameMatcher(it, rule) }
@@ -373,6 +381,7 @@ object RuleStore {
             a.zoneR == b.zoneR && a.zoneB == b.zoneB &&
             a.xRatio == b.xRatio && a.yRatio == b.yRatio
 
+    @Synchronized
     fun remove(context: Context, id: String) {
         write(context, read(context).filter { it.id != id })
     }
@@ -381,25 +390,42 @@ object RuleStore {
     data class ImportOutcome(val ok: Int, val skipped: Int)
 
     /**
+     * 备份恢复第一步（0.18.7，P2-17/18）：**只解析、不落盘**。JSON 非法直接抛异常，
+     * 两条路径都不触碰现有规则 —— 让 Backup 能在任何写盘之前把整份恢复校验完。
+     */
+    fun parseForImport(bytes: ByteArray): Pair<List<SkipAppRule>, Int> {
+        val text = String(bytes, Charsets.UTF_8).trim()
+        val arr = JSONArray(text)
+        return parseAll(arr)
+    }
+
+    /** 备份恢复第二步：把已校验的解析结果原子落盘（P2-17 的事务提交阶段） */
+    @Synchronized
+    fun applyImport(context: Context, parsed: List<SkipAppRule>) {
+        write(context, parsed)
+    }
+
+    /**
      * 从备份恢复：解析后按当前格式规范化落盘，返回真实可用条数。
      *
      * 以前是「校验是 JSON 数组就原样写回」，于是残缺条目能骗过校验：提示恢复 5 条，
      * 实际读出来 0 条。现在先解析成对象再 write，坏条目当场丢掉并计数告诉用户，
      * 下一次读到的就是干净数据。
      */
+    @Synchronized
     fun importFrom(context: Context, bytes: ByteArray): ImportOutcome {
-        val text = String(bytes, Charsets.UTF_8).trim()
-        val arr = JSONArray(text)
-        val (parsed, skipped) = parseAll(arr)
+        val (parsed, skipped) = parseForImport(bytes)
         write(context, parsed)
         return ImportOutcome(parsed.size, skipped)
     }
 
+    @Synchronized
     fun setEnabled(context: Context, id: String, enabled: Boolean) {
         write(context, read(context).map { if (it.id == id) it.copy(enabled = enabled) else it })
     }
 
     /** 切换动作（点击 → 返回键 → 只匹配 → 点击） */
+    @Synchronized
     fun cycleAction(context: Context, id: String): SkipAppRule? {
         var updated: SkipAppRule? = null
         val rules = read(context).map { r ->
@@ -417,6 +443,7 @@ object RuleStore {
     }
 
     /** 切换作用范围：本页面 ↔ 全应用（需要一个 Activity 值才能设成"本页面"） */
+    @Synchronized
     fun setScope(context: Context, id: String, activity: String?): SkipAppRule? {
         var updated: SkipAppRule? = null
         val rules = read(context).map { r ->

@@ -52,6 +52,14 @@ object KeywordStore {
 
     private fun splitWords(raw: String): List<String> = raw
         .split(',', '，', '、', ';', '；', ' ')
+        .let { normalizeWords(it) }
+
+    /**
+     * 0.18.7（codex 审查 P2-20）：导入 / 解析统一走这里规范化——裁剪长度、去空、去重、
+     * 截到 [KeywordRule.MAX_WORDS]。以前 parseOne 直接收下数组里的原样字符串，
+     * 手改或恶意备份能注入上万条词、超长字符串和重复词，绕过 UI 的 20 条 / 10 字限制。
+     */
+    private fun normalizeWords(raw: List<String>): List<String> = raw
         .map { it.trim().take(KeywordRule.MAX_LEN) }
         .filter { it.isNotEmpty() }
         .distinct()
@@ -68,10 +76,10 @@ object KeywordStore {
      */
     private fun parseOne(j: JSONObject, fallbackId: String): KeywordRule? {
         val hits = j.optJSONArray("hits")?.let { a ->
-            (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() }
+            normalizeWords((0 until a.length()).map { a.optString(it) })
         } ?: emptyList()
         val excludes = j.optJSONArray("excludes")?.let { a ->
-            (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() }
+            normalizeWords((0 until a.length()).map { a.optString(it) })
         } ?: emptyList()
         // 两边都为空的条目起不了任何作用，留着只会在界面上占一行
         if (hits.isEmpty() && excludes.isEmpty()) return null
@@ -98,6 +106,7 @@ object KeywordStore {
         return out to skipped
     }
 
+    @Synchronized
     private fun read(context: Context): List<KeywordRule> {
         val f = file(context)
         if (!f.exists()) return emptyList()
@@ -159,6 +168,7 @@ object KeywordStore {
      * 合并规则：命中词 / 排除词各自取并集（去重、按 [KeywordRule.MAX_WORDS] 截断），
      * 启用状态保留用户原来的选择——用户关掉这份词表是明确表态，加几个词不该把它重新打开。
      */
+    @Synchronized
     fun add(context: Context, rule: KeywordRule) {
         val rules = read(context).toMutableList()
         val at = rules.indexOfFirst { it.app == rule.app }
@@ -175,19 +185,36 @@ object KeywordStore {
         write(context, rules)
     }
 
+    @Synchronized
     fun remove(context: Context, id: String) {
         write(context, read(context).filter { it.id != id })
     }
 
-    /** 从备份恢复：解析后规范化落盘（坏条目丢弃并计数），并让服务重新取词 */
-    fun importFrom(context: Context, bytes: ByteArray): ImportOutcome {
+    /**
+     * 备份恢复第一步（0.18.7，P2-17/20）：只解析不落盘；JSON 非法抛异常，词表不动。
+     * 解析时统一走 [normalizeWords]（长度/去重/数量上限与 UI 输入一致）。
+     */
+    fun parseForImport(bytes: ByteArray): Pair<List<KeywordRule>, Int> {
         val text = String(bytes, Charsets.UTF_8).trim()
         val arr = JSONArray(text)
-        val (parsed, skipped) = parseAll(arr)
+        return parseAll(arr)
+    }
+
+    /** 备份恢复第二步：把已校验的解析结果落盘 */
+    @Synchronized
+    fun applyImport(context: Context, parsed: List<KeywordRule>) {
+        write(context, parsed)
+    }
+
+    /** 从备份恢复：解析后规范化落盘（坏条目丢弃并计数），并让服务重新取词 */
+    @Synchronized
+    fun importFrom(context: Context, bytes: ByteArray): ImportOutcome {
+        val (parsed, skipped) = parseForImport(bytes)
         write(context, parsed)
         return ImportOutcome(parsed.size, skipped)
     }
 
+    @Synchronized
     fun setEnabled(context: Context, id: String, enabled: Boolean) {
         write(context, read(context).map { if (it.id == id) it.copy(enabled = enabled) else it })
     }

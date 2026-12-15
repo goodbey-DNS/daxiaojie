@@ -109,13 +109,16 @@ object PageAdScanner {
         "分享", "收藏", "更多", "评论", "点赞", "购物车", "菜单", "设置", "搜索",
     )
 
-    /** 危险词：命中即放弃。权限 / 支付 / 账号类弹窗绝不能碰 */
+    /** 危险词：命中即放弃。权限 / 支付 / 账号 / 删数据类弹窗绝不能碰 */
     val DANGER_WORDS = listOf(
         "允许", "拒绝", "权限", "授权",
         "支付", "付款", "确认支付", "立即支付", "免密",
         "实名", "身份证", "登录", "注册", "密码", "验证码",
         "隐私", "用户协议", "服务协议", "位置信息", "通讯录",
         "相机", "麦克风", "相册", "通知权限",
+        // 0.18.7（codex 审查 P2-14）：注释一直说危险词含删除/卸载，实际表里没有；
+        // 卸载确认、删除数据、恢复出厂这类弹窗的「确认/取消」绝不能被当成广告 ✕。
+        "删除", "卸载", "移除", "清空", "格式化", "恢复出厂", "重置",
         // 业务页面特征（0.17.96，真机实测换来的）：淘宝首页顶部区域含「红包签到」
         // （AD_WORDS 的「红包」命中），把整个首页顶部判成广告容器，点出了商品浮层。
         // 这些词只出现在「页面」，不会出现在广告弹窗里。
@@ -958,16 +961,22 @@ object PageAdScanner {
         "升级新版本", "更新提示", "应用更新", "软件更新", "发现更新",
     )
 
-    /** 升级弹窗的「升级」主按钮（不能点的那个）：容器里必须有它才算升级弹窗 */
+    /**
+     * 升级弹窗的「升级」主按钮（不能点的那个）：容器里必须有它才算升级弹窗。
+     * 0.18.7（codex 审查 P2-14）：改为**精确短语**匹配（以前是 contains，「更新内容」这类
+     * 正文里的半截词也能算 CTA）。
+     */
     val UPDATE_ACTION_WORDS = listOf(
         "立即升级", "立即更新", "马上升级", "马上更新", "去升级", "去更新",
-        "升级到最新", "立即安装", "立即下载", "立即体验", "升级", "更新", "安装",
+        "升级到最新", "升级到最新版本", "升级新版本", "升级体验", "立即升级体验",
+        "立即体验", "立即安装", "立即下载", "升级", "更新", "安装",
     )
 
-    /** 升级弹窗的「取消」类按钮（要点它） */
+    /** 升级弹窗的「取消」类按钮短语（0.18.7：精确匹配，以前 contains 会把「取消订单」等也算进来） */
     val UPDATE_CANCEL_WORDS = listOf(
-        "取消", "暂不升级", "暂不更新", "暂不", "以后再说", "下次再说", "稍后再说",
-        "稍后再升级", "稍后升级", "稍后", "暂缓", "不了", "忽略", "关闭",
+        "取消", "暂不升级", "暂不更新", "暂不升级体验", "暂不", "暂不需要",
+        "以后再说", "下次再说", "稍后再说", "稍后再升级", "稍后升级", "稍后",
+        "暂缓", "不了", "忽略", "忽略此版本", "关闭", "以后升级", "下次提醒", "稍后提醒",
     )
 
     /**
@@ -1001,7 +1010,7 @@ object PageAdScanner {
                 val c = nodes.getOrNull(cur) ?: break
                 guard++
                 if (c.visible) {
-                    updateContainerHit(c, t, children)?.let { return it }
+                    updateContainerHit(c, t, children, screenW, screenH)?.let { return it }
                 }
                 cur = c.parent
             }
@@ -1013,7 +1022,11 @@ object PageAdScanner {
         c: Snap,
         title: String,
         children: Map<Int, MutableList<Snap>>,
+        screenW: Int,
+        screenH: Int,
     ): Hit? {
+        // 0.18.7（P2-14）：整页的「检查更新 / 软件更新」设置页不是弹窗——容器铺满屏就不认
+        if (c.area >= screenW.toLong() * screenH * 0.9) return null
         if (hasDangerWord(c, children)) return null
         if (hasPageControl(c, children)) return null
         if (hasWebView(c, children)) return null
@@ -1023,9 +1036,10 @@ object PageAdScanner {
             if (!s.visible || !s.clickable) return@forEachInSubtree
             val t = s.text.ifBlank { s.desc }.trim()
             if (t.isEmpty() || t.length > 8) return@forEachInSubtree
-            if (UPDATE_CANCEL_WORDS.any { t == it || t.contains(it) }) {
+            // 0.18.7（P2-14）：CTA 与取消钮都必须精确等于短语，不再 contains
+            if (t in UPDATE_CANCEL_WORDS) {
                 cancelCands.add(s)
-            } else if (UPDATE_ACTION_WORDS.any { t.contains(it) }) {
+            } else if (t in UPDATE_ACTION_WORDS) {
                 cta = true
             }
         }

@@ -950,4 +950,58 @@ class PageAdScannerTest {
         assertNotNull(hit)
         assertEquals(3, hit!!.index)
     }
+
+    // —— 升级弹窗：精确短语 + 整页不算弹窗（0.18.7，codex 审查 P2-14）——
+
+    @Test
+    fun `升级弹窗 取消订单这种业务按钮不算取消钮`() {
+        // 0.18.7：取消类按钮改为精确短语匹配；「取消订单」含「取消」但不在表里
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 90, 700, 990, 1500),
+            n(2, 1, 150, 760, 930, 840, text = "发现新版本", cls = "android.widget.TextView"),
+            n(3, 1, 150, 1380, 540, 1460, text = "取消订单", cls = "android.widget.TextView", clickable = true),
+            n(4, 1, 540, 1380, 930, 1460, text = "立即更新", cls = "android.widget.TextView", clickable = true),
+        )
+        assertNull(PageAdScanner.findUpdateCancel(nodes, screenW, screenH))
+    }
+
+    @Test
+    fun `升级弹窗 正文里的更新半截词不算CTA`() {
+        // 0.18.7：CTA 也改为精确匹配；「检查更新内容」这种正文不算升级 CTA
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 90, 700, 990, 1500),
+            n(2, 1, 150, 760, 930, 840, text = "发现新版本", cls = "android.widget.TextView"),
+            n(3, 1, 150, 900, 700, 960, text = "检查更新内容", cls = "android.widget.TextView", clickable = true),
+            n(4, 1, 150, 1380, 540, 1460, text = "取消", cls = "android.widget.TextView", clickable = true),
+        )
+        assertNull(PageAdScanner.findUpdateCancel(nodes, screenW, screenH))
+    }
+
+    @Test
+    fun `升级弹窗 容器铺满整屏 不算弹窗不命中`() {
+        // 整页「检查更新」设置页不是弹窗（不能点全屏容器里的「取消」）
+        val nodes = mutableListOf(
+            n(0, 0, 0, 0, screenW, screenH),
+            n(1, 0, 0, 0, screenW, screenH, cls = "android.widget.FrameLayout"),
+            n(2, 1, 150, 300, 930, 360, text = "发现新版本", cls = "android.widget.TextView"),
+            n(3, 1, 150, 1200, 540, 1300, text = "取消", cls = "android.widget.TextView", clickable = true),
+            n(4, 1, 540, 1200, 930, 1300, text = "立即升级", cls = "android.widget.TextView", clickable = true),
+        )
+        assertNull(PageAdScanner.findUpdateCancel(nodes, screenW, screenH))
+    }
+
+    @Test
+    fun `升级弹窗内含删除卸载字样 属于危险词不命中`() {
+        val nodes = listOf(
+            "卸载后将清除全部应用数据",
+            "删除本地缓存后不可恢复",
+        ).map { txt ->
+            val ns = xunleiUpgradeDialog()
+            ns.add(n(6, 1, 150, 1000, 930, 1060, text = txt, cls = "android.widget.TextView"))
+            ns
+        }
+        nodes.forEach { assertNull(PageAdScanner.findUpdateCancel(it, screenW, screenH)) }
+    }
 }

@@ -109,6 +109,17 @@ class SkipAccessibilityService : AccessibilityService() {
     /** 页面指纹变化导致的页内补扫重排次数：每包最多 2 次，防止动画页面无限重排 */
     private val pageAdSweepRetries = HashMap<String, Int>()
 
+    /**
+     * 页内规则「按命中位置」记账的 key 会随弹窗位置累积；每包留最近 24 个即可
+     * （0.18.7，P2-16）。只删计数 key，不动同名前缀的冷却 key 与其它规则。
+     */
+    private fun prunePageAdGateKeys(pkg: String) {
+        val prefix = "$pkg|${BuiltinRules.PAGE_AD_RULE.id}|"
+        val keys = ruleState.keys.filter { it.startsWith(prefix) }
+        if (keys.size <= 32) return
+        keys.take(keys.size - 24).forEach { ruleState.remove(it) }
+    }
+
     /** 页内几何通道没命中时的诊断落痕：同包 10 秒最多一条（0.18.2） */
     private val lastPageAdMissAt = HashMap<String, Long>()
 
@@ -473,6 +484,10 @@ class SkipAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        // 0.18.7（codex 审查 P2-21）：先摘掉所有延迟回调与静态回调，服务销毁后不再执行
+        // 任何动作（schedulePageAdSweep / bubbleClicked 恢复 / verifySkip 重试等都挂在 mainHandler）
+        runCatching { mainHandler.removeCallbacksAndMessages(null) }
+        com.noteatoranges.skipad.util.CaptureBubble.onClick = null
         // 热窗口没走完就被销毁（换包、手动关开关）：把合并窗口还原，别把 50ms 留给下一次
         runCatching { exitHotWindow(SystemClock.elapsedRealtime()) }
         // 记账攒在内存里，服务被杀就丢了：退出前补一次落盘
@@ -502,6 +517,7 @@ class SkipAccessibilityService : AccessibilityService() {
         com.noteatoranges.skipad.util.CaptureBubble.hide(this)
         // 250ms 在部分 ROM 上不够：圆钮移除后焦点/窗口列表还在变，取到的树是空的
         mainHandler.postDelayed({
+            if (inst == null) return@postDelayed
             try {
                 sendBroadcast(Intent(snapshotAction).setPackage(packageName))
             } catch (t: Throwable) {
@@ -509,6 +525,7 @@ class SkipAccessibilityService : AccessibilityService() {
             }
         }, BUBBLE_HIDE_DELAY_MS)
         mainHandler.postDelayed({
+            if (inst == null) return@postDelayed
             // 悬浮窗可能被系统拒绝（权限被收回、窗口数超限），抛出来会带走进程
             try {
                 if (com.noteatoranges.skipad.util.CaptureBubble.isEnabled(this)) {
@@ -716,6 +733,24 @@ class SkipAccessibilityService : AccessibilityService() {
     }
 
     /**
+     * 类名像不像开屏 / 广告 / 启动页（0.18.7，续窗闸）。
+     *
+     * 续窗是为「开屏拆两段且都在自己包里」（360 清理大师 SplashActivity →
+     * SplashRecommendActivity）准备的；主界面类名（MainActivity / MainTabActivity /
+     * HomeActivity …）不在这个表里，不再给续窗，避免点完开屏后又在主界面上点一次。
+     */
+    private fun looksLikeSplashAdActivity(act: String): Boolean {
+        val n = act.substringAfterLast('.').lowercase(java.util.Locale.ROOT)
+        if (n.isEmpty()) return false
+        return retryActHints.any { n.contains(it) }
+    }
+
+    private val retryActHints = listOf(
+        "splash", "advert", "adactivity", "ad_", "_ad", "welcome", "launch",
+        "start", "recommend", "promo", "guide", "opening",
+    )
+
+    /**
      * 点击成功后，若同一个包里换了 Activity 且发生在 [RETRY_AFTER_HIT_MS] 内，续开一次开屏窗口。
      *
      * 0.17.53 实测的形态：360 清理大师 `SplashActivity` 点掉之后紧跟
@@ -752,6 +787,17 @@ class SkipAccessibilityService : AccessibilityService() {
         }
         // 同一个页面里刷新内容不算换页，交给正常的 onPageChanged 处理
         if (newAct.isNotEmpty() && newAct == lastHitAct[pkg].orEmpty()) return
+        // 0.18.7（收尾：S1 探针回归暴露的既有问题）：续窗只给「类名像开屏/广告/启动页」
+        // 的新 Activity。以前任意新页面都续：点掉开屏后进入主界面（MainActivity /
+        // MainTabActivity）也会再开 4 秒热窗口，主界面上恰好有「跳过」文字就被二次点击
+        // （探针 S1 的 `PROBE main skip clicked`，0.18.3 旧日志同样出现）。宁可漏掉
+        // 类名不像的续窗，也不在点完之后再碰主界面。
+        if (!looksLikeSplashAdActivity(newAct)) {
+            traceV("retry-skip-not-splash $pkg act=${newAct.substringAfterLast('.')}")
+            lastHitAt.remove(pkg)
+            lastHitAct.remove(pkg)
+            return
+        }
         lastHitAt.remove(pkg)
         lastHitAct.remove(pkg)
         if (pkg in blacklist) return
@@ -1389,14 +1435,23 @@ class SkipAccessibilityService : AccessibilityService() {
         tag: String,
     ): Boolean {
         val rule = BuiltinRules.PAGE_AD_RULE
-        val gateKey = "$pkg|${rule.id}"
-        if (!gate(gateKey, rule.cooldownMs, rule.maxCount, now)) return false
+        // 0.18.7（codex 审查 P2-16）：冷却按 App+规则 10 秒（同一 App 不分弹窗，防连点）；
+        // 次数上限按「命中控件位置桶」各记 1 次。以前 count 挂在 Activity 上，单 Activity
+        // App（弹窗/页面同一个类）关掉一次页内弹窗后整 App 的页内通道永久 gate-max。
+        // 现在不同弹窗的 ✕（位置不同）各有一次机会；同一位置仍受冷却 + 单击去重约束。
+        val cooldownKey = "$pkg|${rule.id}"
+        if (!gate(cooldownKey, rule.cooldownMs, 0, now)) return false
+        val hitKey = runCatching { rectKeyOf(node) }.getOrDefault("")
+        val countKey = "$pkg|${rule.id}|$hitKey"
+        prunePageAdGateKeys(pkg)
+        if (!gate(countKey, 0L, rule.maxCount, now)) return false
         dumpTree(root, pkg, tag)
         if (!clickNodeOnce(node)) {
             traceD("$tag-fail $pkg $reason")
             return false
         }
-        commitGate(gateKey, now)
+        commitGate(cooldownKey, now)
+        commitGate(countKey, now)
         // 不走开屏那套收手逻辑：这里没有热窗口，也不该关掉开屏窗口状态
         lastSkipPkg = pkg
         lastSkipAt = now
@@ -1716,8 +1771,13 @@ class SkipAccessibilityService : AccessibilityService() {
             isBuiltinRuleId(p.ruleId) -> {
                 // 页面已经换掉 = 点击生效了。新页面上同样的字不是「目标还在」，
                 // 拿它去补刀就是往正文里点一下
+                //
+                // 0.18.7：页面身份必须两侧都已知且一致才复核。以前 p.act 为空（部分 App 的
+                // WSC 不带类名）时这条检查直接放过 → 新页面同位置出现同样的字（探针 S1：
+                // MainActivity 的「跳过」和开屏页同一矩形）被判「目标还在」，补刀 retry 用
+                // clickPoint 点中主界面按钮。读不到页面身份就不补点（宁可漏跳）。
                 val cur = lastActivityClass[p.pkg].orEmpty()
-                if (p.act.isNotEmpty() && cur.isNotEmpty() && cur != p.act) null
+                if (p.act.isEmpty() || cur.isEmpty() || cur != p.act) null
                 else findBuiltinTarget(p.pkg, p.ruleId, p.rectKey)
             }
             else -> findUserTargetInAnyWindow(p.pkg, p.ruleId)

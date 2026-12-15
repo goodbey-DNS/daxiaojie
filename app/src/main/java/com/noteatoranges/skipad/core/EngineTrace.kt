@@ -95,6 +95,71 @@ object EngineTrace {
 
     private val ioLock = Any()
 
+    private data class WriteLine(val stamped: String, val decision: Boolean)
+
+    /** 待落盘队列上限：主线程只入队，满了丢最旧一条（诊断层降级，绝不阻塞无障碍回调） */
+    private const val IO_QUEUE_MAX = 2000
+
+    private val ioQueue = java.util.concurrent.ArrayBlockingQueue<WriteLine>(IO_QUEUE_MAX)
+
+    private val ioStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * 落盘单线程（0.18.7，codex 审查 P2-12）。
+     *
+     * 以前 `add()` 在调用线程里直接 append + 每条 flush；`onAccessibilityEvent` 跑在主线程，
+     * 高频事件 + 慢存储时会掉帧甚至 ANR。现在主线程只做「入内存 + 入队」，
+     * 后台线程成批取出写入。
+     */
+    private fun ensureWriterThread() {
+        if (!ioStarted.compareAndSet(false, true)) return
+        Thread({ ioLoop() }, "engine-trace-io").apply { isDaemon = true }.start()
+    }
+
+    private fun ioLoop() {
+        while (true) {
+            val first = try {
+                ioQueue.take()
+            } catch (e: InterruptedException) {
+                return
+            }
+            writeOne(first)
+            // 把队列里已经积压的一并写掉，减少系统调用
+            while (true) {
+                val more = ioQueue.poll() ?: break
+                writeOne(more)
+            }
+        }
+    }
+
+    private fun writeOne(w: WriteLine) {
+        runCatching { appendToFile(w.stamped) }
+        if (w.decision) runCatching { appendDecision(w.stamped) }
+    }
+
+    private fun enqueueWrite(stamped: String, decision: Boolean) {
+        if (dir == null) return
+        ensureWriterThread()
+        if (!ioQueue.offer(WriteLine(stamped, decision))) {
+            ioQueue.poll()
+            ioQueue.offer(WriteLine(stamped, decision))
+        }
+    }
+
+    /** 等后台队列写空（导出 / 读结论行前调用）；最多等 [timeoutMs] */
+    fun flushPending(timeoutMs: Long = 800L) {
+        if (dir == null) return
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (ioQueue.isNotEmpty() && System.currentTimeMillis() < deadline) {
+            try {
+                Thread.sleep(5)
+            } catch (e: InterruptedException) {
+                break
+            }
+        }
+        synchronized(ioLock) { runCatching { writer?.flush() } }
+    }
+
     /**
      * 初始化落盘目录。幂等，可以在服务与界面里重复调用。
      *
@@ -124,9 +189,9 @@ object EngineTrace {
         if (buf.size >= CAPACITY) buf.removeFirst()
         buf.addLast(memFmt.format(now) + " " + msg)
         val stamped = fileFmt.format(now) + " " + msg
-        appendToFile(stamped)
-        // 结论行额外留一份：滚动日志很快会把它们冲掉，而这一份是给「诊断」页读的
-        if (isDecision(msg)) appendDecision(stamped)
+        // 0.18.7（codex 审查 P2-12）：落盘改为后台单线程批量写，主线程只入队；
+        // 结论行标记一起带过去，由后台线程追加。
+        enqueueWrite(stamped, isDecision(msg))
     }
 
     private fun isDecision(msg: String): Boolean {
@@ -153,6 +218,7 @@ object EngineTrace {
 
     /** 结论日志的全部行（时间升序）；没有文件时返回空 */
     fun decisionLines(): List<String> {
+        flushPending()
         val d = dir ?: return emptyList()
         val f = File(d, DECISION_FILE)
         if (!f.isFile) return emptyList()
@@ -199,6 +265,7 @@ object EngineTrace {
 
     /** 清掉落盘日志（含关闭当前写句柄） */
     fun clearFiles() {
+        ioQueue.clear()
         synchronized(ioLock) {
             runCatching { writer?.close() }
             writer = null
@@ -236,6 +303,8 @@ object EngineTrace {
      * 导出时不能把它漏掉。
      */
     fun exportText(): String {
+        // 0.18.7：导出前等后台队列写空，避免刚发生的那几条还没落盘
+        flushPending()
         val sb = StringBuilder()
         files().forEach { f ->
             sb.append("===== ").append(f.name).append(" =====\n")

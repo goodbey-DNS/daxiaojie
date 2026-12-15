@@ -5,12 +5,14 @@ import android.graphics.RectF
 /**
  * 跳过规则模型：一条规则 = 一组匹配条件 + 一个动作。
  *
- * 0.17.0 起内置通用词表撤除，所有规则都来自用户从快照点选生成
- * （见 [com.noteatoranges.skipad.db.RuleStore]），并按 App 隔离生效。
+ * 0.18.7 口径（修正旧注释）：规则来源有用户从快照点选生成（[com.noteatoranges.skipad.db.RuleStore]，
+ * 按 App+页面隔离生效）、开屏窗口内的内置词表（[BuiltinRules]）与用户手输关键字（`kw:<pkg>`）。
+ * 页内弹窗 / 横幅 / 升级弹窗 / 自绘整图弹窗不经过本模型，由 [PageAdScanner] 负责。
  *
  * 防误触双约束是本模型的底线（任何匹配都必须同时过这两关）：
  * - [maxTextLength]：节点文本超长视为正文里提到关键字，不是按钮；
- * - [maxAreaRatio]：可点击祖先面积占屏比例过大视为大图上印的假按钮。
+ * - [maxAreaRatio]：可点击祖先面积占屏比例过大视为大图上印的假按钮；
+ *   0.18.6 起可点祖先还须是「按钮级」（见 [NodeGates.buttonAncestorAllowed]）。
  */
 data class SkipRule(
     val id: String,

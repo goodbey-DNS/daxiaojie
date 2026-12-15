@@ -2,6 +2,61 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.7 - 2026-12-15 · codex 审查剩余 P2×11 + P3 文档 + S1 补刀误点（有问题有收益的都处理）
+
+### P2（11 条）
+
+- **P2-12 诊断日志异步化**（`EngineTrace.kt`）：`add()` 不再在调用线程（多在主线程无障碍回调）
+  直接 append+flush，改为入有界队列（2000，满则丢最旧）交后台单线程 `engine-trace-io`
+  成批写；`exportText()` / `decisionLines()` 先 `flushPending()` 等队列写空；`clearFiles()` 先清队列。
+- **P2-13 诊断导出加隐私提示**（`MaintenanceActivity.exportEngineLog`）：导出前弹确认框，说明日志含
+  命中时的控件文字 / contentDescription / 资源 id（抓过聊天、账单、验证码页面会一起走）；
+  确认后才生成文件并分享（`doExportEngineLog`）。
+- **P2-14 升级弹窗精确词 + 危险词补齐**（`PageAdScanner.kt`）：`UPDATE_CANCEL_WORDS` /
+  `UPDATE_ACTION_WORDS` 改为**精确短语**匹配（`t in list`，不再 contains：「取消订单」「检查更新内容」
+  不算）；容器面积 ≥90% 屏（整页检查更新设置页）不算弹窗；`DANGER_WORDS` 补「删除/卸载/移除/
+  清空/格式化/恢复出厂/重置」（注释里写着但表里一直没有）。新增 4 条单测。
+- **P2-15 删掉被丢弃的事件声明**（`accessibility_service_config.xml`）：去掉 `typeWindowsChanged`
+  （handleEvent 入口本来就丢弃它，配置与行为不符还白收事件）。
+- **P2-16 页内弹窗计数按命中位置**（`SkipAccessibilityService.firePageAd`）：冷却键仍 `pkg|page-ad-close`
+  按 App 10 秒；次数上限键改为 `pkg|page-ad-close|<命中控件矩形桶>` 各 1 次——单 Activity App 关掉
+  一个弹窗后不再整 App 永久 gate-max。`prunePageAdGateKeys` 每包保留最近 24 个。
+- **P2-17/18 备份恢复事务化 + manifest 必填**（`Backup.kt`、`RuleStore/KeywordStore.parseForImport/applyImport`、
+  `MaintenanceActivity`）：先整份解压+校验+解析（不落盘），都通过才提交；规则/关键字写失败回滚旧文件；
+  快照先写 `.staging-<uuid>` 再换入正式目录；manifest.json 必须存在且可解析、app 必须是新标识或旧标识；
+  失败返回 `RestoreResult.Failed(reason)`，UI 显示具体原因（不再是「不是可识别的备份」一招通吃）。
+- **P2-19 存储读改写同锁**（`RuleStore` / `KeywordStore`）：`read` 及 add/remove/setEnabled/cycleAction/
+  setScope/importFrom 全部 `@Synchronized`（与 write 同一把锁，可重入），UI 与服务/备份并发不再丢更新。
+- **P2-20 关键字导入规范化**（`KeywordStore`）：新增 `normalizeWords`（trim + 裁 10 字 + 去空 + 去重 +
+  截 20 条），`parseOne`（读盘与导入共用）走它，手改/恶意备份不再绕过 UI 限制。
+- **P2-21 服务销毁清理**（`SkipAccessibilityService.onDestroy` / `bubbleClicked`）：`mainHandler.removeCallbacksAndMessages(null)`
+  + `CaptureBubble.onClick = null`，两处延迟回调入口加 `if (inst == null) return`。
+- **P2-22 高频路径**：本轮做了 EngineTrace 异步化（见 P2-12）与 0.18.6 的 factsCache 单次扫描复用；
+  整树快照跨扫描器共享属较大重构，暂未做（如实记录）。
+
+### P3 与遗留
+
+- **P3-23**：审查副本漏拷 `gradlew/gradlew.bat/app/proguard-rules.pro` 造成的误报（仓库实际都有），不改。
+- **P3-24**：0.18.6 已把两条「已知误杀」改 `assertNull` 并补负向/正例；本轮补 4 条升级弹窗用例（220 条）。
+  服务层状态机（PendingSkip / gate / 续窗）仍无 JVM 单测（依赖 Android 运行时），如实记录。
+- **P3-25 文档口径修正**：`docs/design.md` 把「当前真正生效的只有两条」改成 0.18.7 的 7 条通道清单；
+  `NodeScanner` / `SkipRule` 头部注释同步（规则来源三处 + PageAdScanner 通道）。
+- **S1 补刀误点（本轮回归抓到并修）**：点掉开屏后核验时 `p.act` 为空（部分 App WSC 不带类名），
+  Activity 变化检查被绕过 → `findBuiltinTarget` 在新页面同一矩形（探针 MainActivity 的「跳过」）判成
+  「目标还在」→ 补刀 `retry#2` 用 clickPoint 点中主界面。现在内置规则核验要求**两侧 Activity 都已知且一致**
+  才复核（读不到身份就不补点，宁可漏跳）；同时 `maybeReopenAfterHit` 续窗只给类名像开屏/广告/启动页的
+  新 Activity（splash/advert/welcome/launch/start/recommend/promo/guide/opening，主界面类名不再续窗）。
+
+### 验证
+
+- 单测 216 → **220 条 0 失败**；lintRelease「No issues found」；APK 3,196,760 B；装机 0.18.7 / 179（ac250e7d）
+- 探针 8 场景真机回归全过：N5 零点击（其它窗口闸 `win#335`）；S1 `SCENE S1 CLICK skip-text-button`
+  且 **`PROBE main skip clicked` 0 次、`retry#` 0 次**（修复前 0.18.6 两次回归都命中该陷阱）；
+  C1 `OK-SKIP`；P1 `page-ad-hit 容器含广告词「立即下载」→ OK-CLOSE`；P3 `page-ad-miss danger=1` 零点击；
+  SD1 `selfdrawn-hit → OK-CLOSE`；B1 `banner-hit 横幅关闭钮「…orchard_banner_close」→ OK-CLOSE`；
+  U1 `update-cancel-hit → OK-CANCEL`
+- 踩坑：`looksLikeSplashAdActivity` 用了块体函数却漏 `return`；Backup 新代码忘记 import；改完即被编译抓出。
+
 ## 0.18.6 - 2026-12-15 · codex 全量审查后修 P0×2 + P1×10（误点红线收紧）
 
 ### 起因

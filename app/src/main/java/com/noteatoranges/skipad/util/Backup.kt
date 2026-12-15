@@ -1,6 +1,8 @@
 package com.noteatoranges.skipad.util
 
 import android.content.Context
+import com.noteatoranges.skipad.db.KeywordStore
+import com.noteatoranges.skipad.db.RuleStore
 import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.File
@@ -126,132 +128,188 @@ object Backup {
             ?.maxByOrNull { it.lastModified() }
     }
 
+    /** 恢复结果（0.18.7，P2-17）：失败要能区分「不是备份 / 超限 / 读盘 / 写盘」，不再一律说格式错 */
+    sealed class RestoreResult {
+        data class Ok(val restored: Restored) : RestoreResult()
+        data class Failed(val reason: String) : RestoreResult()
+    }
+
     /**
-     * 从备份 zip 恢复。
+     * 从备份 zip 恢复（0.18.7，codex 审查 P2-17 / P2-18）。
      *
-     * 覆盖策略：rules.json / keywords.json 存在才覆盖（备份里没有就不动现有数据），
+     * 覆盖策略不变：rules.json / keywords.json 存在才覆盖（备份里没有就不动现有数据），
      * 快照按目录名合并（不删已有），因为目录名带时间戳，重名即同一份。
      * 调用方负责先做一次自保备份。
+     *
+     * 两步走（P2-17，事务性）：**先整份解压 + 校验 + 解析（不写盘），全部通过才提交**；
+     * 以前先 importFrom 规则、关键字，再检查快照目录数超限并抛错 → 用户看到「不是可识别
+     * 的备份」，规则和关键字其实已经被覆盖。现在快照先写临时目录再换入，规则/关键字
+     * 写失败会回滚旧文件。
+     *
+     * P2-18：manifest.json 必须存在且可解析、app 字段必须是新标识或登记过的旧标识。
+     * 以前「无 manifest 但带 rules.json / keywords.json / snapshots/」的 zip 也能过。
      */
-    fun restore(context: Context, input: InputStream): Restored? = try {
+    fun restore(context: Context, input: InputStream): RestoreResult {
+        // —— 第一步：整份解压到内存（带上限；不碰磁盘上的现有数据）——
         val rules = ArrayList<ByteArray>()
         val keywords = ArrayList<ByteArray>()
         var engine: ByteArray? = null
-        val snaps = HashMap<String, ByteArray>() // "dir/file" -> bytes
+        val snaps = HashMap<String, ByteArray>() // "snapshots/<dir>/<file>" -> bytes
         var hasManifest = false
+        var manifestOk = false
         var manifestApp = ""
         var manifestVersion = ""
-
         var entryCount = 0
         var totalBytes = 0L
 
-        ZipInputStream(input.buffered()).use { zis ->
-            var e: ZipEntry? = zis.nextEntry
-            while (e != null) {
-                if (++entryCount > MAX_ENTRIES) {
-                    throw IllegalStateException("备份条目过多（>$MAX_ENTRIES）")
-                }
-                val name = e.name
-                if (!e.isDirectory) {
-                    val bytes = zis.readCapped(MAX_ENTRY_BYTES)
-                    totalBytes += bytes.size
-                    if (totalBytes > MAX_TOTAL_BYTES) {
-                        throw IllegalStateException("备份解压后过大（>${MAX_TOTAL_BYTES / 1024 / 1024}MB）")
+        try {
+            ZipInputStream(input.buffered()).use { zis ->
+                var e: ZipEntry? = zis.nextEntry
+                while (e != null) {
+                    if (++entryCount > MAX_ENTRIES) {
+                        return RestoreResult.Failed("备份条目过多（>$MAX_ENTRIES）")
                     }
-                    when {
-                        name == "manifest.json" -> {
-                            hasManifest = true
-                            // 以前只判断「有这个文件」，等于闸门形同虚设：任何带 manifest.json
-                            // 的 zip 都能过。现在把 app / version 真读出来做认人。
-                            runCatching {
-                                val j = JSONObject(String(bytes, Charsets.UTF_8))
-                                manifestApp = j.optString("app")
-                                manifestVersion = j.optString("version")
-                            }
+                    val name = e.name
+                    if (!e.isDirectory) {
+                        val bytes = zis.readCapped(MAX_ENTRY_BYTES)
+                        totalBytes += bytes.size
+                        if (totalBytes > MAX_TOTAL_BYTES) {
+                            return RestoreResult.Failed("备份解压后过大（>${MAX_TOTAL_BYTES / 1024 / 1024}MB）")
                         }
-                        name == "rules.json" -> rules.add(bytes)
-                        name == "keywords.json" -> keywords.add(bytes)
-                        name == "engine.json" -> engine = bytes
-                        name.startsWith("snapshots/") && (name.endsWith("/meta.json") || name.endsWith("/tree.json")) ->
-                            snaps[name] = bytes
+                        when {
+                            name == "manifest.json" -> {
+                                hasManifest = true
+                                runCatching {
+                                    val j = JSONObject(String(bytes, Charsets.UTF_8))
+                                    manifestApp = j.optString("app")
+                                    manifestVersion = j.optString("version")
+                                    manifestOk = true
+                                }
+                            }
+                            name == "rules.json" -> rules.add(bytes)
+                            name == "keywords.json" -> keywords.add(bytes)
+                            name == "engine.json" -> engine = bytes
+                            name.startsWith("snapshots/") &&
+                                (name.endsWith("/meta.json") || name.endsWith("/tree.json")) ->
+                                snaps[name] = bytes
+                        }
                     }
+                    zis.closeEntry()
+                    e = zis.nextEntry
                 }
-                zis.closeEntry()
-                e = zis.nextEntry
             }
-        }
-        // 不是我们的备份就拒绝，别把别的 zip 当数据写进去（表达式函数里不能 return，用抛错走 catch）
-        if (!hasManifest && rules.isEmpty() && keywords.isEmpty() && snaps.isEmpty()) {
-            throw IllegalStateException("not a daxiaojie backup")
-        }
-        // manifest 写了 app 但既不是新标识也不是旧标识：明确认错备份
-        if (manifestApp.isNotBlank() && manifestApp != APP_NAME && manifestApp !in LEGACY_APP_NAMES) {
-            throw IllegalStateException("not a daxiaojie backup")
+        } catch (e: Exception) {
+            return RestoreResult.Failed("读取备份失败：${e.message ?: e.javaClass.simpleName}")
         }
 
-        // 三块各自独立兼容：某一块坏了不拖累另外两块（以前一处抛错整份恢复归零）
-        var rulesCount = 0
-        var rulesSkipped = 0
-        var rulesInvalid = false
-        rules.firstOrNull()?.let {
-            runCatching { com.noteatoranges.skipad.db.RuleStore.importFrom(context, it) }
-                .onSuccess { r -> rulesCount = r.ok; rulesSkipped = r.skipped }
-                .onFailure { rulesInvalid = true }
+        // —— 第二步：纯校验（任何一项不通过都不写盘）——
+        if (!hasManifest || !manifestOk) {
+            return RestoreResult.Failed("不是可识别的「大小姐」备份（缺 manifest.json 或无法解析）")
         }
-
-        var kwCount = 0
-        var kwSkipped = 0
-        var kwInvalid = false
-        keywords.firstOrNull()?.let {
-            runCatching { com.noteatoranges.skipad.db.KeywordStore.importFrom(context, it) }
-                .onSuccess { r -> kwCount = r.ok; kwSkipped = r.skipped }
-                .onFailure { kwInvalid = true }
+        if (manifestApp != APP_NAME && manifestApp !in LEGACY_APP_NAMES) {
+            return RestoreResult.Failed("不是可识别的「大小姐」备份（标识不符）")
         }
-
-        val snapRoot = File(context.filesDir, "snapshots").apply { mkdirs() }
-        var snapCount = 0
         val dirs = snaps.keys.map { it.substringBeforeLast('/') }.distinct()
         if (dirs.size > MAX_SNAPSHOT_DIRS) {
-            throw IllegalStateException("备份里的快照过多（>${MAX_SNAPSHOT_DIRS}）")
+            return RestoreResult.Failed("备份里的快照过多（>$MAX_SNAPSHOT_DIRS）")
         }
+        // 目录名只能是「时间戳_包名」：带分隔符或 .. 的一律丢弃
+        val dirNames = ArrayList<String>(dirs.size)
         for (dir in dirs) {
             val name = dir.substringAfter("snapshots/")
-            // 目录名只能是「时间戳_包名」：带分隔符或 .. 的一律丢弃。
-            // 否则一个手改过的 zip 里写 snapshots/../../xxx 就能把文件写到 filesDir 之外
             if (name.isEmpty() || name.contains('/') || name.contains('\\') || name.contains("..")) continue
-            val target = File(snapRoot, name)
-            target.mkdirs()
-            var wrote = false
-            listOf("meta.json", "tree.json").forEach { n ->
-                snaps["$dir/$n"]?.let {
-                    File(target, n).writeBytes(it)
-                    wrote = true
+            dirNames.add(name)
+        }
+        // 规则 / 关键字：只解析不落盘（JSON 非法只让那一块标 invalid，别的块不受影响）
+        val rulesParse = rules.firstOrNull()?.let { runCatching { RuleStore.parseForImport(it) } }
+        val kwParse = keywords.firstOrNull()?.let { runCatching { KeywordStore.parseForImport(it) } }
+        val rulesInvalid = rulesParse?.isFailure == true
+        val kwInvalid = kwParse?.isFailure == true
+
+        // —— 第三步：提交 ——
+        try {
+            // 3a 快照：先写临时目录再换入正式目录（合并，不删旧文件）
+            val snapRoot = File(context.filesDir, "snapshots").apply { mkdirs() }
+            val stageRoot = File(snapRoot, ".staging-${java.util.UUID.randomUUID()}")
+            var snapCount = 0
+            if (dirNames.isNotEmpty()) {
+                for (name in dirNames) {
+                    val staged = File(stageRoot, name).apply { mkdirs() }
+                    var wrote = false
+                    listOf("meta.json", "tree.json").forEach { n ->
+                        snaps["snapshots/$name/$n"]?.let {
+                            File(staged, n).writeBytes(it)
+                            wrote = true
+                        }
+                    }
+                    if (wrote) snapCount++
+                }
+                for (name in dirNames) {
+                    val src = File(stageRoot, name)
+                    if (!src.isDirectory) continue
+                    val dst = File(snapRoot, name).apply { mkdirs() }
+                    src.listFiles()?.forEach { f ->
+                        f.copyTo(File(dst, f.name), overwrite = true)
+                    }
                 }
             }
-            if (wrote) snapCount++
-        }
-        var settings = 0
-        engine?.let { bytes ->
-            runCatching {
-                val j = JSONObject(String(bytes, Charsets.UTF_8))
-                if (j.has("builtinWords")) {
-                    EnginePrefs.setBuiltinWordsEnabled(context, j.optBoolean("builtinWords", true))
-                    settings++
+            runCatching { stageRoot.deleteRecursively() }
+
+            // 3b 规则 / 关键字：留旧文件字节，写失败回滚
+            val rulesFile = File(context.filesDir, "rules.json")
+            val kwFile = File(context.filesDir, "keywords.json")
+            val rulesOld = if (rulesFile.exists()) rulesFile.readBytes() else null
+            val kwOld = if (kwFile.exists()) kwFile.readBytes() else null
+            var rulesCount = 0
+            var rulesSkipped = 0
+            var kwCount = 0
+            var kwSkipped = 0
+            try {
+                rulesParse?.getOrNull()?.let { parsed ->
+                    RuleStore.applyImport(context, parsed.first)
+                    rulesCount = parsed.first.size
+                    rulesSkipped = parsed.second
                 }
-                if (j.has("bubble")) {
-                    // 缺字段按默认开处理：抓取入口已移到悬浮球，恢复成关闭等于没有入口
-                    CaptureBubble.setEnabled(context, j.optBoolean("bubble", true))
-                    settings++
+                kwParse?.getOrNull()?.let { parsed ->
+                    KeywordStore.applyImport(context, parsed.first)
+                    kwCount = parsed.first.size
+                    kwSkipped = parsed.second
                 }
-                if (j.has("pageAdAutoClose")) {
-                    EnginePrefs.setPageAdAutoClose(context, j.optBoolean("pageAdAutoClose", true))
-                    settings++
+            } catch (e: Exception) {
+                runCatching { if (rulesOld != null) rulesFile.writeBytes(rulesOld) else rulesFile.delete() }
+                runCatching { if (kwOld != null) kwFile.writeBytes(kwOld) else kwFile.delete() }
+                return RestoreResult.Failed("写入失败：${e.message ?: e.javaClass.simpleName}")
+            }
+
+            // 3c 引擎开关
+            var settings = 0
+            engine?.let { bytes ->
+                runCatching {
+                    val j = JSONObject(String(bytes, Charsets.UTF_8))
+                    if (j.has("builtinWords")) {
+                        EnginePrefs.setBuiltinWordsEnabled(context, j.optBoolean("builtinWords", true))
+                        settings++
+                    }
+                    if (j.has("bubble")) {
+                        // 缺字段按默认开处理：抓取入口已移到悬浮球，恢复成关闭等于没有入口
+                        CaptureBubble.setEnabled(context, j.optBoolean("bubble", true))
+                        settings++
+                    }
+                    if (j.has("pageAdAutoClose")) {
+                        EnginePrefs.setPageAdAutoClose(context, j.optBoolean("pageAdAutoClose", true))
+                        settings++
+                    }
                 }
             }
+            return RestoreResult.Ok(
+                Restored(
+                    rulesCount, kwCount, snapCount, rulesSkipped, kwSkipped,
+                    rulesInvalid, kwInvalid, manifestVersion, settings,
+                )
+            )
+        } catch (e: Exception) {
+            return RestoreResult.Failed("写入失败：${e.message ?: e.javaClass.simpleName}")
         }
-        Restored(rulesCount, kwCount, snapCount, rulesSkipped, kwSkipped, rulesInvalid, kwInvalid, manifestVersion, settings)
-    } catch (e: Exception) {
-        null
     }
 
     /**

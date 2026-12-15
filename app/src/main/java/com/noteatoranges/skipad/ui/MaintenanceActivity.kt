@@ -70,12 +70,30 @@ class MaintenanceActivity : AppCompatActivity() {
     }
 
     /**
-     * 导出落盘日志 + 内存尾巴。
+     * 导出落盘日志 + 内存尾巴（先隐私确认）。
      *
      * 这条路径是为「事后分析」准备的：读内存记录必须先打开 App，而任何界面转储
      * 都会抢走无障碍通道、让服务重建实例、把内存记录清空。要留证据就得先落成文件。
+     *
+     * 0.18.7（codex 审查 P2-13）：诊断日志里有命中时的控件文字、contentDescription
+     * 与资源 id —— 抓过聊天/账单/验证码页面的话这些字都在里面。以前点一下就直接
+     * 生成文件拉起分享面板；现在和导出备份一样先弹隐私说明，确认后才导出。
      */
     private fun exportEngineLog() {
+        AlertDialog.Builder(this)
+            .setTitle("导出引擎诊断？")
+            .setMessage(
+                "诊断日志包含：扫描过程、命中/放弃原因，以及命中时的控件文字、" +
+                    "contentDescription 与控件 id。\n\n" +
+                    "抓过聊天、账单、验证码这类页面的话，页面上的文字也会跟着日志一起走。" +
+                    "发给别人或传到网盘前，请确认没有你不想外传的内容。"
+            )
+            .setNegativeButton("取消", null)
+            .setPositiveButton("继续导出") { _, _ -> doExportEngineLog() }
+            .show()
+    }
+
+    private fun doExportEngineLog() {
         val text = EngineTrace.exportText()
         if (text.isBlank()) {
             Toast.makeText(this, "还没有记录可导出", Toast.LENGTH_SHORT).show()
@@ -172,8 +190,11 @@ class MaintenanceActivity : AppCompatActivity() {
         Toast.makeText(this, "正在恢复…", Toast.LENGTH_SHORT).show()
         Io.run("backup-import") {
             val safe = Backup.export(applicationContext)
-            val res = runCatching { file.inputStream().use { Backup.restore(applicationContext, it) } }.getOrNull()
-            afterImport(res, safe)
+            // 0.18.7（P2-17）：restore 返回明确结果（成功 / 失败原因），不再把各种错误都伪装成
+            // 「不是可识别的备份」
+            val out = runCatching { file.inputStream().use { Backup.restore(applicationContext, it) } }
+                .getOrElse { Backup.RestoreResult.Failed("读取备份失败：${it.message ?: it.javaClass.simpleName}") }
+            afterImport(out, safe)
         }
     }
 
@@ -181,18 +202,22 @@ class MaintenanceActivity : AppCompatActivity() {
         Toast.makeText(this, "正在恢复…", Toast.LENGTH_SHORT).show()
         Io.run("backup-import") {
             val safe = Backup.export(applicationContext)
-            val res = runCatching {
+            val out = runCatching {
                 contentResolver.openInputStream(uri)?.use { Backup.restore(applicationContext, it) }
-            }.getOrNull()
-            afterImport(res, safe)
+                    ?: Backup.RestoreResult.Failed("打不开选中的文件")
+            }.getOrElse { Backup.RestoreResult.Failed("读取备份失败：${it.message ?: it.javaClass.simpleName}") }
+            afterImport(out, safe)
         }
     }
 
-    private fun afterImport(res: Backup.Restored?, safe: java.io.File?) {
+    private fun afterImport(outcome: Backup.RestoreResult, safe: java.io.File?) {
         runOnUiThread {
-            if (res == null) {
-                Toast.makeText(this, "恢复失败：不是可识别的「大小姐」备份", Toast.LENGTH_LONG).show()
-                return@runOnUiThread
+            val res = when (outcome) {
+                is Backup.RestoreResult.Failed -> {
+                    Toast.makeText(this, "恢复失败：${outcome.reason}", Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                is Backup.RestoreResult.Ok -> outcome.restored
             }
             val sb = StringBuilder()
             sb.append("已恢复：规则 ").append(res.rules).append(" 条、关键字 ").append(res.keywords)
