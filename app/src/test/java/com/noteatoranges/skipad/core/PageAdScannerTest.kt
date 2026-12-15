@@ -48,7 +48,7 @@ class PageAdScannerTest {
             // CTA
             n(3, 1, 200, 1620, 880, 1680, text = "立即下载", clickable = true),
             // 右上 X：60x60，落在卡片上沿 30%（700~1000）与右侧 30%
-            n(4, 1, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true),
+            n(4, 1, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true, viewId = "com.x:id/iv_close"),
         )
         val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
         assertNotNull(hit)
@@ -113,7 +113,7 @@ class PageAdScannerTest {
             n(1, 0, 90, 700, 990, 1700),
             // 图片占卡片 90%，无文字
             n(2, 1, 100, 710, 980, 1600, cls = "android.widget.ImageView", clickable = true),
-            n(3, 1, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true),
+            n(3, 1, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true, viewId = "com.x:id/iv_close"),
         )
         val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
         assertNotNull(hit)
@@ -126,7 +126,7 @@ class PageAdScannerTest {
             n(0, -1, 0, 0, screenW, screenH),
             n(1, 0, 0, 0, screenW, screenH),
             n(2, 1, 0, 0, screenW, screenH, cls = "android.widget.ImageView", clickable = true),
-            n(3, 1, 40, 120, 100, 180, cls = "android.widget.ImageView", clickable = true),
+            n(3, 1, 40, 120, 100, 180, cls = "android.widget.ImageView", clickable = true, viewId = "com.x:id/iv_close"),
         )
         val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
         assertNotNull(hit)
@@ -140,7 +140,7 @@ class PageAdScannerTest {
             n(0, -1, 0, 0, screenW, screenH),
             n(1, 0, 90, 600, 990, 1800),
             n(2, 1, 100, 610, 980, 1700, cls = "android.webkit.WebView"),
-            n(3, 1, 900, 630, 960, 690, cls = "android.widget.ImageView", clickable = true),
+            n(3, 1, 900, 630, 960, 690, cls = "android.widget.ImageView", clickable = true, viewId = "com.x:id/iv_close"),
         )
         val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
         assertNotNull(hit)
@@ -175,7 +175,7 @@ class PageAdScannerTest {
             n(2, 1, 0, 900, screenW, 1700, text = "消费券待领取", cls = "android.widget.TextView"),
             n(3, 1, 100, 1750, 980, 1850, text = "点击立即领取", clickable = true),
             // 左下角圆圈 X：52x52，无文字
-            n(4, 1, 40, 2080, 148, 2188, cls = "android.widget.ImageView", clickable = true),
+            n(4, 1, 40, 2080, 148, 2188, cls = "android.widget.ImageView", clickable = true, viewId = "com.x:id/iv_close"),
         )
         val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
         assertNotNull(hit)
@@ -220,7 +220,7 @@ class PageAdScannerTest {
             n(0, -1, 0, 0, screenW, screenH),
             n(1, 0, 60, 640, 1020, 1760),
             n(2, 1, 70, 650, 1010, 1750, cls = "android.widget.ImageView", clickable = true),
-            n(3, 1, 470, 900, 610, 1040, cls = "android.widget.ImageView", clickable = true),
+            n(3, 1, 470, 900, 610, 1040, cls = "android.widget.ImageView", clickable = true, viewId = "com.x:id/iv_close"),
         )
         val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
         assertNotNull(hit)
@@ -252,7 +252,7 @@ class PageAdScannerTest {
             n(1, 0, 0, 900, screenW, 2200),
             n(2, 1, 0, 900, screenW, 1700, text = "消费券待使用", cls = "android.widget.TextView"),
             n(3, 1, 100, 1750, 980, 1850, text = "去使用", clickable = true),
-            n(4, 1, 40, 2080, 148, 2188, cls = "android.widget.ImageView", clickable = true),
+            n(4, 1, 40, 2080, 148, 2188, cls = "android.widget.ImageView", clickable = true, viewId = "com.x:id/iv_close"),
         )
         val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
         assertNotNull(hit)
@@ -289,7 +289,7 @@ class PageAdScannerTest {
             n(0, -1, 0, 0, screenW, screenH),
             n(1, 0, 0, 900, screenW, 2200),
             n(2, 1, 0, 900, screenW, 1700, text = "消费券待使用", cls = "android.widget.TextView"),
-            n(3, 1, 40, 2080, 86, 2120, cls = "android.widget.ImageView", clickable = true),
+            n(3, 1, 40, 2080, 86, 2120, cls = "android.widget.ImageView", clickable = true, viewId = "com.x:id/iv_close"),
         )
         val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
         assertNotNull(hit)
@@ -320,7 +320,7 @@ class PageAdScannerTest {
             // 贴角的竖条 30x100
             n(3, 1, 1020, 950, 1050, 1050, cls = "android.widget.ImageView", clickable = true),
             // 圆形 44x44，在中间偏下
-            n(4, 1, 500, 2000, 544, 2044, cls = "android.widget.ImageView", clickable = true),
+            n(4, 1, 500, 2000, 544, 2044, cls = "android.widget.ImageView", clickable = true, viewId = "com.x:id/iv_close"),
         )
         val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
         assertNotNull(hit)
@@ -340,7 +340,7 @@ class PageAdScannerTest {
             // CTA：长条，宽高比 2.2
             n(4, 1, 954, 2320, 1126, 2398, text = "去使用", clickable = true),
             // ✕：近似方形
-            n(5, 1, 1026, 2322, 1117, 2413, cls = "android.widget.FrameLayout", clickable = true),
+            n(5, 1, 1026, 2322, 1117, 2413, cls = "android.widget.FrameLayout", clickable = true, viewId = "com.x:id/iv_close"),
         )
         val hit = PageAdScanner.findBannerClose(nodes, screenW, screenH, prefixes)
         assertNotNull(hit)
@@ -406,7 +406,7 @@ class PageAdScannerTest {
             n(3, 1, 200, 1250, 840, 1400, text = "消费券待使用", cls = "android.widget.TextView"),
             n(4, 1, 200, 1560, 840, 1680, text = "去使用", clickable = true),
             // 独立 X：与卡片同级，贴在卡片下沿外侧约 20% 卡高
-            n(5, 0, 500, 1950, 620, 2070, cls = "android.widget.ImageView", clickable = true),
+            n(5, 0, 500, 1950, 620, 2070, cls = "android.widget.ImageView", clickable = true, viewId = "com.x:id/iv_close"),
         )
         val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
         assertNotNull(hit)
@@ -449,9 +449,10 @@ class PageAdScannerTest {
     }
 
     @Test
-    fun `多个无语义候选时 选贴角的那个`() {
-        // 位置不再是硬闸（弹窗里任意位置都可能是 X），但同一弹窗有多个候选、
-        // 且都没有 close 语义时，贴角的那个优先。
+    fun `多个无语义候选 不按贴角选中而是放弃`() {
+        // 0.18.6（codex 审查 P0-2）：候选有没有 close 语义（id / 文字）是硬闸。
+        // 弹窗里多个候选全都无语义时，就算有一个贴角也不点——分享/收藏/更多与 ✕ 同形，
+        // 位置只用于「同语义候选之间」挑，不能拿来给未知方形图标背书（宁可漏跳）。
         val nodes = mutableListOf(
             n(0, -1, 0, 0, screenW, screenH),
             n(1, 0, 90, 700, 990, 1700),
@@ -461,9 +462,30 @@ class PageAdScannerTest {
             // 右上（角部）
             n(4, 1, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true),
         )
-        val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
-        assertNotNull(hit)
-        assertEquals(4, hit!!.index)
+        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `单候选无语义图标 不命中`() {
+        // 商品详情/首页卡片里唯一一个无文字、无 desc、无 close 类 id 的方形小图标
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 90, 700, 990, 1700),
+            n(2, 1, 150, 760, 930, 1600, text = "立即领取", clickable = true),
+            n(3, 1, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true),
+        )
+        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `横幅单候选无语义图标 不命中`() {
+        val nodes = mutableListOf(
+            n(0, -1, 0, 0, screenW, screenH),
+            n(1, 0, 0, 2300, screenW, 2417, cls = "android.widget.FrameLayout", clickable = true),
+            n(2, 1, 30, 2330, 700, 2390, text = "消费券待使用", cls = "android.widget.TextView"),
+            n(3, 1, 900, 2320, 990, 2410, cls = "android.widget.ImageView", clickable = true),
+        )
+        assertNull(PageAdScanner.findBannerClose(nodes, screenW, screenH, prefixes))
     }
 
     @Test
@@ -473,7 +495,7 @@ class PageAdScannerTest {
             n(1, 0, 90, 700, 990, 1700),
             // 大图占卡片 88%
             n(2, 1, 100, 710, 980, 1590, cls = "android.widget.ImageView"),
-            n(3, 1, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true),
+            n(3, 1, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true, viewId = "com.x:id/iv_close"),
         )
         val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
         assertNotNull(hit)
@@ -561,7 +583,7 @@ class PageAdScannerTest {
             n(1, 0, 90, 700, 990, 1700, cls = "android.widget.LinearLayout"),
             n(2, 1, 100, 710, 980, 1600, cls = "android.widget.ImageView", clickable = true),
             n(3, 1, 200, 1620, 880, 1680, text = "立即下载", clickable = true),
-            n(4, 1, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true),
+            n(4, 1, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true, viewId = "com.x:id/iv_close"),
         )
         assertNotNull(PageAdScanner.findClose(popup, screenW, screenH, prefixes))
     }
@@ -584,7 +606,7 @@ class PageAdScannerTest {
             n(2, 0, 90, 700, 990, 1700, cls = "android.widget.LinearLayout"),
             n(3, 2, 100, 710, 980, 1600, cls = "android.widget.ImageView", clickable = true),
             n(4, 2, 200, 1620, 880, 1680, text = "立即下载", clickable = true),
-            n(5, 2, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true),
+            n(5, 2, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true, viewId = "com.x:id/iv_close"),
         )
         val hit = PageAdScanner.findClose(nodes, screenW, screenH, prefixes)
         assertNotNull(hit)
@@ -625,7 +647,7 @@ class PageAdScannerTest {
             n(1, 0, 90, 700, 990, 1700, cls = "android.widget.LinearLayout"),
             n(2, 1, 100, 710, 980, 1600, cls = "android.widget.ImageView", clickable = true),
             n(3, 1, 200, 1620, 880, 1680, text = "立即下载", clickable = true),
-            n(4, 1, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true),
+            n(4, 1, 900, 730, 960, 790, cls = "android.widget.ImageView", clickable = true, viewId = "com.x:id/iv_close"),
         )
         val p = PageAdScanner.findCloseProbe(nodes, screenW, screenH, prefixes)
         assertNotNull(p)
@@ -638,7 +660,7 @@ class PageAdScannerTest {
         // 根容器 1000x2300 ≈ 88.6% 屏：超 88% 上限、又不到 92% 整屏兜底 → 无容器
         val nodes = mutableListOf(
             n(0, -1, 0, 0, 1000, 2300),
-            n(1, 0, 20, 20, 80, 80, cls = "android.widget.ImageView", clickable = true),
+            n(1, 0, 20, 20, 80, 80, cls = "android.widget.ImageView", clickable = true, viewId = "com.x:id/iv_close"),
         )
         val p = PageAdScanner.findCloseProbe(nodes, screenW, screenH, prefixes)
         assertNotNull(p)
@@ -908,5 +930,24 @@ class PageAdScannerTest {
     fun `空树与非法尺寸 升级弹窗返回空`() {
         assertNull(PageAdScanner.findUpdateCancel(emptyList(), screenW, screenH))
         assertNull(PageAdScanner.findUpdateCancel(listOf(n(0, -1, 0, 0, 0, 0)), 0, 0))
+    }
+
+    @Test
+    fun `自绘弹窗 无广告词也无SDK前缀 不命中`() {
+        // 0.18.6（codex 审查 P1-11）：光凭「弹窗」描述 + 面积 + 无字小图不再放行
+        val nodes = douyinMallPopup()
+        nodes[5] = n(5, 2, 333, 1976, 747, 2011, desc = "确认是否继续", cls = "android.view.ViewGroup")
+        assertNull(PageAdScanner.findSelfDrawnClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `自绘弹窗 无广告词但有SDK资源名前缀 仍命中`() {
+        val nodes = douyinMallPopup()
+        nodes[5] = n(5, 2, 333, 1976, 747, 2011, desc = "确认是否继续", cls = "android.view.ViewGroup")
+        nodes[1] = n(1, 0, 0, 0, screenW, 2143, desc = "弹窗", cls = "android.view.ViewGroup",
+            viewId = "com.x:id/gdt_popup_root")
+        val hit = PageAdScanner.findSelfDrawnClose(nodes, screenW, screenH, prefixes)
+        assertNotNull(hit)
+        assertEquals(3, hit!!.index)
     }
 }

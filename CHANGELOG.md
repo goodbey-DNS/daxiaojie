@@ -2,6 +2,79 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.6 - 2026-12-15 · codex 全量审查后修 P0×2 + P1×10（误点红线收紧）
+
+### 起因
+
+codex 对源码副本做只读审查（`G:\teleagent工作区\Skip-代码审查报告-codex-20261215.md`，25 条：
+P0×2 / P1×10 / P2×11 / P3×3）。用户指示「执行」——按 P0 → P1 顺序修，P2/P3 未动。
+全部修复遵循同一方向：**宁可漏跳，不可误点**。真机探针回归时还暴露并修掉一个
+0.18.0 遗留的闸门漏洞（见「回归暴露」）。
+
+### P0（阻塞）
+
+1. **`ClickPerformer` 去掉无条件祖先冒泡**（`ClickPerformer.kt`）：以前节点点击失败会
+   最多向上试 4 层祖先的 ACTION_CLICK（不看可点/面积/语义）。现在只点给定节点本身，
+   失败直接按它自己的中心坐标 `dispatchGesture`，再不行就放弃。点哪个控件由调用方通道闸门决定。
+2. **`findClose` / `findBannerClose` 单候选也必须有 close 语义**（`PageAdScanner.kt`）：
+   候选必须 viewId 含 close 类片段或自身有文字/desc（`isCloseSemantic`）；无文字、无 desc、
+   无 close 类 id 的未知方形图标一律不认（即使容器有广告词）。多条候选全部无语义 → 放弃
+   （不再按贴角选）。`findCloseProbe` 新增 `noSem=` 计数。
+   - 两条「已知误杀」测试（商品详情「立即购买」+ 无语义图标、首页 banner「立即领取」+ 无语义图标）
+     由 `assertNotNull` 改为 `assertNull`；新增「同结构带 close id 仍命中」正例。
+   - 旧 PageAdScannerTest 里依赖无语义 X 的 16 条正例给 X 补了 `viewId="com.x:id/iv_close"`
+     （仍验几何/证据/位置闸），新增「单候选无语义图标 不命中」「横幅单候选无语义 不命中」。
+
+### P1（10 条）
+
+3. **可点祖先得像按钮**（`NodeGates.buttonAncestorAllowed` + `NodeScanner`）：面积合规之外，
+   祖先包围盒不能比命中文字大出一个量级（宽 ≤4 倍、高 ≤2.2 倍）；一条 1080×180（7.4% 屏）
+   的横幅/整张卡片不再是落点。用户规则 `maxAreaRatio` 0.3 → 0.12（与内置同值）。
+4. **`PendingSkip` 完整身份校验**：路径规则记 `winId` + 节点类名 + 矩形桶，核验按记录窗口
+   查路径并比对类名+矩形桶；用户规则核验比对 Activity（已知时）+ 矩形桶。任一不符 = 目标已消失，不补点。
+5. **`ACTION_BACK` 不再退化成坐标补点**：`PendingSkip.action` 记录动作；核验发现目标还在时
+   返回键规则直接 giveup，不走 `clickPoint`。
+6. **方向不一致直接停用规则**（`SkipRule.zoneMismatch` + `RuleStore` + `NodeScanner`）：
+   以前横竖屏不一致时 `zone` 被清成 null 当成「无位置约束」，同名文字全页可命中；
+   现在整条规则本轮拒绝（宁可漏跳）。
+7. **`hasAdEvidence` 短数字不再单独算广告证据**（`SkipAccessibilityService`）：1~3 位纯数字
+   只有同页出现「跳过/关闭」类文案（倒计时语境）才算；页码/价格/未读数不再绕过 `userfree` 主界面保护。
+8. **`gate` 拆成检查/记账**（`gate` + `commitGate`）：只有动作成功后才 `lastAt/count++`；
+   证据检查失败、`ACTION_NONE`、重复点击、点击失败都不再消耗次数/冷却（页内规则 maxCount=1
+   以前失败一次就永久挡住当前页面）。三处调用点（用户/内置、页内/横幅/升级/自绘、路径规则）同步改。
+9. **页内延迟扫描服从全局冷却与 `pending`**（`schedulePageAdSweep`）：排队时记 Activity 与
+   根窗口指纹；回调时若「核验中 / 全局同 App 4 秒冷却内 / Activity 变 / 根窗口变」→ 放弃；
+   页面变化时给新页面重新排一次（每包最多 2 次，避免启动窗口→内容窗口瞬态切换把页内检测永久错过）。
+10. **`NodeFactsCache` 只在单次扫描内复用**（`NodeFacts.kt` + `SkipAccessibilityService`）：
+    `scanAndAct` / `verifySkipOnce` 入口清缓存，TTL 1200 → 400ms；不再跨事件复用单 Activity
+    页面里的旧文本/旧坐标。
+11. **`findSelfDrawnClose` 必须有广告证据**：容器子树内出现广告词（抖音原弹窗「…『券红包』中」
+    含「红包」）或广告 SDK 资源名前缀才走；无证据一律不点。探针 SD1 增加 desc「收下后将放入「券红包」中」
+    复刻真实证据；新增两条单测（无证据不命中 / SDK 前缀仍命中）。
+
+### 回归暴露（不在 codex 清单）
+
+- **同包「其它窗口」路径没有主界面闸**：N5 探针（可滚动列表 + 右上「跳过」）在 0.18.6 首轮回归
+  被 `win-scan #175 → win-hit → match HIT「跳过」→ SCENE N5 CLICK WRONG-APP-SKIP`。
+  `scanAndAct` 里同包其它窗口的 `kwSc` 分支没判 `isSplashTextRule + inAppPage(r0)`，
+  只用主窗口 root 判。已给其它窗口补同一道闸；复测 N5 只出 `splash-text-in-app …（win#259）`、零点击。
+- 已知遗留（0.17.53 续窗的既有行为，非本次引入，未改）：点掉开屏后同包 6 秒内换 Activity
+  会再开一轮热窗口；探针 MainActivity 的「跳过」陷阱在 S1 场景会被第二次点中
+  （`PROBE main skip clicked`，0.18.3 的旧日志同样出现）。是否收紧续窗待定。
+
+### 影响面与验证
+
+- 单测 208 → **216 条 0 失败**（含改判 2 条、新增 10 余条负向/正例）；lintRelease 零 issue；
+  APK 3,191,916 B；装机 **0.18.6 / 178**（ac250e7d）
+- 探针（重新构建，SD1 带广告词）真机 8 场景回归全过：
+  N5 `splash-text-in-app(win#259)` 零点击；S1 `SCENE S1 CLICK skip-text-button`；
+  C1 `OK-SKIP`；P1 `OK-CLOSE`（`page-ad-hit 容器含广告词「立即下载」`）；
+  P3 `page-ad-miss … danger=1` 零点击；SD1 `selfdrawn-hit → OK-CLOSE`；
+  B1 `banner-hit 横幅关闭钮「…orchard_banner_close」→ OK-CLOSE`；U1 `update-cancel-hit → OK-CANCEL`
+- 踩坑：B1 首轮回归被 `page-ad-defer … 根窗口已换` 拦（探针 B1 无延迟弹窗，第一次排程的根
+  是启动窗口，随后换成内容窗口又没有新事件）；改成「页面已换 → 重排最多 2 次」后通过。
+  P1/SD1/B1/U1 连续跑时注意页内规则 10 秒冷却，场景间隔要 ≥13 秒。
+
 ## 0.18.5 - 2026-12-15 · 应用升级弹窗识别「取消」并点击（迅雷 XUpgradeActivity 那类）
 
 ### 起因

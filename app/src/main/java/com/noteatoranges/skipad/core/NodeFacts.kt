@@ -77,13 +77,16 @@ class NodeFacts(val node: AccessibilityNodeInfo) {
 /**
  * 一次界面事件内的节点属性缓存（主线程使用，不加锁）。
  *
- * 生命周期由服务控制：换 App、换页面、验证结束都清掉——无障碍节点失效后
- * 缓存里的矩形和文本都会过期，宁可多读一次也不能拿旧数据点错位置。
+ * 生命周期由服务控制：每次 `scanAndAct` / `verifySkipOnce` 入口都会 `clear()`——
+ * 0.18.6（codex 审查 P1-10）起缓存只在**单次扫描调用内**复用，不再跨事件存活：
+ * 以前只在换 Activity 时清、TTL 1.2 秒，单 Activity App（Fragment/Compose/列表刷新）
+ * 里同一个节点对象被复用，会读到旧文本、旧 bounds。换 App、换页面、验证结束也会清。
+ * 宁可多读一次跨进程属性，也不能拿旧数据点错位置。
  */
 class NodeFactsCache(
     private val maxEntries: Int = MAX_ENTRIES,
-    /** 缓存有效期：无障碍节点失效后属性就不再可信，超过这个年龄整份丢弃 */
-    private val ttlMs: Long = 1200L,
+    /** 缓存有效期兜底：即使漏清，也不让属性在跨事件后长期有效（0.18.6 从 1200 收到 400） */
+    private val ttlMs: Long = 400L,
 ) {
 
     private val map = object : LinkedHashMap<AccessibilityNodeInfo, NodeFacts>(64, 0.75f, true) {

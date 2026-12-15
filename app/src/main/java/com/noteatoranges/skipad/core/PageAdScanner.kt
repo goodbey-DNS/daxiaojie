@@ -267,22 +267,27 @@ object PageAdScanner {
         // 1. close 语义（id 含 close/dismiss/skip，或自身写着 ×/关闭）——最强；
         // 2. 包围盒最接近 1:1——圆圈 ✕ 的形状特征，比位置更可靠（位置不固定）；
         // 3. 贴角——最后的参考。
-        // 单候选直接认（CTA 有文字、早被文字闸筛掉了）。
+        //
+        // 0.18.6（codex 审查 P0-2）：**单候选也必须带关闭语义**。以前单候选直接认，
+        // 一个既无文字、无 desc、也无 close 类 id 的未知方形图标，只要所在容器有
+        // 广告词就会被当成 ✕ 点掉——商品详情「立即购买」、首页卡片「立即领取」里
+        // 的分享/收藏小图标和广告 ✕ 结构完全相同，是实打实的误点面（旧测试还写了
+        // 两条「已知误杀」当预期）。现在没有语义的候选一律不认，宁可漏跳。
         var best: Cand? = null
         for ((_, list) in cands.groupBy { it.containerIdx }) {
+            val semantic = list.filter { it.closeSemantic }
+            if (semantic.isEmpty()) continue
             val pick = when {
-                list.size == 1 -> list[0]
+                semantic.size == 1 -> semantic[0]
                 else -> {
                     // 先按「离 1:1 多远」排序，形状接近的算一组（0.05 容差），
                     // 组内再按贴角挑——形状是硬特征，位置只是同形状时的小参考。
-                    val sorted = list.sortedBy { kotlin.math.abs(1f - it.aspect) }
+                    val sorted = semantic.sortedBy { kotlin.math.abs(1f - it.aspect) }
                     val bestDev = kotlin.math.abs(1f - sorted.first().aspect)
                     val tie = sorted.filter { kotlin.math.abs(kotlin.math.abs(1f - it.aspect) - bestDev) < 0.05f }
-                    list.firstOrNull { it.closeSemantic }
-                        ?: tie.firstOrNull { it.corner }
-                        ?: sorted.first()
+                    tie.firstOrNull { it.corner } ?: sorted.first()
                 }
-            } ?: continue
+            }
             val cur = best
             if (cur == null || pick.area < cur.area) best = pick
         }
@@ -324,7 +329,8 @@ object PageAdScanner {
      * - `words`：页面上命中的第一个广告词（只在 shapes=0 时找，用来决定要不要落这行；
      *   shapes=0 且没广告词 → 普通页面，返回 null 不落日志）；
      * - `pick`：通过全部闸的候选数（>0 说明 findClose 本该命中而没命中 → 选优阶段的 bug）；
-     * - `rej`：shapes 各被哪道闸拦下——notClose 语义（分享/收藏图标）/ noBox 找不到容器 /
+     * - `rej`：shapes 各被哪道闸拦下——notClose 语义（分享/收藏图标）/ noSem 无关闭语义
+     *   （0.18.6 起单候选也要求 close 类 id 或关闭字样）/ noBox 找不到容器 /
      *   danger 危险词 / pageCtl 页面控件（输入框、列表）/ list 列表卡片 / noEv 无广告证据。
      */
     fun findCloseProbe(
@@ -358,10 +364,12 @@ object PageAdScanner {
             if (word.isEmpty()) return null
         }
         val shapeSet = shapes.mapTo(HashSet()) { it.index }
-        var notClose = 0; var noBox = 0; var danger = 0; var pageCtl = 0
+        var notClose = 0; var noSem = 0; var noBox = 0; var danger = 0; var pageCtl = 0
         var list = 0; var noEv = 0; var pick = 0
         for (n in shapes) {
             if (isNotCloseTarget(n)) { notClose++; continue }
+            // 0.18.6：无关闭语义的候选（无 close 类 id、自身也无关闭字样）不再会被 findClose 认
+            if (!isCloseSemantic(n)) { noSem++; continue }
             val cands = containerCandidates(n, nodes, minContainer, maxContainer, fullContainer, children)
             if (cands.isEmpty()) { noBox++; continue }
             var stage = "noEv"
@@ -381,7 +389,7 @@ object PageAdScanner {
                 else -> noEv++
             }
         }
-        return "shapes=${shapes.size} words=$word pick=$pick rej(notClose=$notClose noBox=$noBox " +
+        return "shapes=${shapes.size} words=$word pick=$pick rej(notClose=$notClose noSem=$noSem noBox=$noBox " +
             "danger=$danger pageCtl=$pageCtl list=$list noEv=$noEv)"
     }
 
@@ -403,15 +411,19 @@ object PageAdScanner {
      * 1. 有 visible 节点，text/desc 含「弹窗」，面积 ≥ [SELF_DRAWN_MIN_AREA]（20% 屏）；
      * 2. 该容器子树**没有任何可点节点**（有的话说明是普通弹窗，走 findClose）；
      * 3. 容器无危险词（权限/支付/登录/隐私…读得到的部分）；
+     * 3.5 **有广告证据（0.18.6，codex 审查 P1-11）**：容器子树内出现广告词
+     *    （抖音原弹窗唯一文字「收下后将放入『券红包』中」含「红包」）或广告 SDK 资源名前缀。
+     *    光凭「弹窗」描述 + 面积 + 无字小图不够——隐私/青少年/支付弹窗若文字读不到，
+     *    危险词闸拦不住，所以无证据一律不点（宁可漏跳）；
      * 4. 容器内找到无文字/无 desc 的 ImageView，尺寸 2.5%–16% 短边、宽高比 0.70–1.43，
      *    且落在它某个 22–88% 祖先容器的角部（`inCorner`）；
      * 5. 候选去重后非空，取最接近 1:1 的那个。
      *
-     * 动作：调用方用 ClickPerformer.click(node) —— 不可点节点会自动落到
-     * `dispatchGesture` 点中心（实测 input tap 1116 1234 能关掉它）。
+     * 动作：调用方用 ClickPerformer.click(node) —— 不可点节点直接落到 `dispatchGesture`
+     * 点节点中心（0.18.6 起不再向祖先冒泡 ACTION_CLICK，实测 input tap 1116 1234 能关掉它）。
      *
      * 残余风险（已知、接受）：desc="弹窗" 的其它弹窗（隐私协议/青少年/支付类）若文字也读不到，
-     * 危险词闸拦不住，只能靠「弹窗 + 面积 + 无字小图 + 角部」这一组几何条件。
+     * 危险词闸拦不住，只能靠「弹窗 + 面积 + 无字小图 + 角部 + 有广告词/前缀」这一组条件。
      */
     fun findSelfDrawnClose(
         nodes: List<Snap>,
@@ -435,6 +447,8 @@ object PageAdScanner {
             if (!(box.text + " " + box.desc).contains("弹窗")) continue
             if (box.area < minBoxArea) continue
             if (hasDangerWord(box, children)) continue
+            // 0.18.6（P1-11）：无广告词、无 SDK 资源名前缀就放弃——纯几何 + 「弹窗」描述太弱
+            if (adWordIn(box, children) == null && adPrefixIdIn(box, children, adPrefixes) == null) continue
             var clickableInside = 0
             forEachInSubtree(box, children) { s -> if (s.clickable) clickableInside++ }
             if (clickableInside > 0) continue
@@ -614,16 +628,21 @@ object PageAdScanner {
                 }
                 if (okOwn) cands.add(s)
             }
+            val semantic = cands.filter { isCloseSemantic(it) }
             val pick = if (word == null) {
                 // 没有广告词时只认 close 语义 viewId，且必须唯一——宁可漏跳不可误点
                 cands.filter { s ->
                     s.viewId.isNotEmpty() && CLOSE_ID_HINTS.any { s.viewId.lowercase().contains(it) }
                 }.singleOrNull()
             } else {
+                // 0.18.6（codex 审查 P0-2）：有广告词时单候选也必须有 close 语义（id/文字），
+                // 无语义的未知方形图标不再认；多个语义候选时只认 id 明确的唯一那个
                 when {
-                    cands.isEmpty() -> null
-                    cands.size == 1 -> cands[0]
-                    else -> cands.firstOrNull { isCloseSemantic(it) }
+                    semantic.isEmpty() -> null
+                    semantic.size == 1 -> semantic[0]
+                    else -> semantic.filter { s ->
+                        s.viewId.isNotEmpty() && CLOSE_ID_HINTS.any { s.viewId.lowercase().contains(it) }
+                    }.singleOrNull()
                 }
             } ?: continue
             val why = if (word != null) "横幅含广告词「${word.take(10)}」"
@@ -703,6 +722,22 @@ object PageAdScanner {
                 "cands=$cands closeSem=$closeSem withText=$withText atEdge=$atEdge"
         }
         return null
+    }
+
+    /** 容器子树里第一个 viewId 带广告 SDK 前缀的节点 */
+    private fun adPrefixIdIn(
+        root: Snap,
+        children: Map<Int, MutableList<Snap>>,
+        adPrefixes: List<String>,
+    ): String? {
+        var found: String? = null
+        forEachInSubtree(root, children) { s ->
+            if (found == null && s.viewId.isNotEmpty()) {
+                val lower = s.viewId.lowercase()
+                if (adPrefixes.any { lower.contains(it) }) found = s.viewId
+            }
+        }
+        return found
     }
 
     /** 容器子树里第一个命中的广告词 */

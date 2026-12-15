@@ -60,6 +60,13 @@ data class SkipRule(
      * 中央的按钮能点，而页面上别处出现的同一串字点不动——用位置代替几何猜测。
      */
     val zone: RectF? = null,
+    /**
+     * 规则记录时的屏幕方向与当前方向不一致（0.18.6，codex 审查 P1-6）。
+     *
+     * 为 true 时整条规则本轮直接停用（[NodeScanner] 命中即拒）——以前方向不一致会把
+     * `zone` 清成 null，被当成「没有位置约束」，页面上别处的同名文字都能命中。
+     */
+    val zoneMismatch: Boolean = false,
     val enabled: Boolean = true,
     /** 命中后的动作：click（默认）/ back（返回键）/ none（只记录不动手） */
     val action: String = ACTION_CLICK,

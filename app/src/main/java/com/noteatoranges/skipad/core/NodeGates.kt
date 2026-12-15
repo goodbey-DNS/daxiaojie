@@ -82,6 +82,35 @@ object NodeGates {
             areaAllowed(selfW, selfH, screenW, screenH, maxAreaRatio)
 
     /**
+     * 命中文本节点自身不可点、要改点「可点祖先」时，祖先是否像按钮而不是横幅/卡片。
+     *
+     * 0.18.6（codex 审查 P1-3）：以前只要祖先面积 ≤ maxAreaRatio（内置 12%、用户规则
+     * 曾到 30%）就点它，于是一条 1080×180（7.4% 屏）的整条横幅、整张卡片的中心都成了
+     * 落点——点在横幅/卡片上可能直接触发广告落地页或业务跳转。
+     *
+     * 按钮级祖先除了面积合规，包围盒也不能比文字节点大出一个量级：
+     * - 宽 ≤ 文字宽 × [BUTTON_ANCESTOR_MAX_W]（4 倍）
+     * - 高 ≤ 文字高 × [BUTTON_ANCESTOR_MAX_H]（2.2 倍）
+     * 真实按钮（文字 + 内边距、图标 + 文字横排）都在这个范围里；整条横幅/卡片远大于此。
+     */
+    fun buttonAncestorAllowed(
+        ancW: Int,
+        ancH: Int,
+        nodeW: Int,
+        nodeH: Int,
+        screenW: Int,
+        screenH: Int,
+        maxAreaRatio: Float,
+    ): Boolean {
+        if (!areaAllowed(ancW, ancH, screenW, screenH, maxAreaRatio)) return false
+        if (nodeW <= 0 || nodeH <= 0) return false
+        return ancW <= nodeW * BUTTON_ANCESTOR_MAX_W && ancH <= nodeH * BUTTON_ANCESTOR_MAX_H
+    }
+
+    const val BUTTON_ANCESTOR_MAX_W = 4f
+    const val BUTTON_ANCESTOR_MAX_H = 2.2f
+
+    /**
      * 祖先类名闸（[SkipRule.parentNames]）：names 为空一律放行。
      * 匹配用「包含」而不是全等，且忽略大小写：同一个控件在不同 ROM、不同 appcompat
      * 版本里的类名前缀会变（`android.widget.FrameLayout` / `androidx.appcompat.widget.FrameLayout`），

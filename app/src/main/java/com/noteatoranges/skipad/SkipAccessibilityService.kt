@@ -106,6 +106,9 @@ class SkipAccessibilityService : AccessibilityService() {
     /** 页内广告检测的排程时间戳：同一 App 1.5 秒内只排一次，防止每帧起定时器 */
     private val pageAdSweepAt = HashMap<String, Long>()
 
+    /** 页面指纹变化导致的页内补扫重排次数：每包最多 2 次，防止动画页面无限重排 */
+    private val pageAdSweepRetries = HashMap<String, Int>()
+
     /** 页内几何通道没命中时的诊断落痕：同包 10 秒最多一条（0.18.2） */
     private val lastPageAdMissAt = HashMap<String, Long>()
 
@@ -210,6 +213,12 @@ class SkipAccessibilityService : AccessibilityService() {
          * 广告迹象**时才允许回撤这条记录。判错的方向永远是「多记一次」，不是「少记一次」。
          */
         val adEvidence: Boolean = true,
+        /** 触发这次动作的规则动作：补刀必须重复原动作，返回键绝不退化成坐标点击（0.18.6，P1-5） */
+        val action: String = SkipRule.ACTION_CLICK,
+        /** 结构路径规则记录时的窗口 id：核验只在同一窗口里按路径复核（0.18.6，P1-4） */
+        val winId: Int = 0,
+        /** 点击时目标节点类名：路径核验时类名变了 = 同路径已指向别的控件 */
+        val nodeCls: String = "",
     )
 
     /** 每个 App 最近一次"新窗口出现"的时间与前台 Activity 类名 */
@@ -617,9 +626,14 @@ class SkipAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * 规则闸门：冷却与次数上限。
+     * 规则闸门：冷却与次数上限的「检查」部分（0.18.6 拆成检查 / 记账两步）。
      *
-     * 误点的代价远大于漏跳，所以判断放在动作之前，通过才记账。
+     * 以前检查通过就立刻记账（lastAt / count++）：广告证据检查、ACTION_NONE、重复点击
+     * 判断、实际点击失败（节点失效 / 手势失败）都会白白消耗次数与冷却；页内规则
+     * maxCount=1，一次失败就把当前页面永久拦住（codex 审查 P1-8）。
+     * 现在只有动作真的成功后才调用 [commitGate] 记账。
+     *
+     * 误点的代价远大于漏跳，所以检查必须在动作之前。
      */
     private fun gate(key: String, cooldownMs: Long, maxCount: Int, now: Long): Boolean {
         val st = ruleState.getOrPut(key) { RuleRun() }
@@ -631,9 +645,14 @@ class SkipAccessibilityService : AccessibilityService() {
             traceV("gate-cd $key ${now - st.lastAt}ms/${cooldownMs}ms")
             return false
         }
+        return true
+    }
+
+    /** 动作成功后记账：更新冷却时间并累计次数（与 [gate] 配对） */
+    private fun commitGate(key: String, now: Long) {
+        val st = ruleState.getOrPut(key) { RuleRun() }
         st.lastAt = now
         st.count++
-        return true
     }
 
     /** 节点的去重键：按矩形分 8px 桶。坐标抖动 1~2px 不会产生新键 */
@@ -982,6 +1001,10 @@ class SkipAccessibilityService : AccessibilityService() {
         // 双保险：事件路径在 handleEvent 里已挡过一次，主动扫描路径也必须挡。
         // 桌面、系统界面、自己都不该被任何规则碰
         if (pkg in blacklist || pkg == packageName) return false
+        // 0.18.6（codex 审查 P1-10）：节点属性缓存改成「一次扫描调用内复用」——
+        // 以前只在换 Activity 时清、TTL 1.2 秒：单 Activity App（Fragment/Compose/列表刷新）
+        // 里节点对象会被复用，缓存会返回旧文本、旧 bounds，拿旧位置去判定/点击。
+        factsCache.clear()
         // 扫描总预算：事件路径与主动路径共用同一个计数。开屏 4 秒里两条路径叠起来
         // 最多扫 40 次全树（每次 15~25ms），再多就是拿主线程换那点运气
         if (splash && isHot(now)) {
@@ -1115,7 +1138,13 @@ class SkipAccessibilityService : AccessibilityService() {
                     dbg = userSc?.lastDebug
                 } else {
                     val h2 = kwSc?.findSkipTarget(r0, w, h)
-                    if (h2 != null) {
+                    // 0.18.6：主界面闸对同包其它窗口同样生效。以前只对主窗口 root 判
+                    // inAppPage，其它窗口（含启动 Splash Screen 窗口）照扫，N5 探针
+                    // （可滚动列表 + 右上「跳过」）会被这条支路点掉（WRONG-APP-SKIP）。
+                    if (h2 != null && isSplashTextRule(h2.second.id) && inAppPage(r0)) {
+                        traceD("splash-text-in-app $pkg 规则=${h2.second.id} 页面像主界面，不点(win#${w0.id})")
+                        dbg = "reject=splash-text-in-app 规则=${h2.second.id}"
+                    } else if (h2 != null) {
                         hit = h2
                         hitRoot = r0
                         dbg = kwSc?.lastDebug
@@ -1181,8 +1210,9 @@ class SkipAccessibilityService : AccessibilityService() {
         traceD("match $pkg ${cost}ms: $dbg")
 
         val rule = hit.second
-        // 冷却 / 次数上限：拦在这里，误点的代价远大于漏跳
-        if (!gate("$pkg|${rule.id}", rule.cooldownMs, rule.maxCount, now)) return false
+        val gateKey = "$pkg|${rule.id}"
+        // 冷却 / 次数上限：拦在这里，误点的代价远大于漏跳（0.18.6：动作成功后才记账）
+        if (!gate(gateKey, rule.cooldownMs, rule.maxCount, now)) return false
         // 广告证据必须在这一刻采：点完页面就换了
         val adEv = hasAdEvidence(root, hit.first)
         // 没绑定页面的用户规则（userfree:）在整个 App 生效，主界面同一位置也可能命中。
@@ -1213,6 +1243,7 @@ class SkipAccessibilityService : AccessibilityService() {
             traceD("action-fail $pkg ${rule.action} 规则=${rule.id}")
             return false
         }
+        commitGate(gateKey, now)
         // 点了就收手：开屏窗口立刻关，不等 800ms 核验回来。
         // 广告点掉后通常 300~600ms 就露出主界面，这期间若还开着窗，主界面的内容变化
         // 事件会继续走词表扫描。关窗是唯一不依赖任何推断的收手方式；
@@ -1247,6 +1278,7 @@ class SkipAccessibilityService : AccessibilityService() {
         pending = PendingSkip(
             winKey, pkg, detail, 0, retry,
             ruleId = rule.id, act = act, rectKey = hitRectKey, adEvidence = adEv,
+            action = rule.action,
         )
         val token = pending
         mainHandler.postDelayed({ if (pending === token) verifySkip() }, VERIFY_DELAY_MS)
@@ -1357,12 +1389,14 @@ class SkipAccessibilityService : AccessibilityService() {
         tag: String,
     ): Boolean {
         val rule = BuiltinRules.PAGE_AD_RULE
-        if (!gate("$pkg|${rule.id}", rule.cooldownMs, rule.maxCount, now)) return false
+        val gateKey = "$pkg|${rule.id}"
+        if (!gate(gateKey, rule.cooldownMs, rule.maxCount, now)) return false
         dumpTree(root, pkg, tag)
         if (!clickNodeOnce(node)) {
             traceD("$tag-fail $pkg $reason")
             return false
         }
+        commitGate(gateKey, now)
         // 不走开屏那套收手逻辑：这里没有热窗口，也不该关掉开屏窗口状态
         lastSkipPkg = pkg
         lastSkipAt = now
@@ -1529,6 +1563,11 @@ class SkipAccessibilityService : AccessibilityService() {
         if (now0 - (pageAdSweepAt[pkg] ?: 0L) < PAGE_AD_SWEEP_DELAY_MS) return
         if (pageAdSweepAt.size > 50) pageAdSweepAt.clear()
         pageAdSweepAt[pkg] = now0
+        // 0.18.6（codex 审查 P1-9）：排队时记下页面指纹；回调时若根窗口/Activity 变了、
+        // 全局冷却期内、或开屏那轮还在核验（pending），一律放弃——以前只有页内规则自己的
+        // 冷却，其他规则刚点完 4 秒静默期内排队中的页内扫描照样会点下一个「关闭钮」。
+        val schedRoot = runCatching { rootInActiveWindow }.getOrNull()
+        val schedAct = lastActivityClass[pkg].orEmpty()
         mainHandler.postDelayed({
             if (pkg in blacklist || pkg == packageName) return@postDelayed
             val root = runCatching { rootInActiveWindow }.getOrNull() ?: return@postDelayed
@@ -1536,6 +1575,33 @@ class SkipAccessibilityService : AccessibilityService() {
             if (rp != pkg) return@postDelayed
             val now = SystemClock.elapsedRealtime()
             if (isBadPage(pkg, now)) return@postDelayed
+            if (pending != null) {
+                traceV("page-ad-defer $pkg 核验中")
+                return@postDelayed
+            }
+            if (lastSkipPkg == pkg && now - lastSkipAt < COOLDOWN_MS) {
+                traceV("page-ad-defer $pkg 全局冷却内 ${now - lastSkipAt}ms")
+                return@postDelayed
+            }
+            val curAct = lastActivityClass[pkg].orEmpty()
+            val actChanged = schedAct.isNotEmpty() && curAct.isNotEmpty() && curAct != schedAct
+            val rootChanged = schedRoot != null && !runCatching { sameRoot(schedRoot, root) }.getOrDefault(false)
+            if (actChanged || rootChanged) {
+                // 0.18.6（P1-9）：排队后页面又变了——放弃旧页面的这次扫描，但给新页面重新排一次
+                // （每包最多 2 次；否则像探针 B1 那样 启动窗口→内容窗口 的瞬态切换会把
+                // 页内检测永久错过：第一次排程的根被换掉、之后又不再有新事件）
+                val retried = pageAdSweepRetries[pkg] ?: 0
+                if (retried < 2) {
+                    pageAdSweepRetries[pkg] = retried + 1
+                    traceV("page-ad-defer $pkg 页面已换，重新排队($retried)")
+                    pageAdSweepAt[pkg] = 0L
+                    schedulePageAdSweep(pkg)
+                } else {
+                    traceV("page-ad-defer $pkg 页面已换，放弃")
+                }
+                return@postDelayed
+            }
+            pageAdSweepRetries.remove(pkg)
             if (isSplashNow(pkg, now)) {
                 // 开屏窗口还开着：这一刻该由内置规则说话，页内检测让位
                 traceV("page-ad-defer $pkg 开屏窗口内")
@@ -1625,9 +1691,16 @@ class SkipAccessibilityService : AccessibilityService() {
 
     private fun verifySkipOnce() {
         val p = pending ?: return
+        // 0.18.6（P1-10）：核验重新读节点属性前先清上一轮缓存——同一 Activity 内
+        // 内容变化（Fragment/Compose/列表刷新）时节点对象可能被复用，缓存里是旧文本/旧坐标
+        factsCache.clear()
 
         val found = when {
-            p.path != null -> findByPathAnyWindow(p.pkg, p.path, 0)?.let { Triple(it, p.pkg, "path") }
+            // 0.18.6（P1-4）：按记录时的窗口 + 位置桶 + 类名做完整复核，任一不符
+            // 都视为原目标已消失，不在已经变了样的页面上补点
+            p.path != null -> findByPathAnyWindow(p.pkg, p.path, p.winId)
+                ?.takeIf { pathIdentityOk(it, p) }
+                ?.let { Triple(it, p.pkg, "path") }
             // 右上角启发式的节点不在任何扫描器的规则集里（CORNER_RULE 是虚拟规则），
             // 走 findUserTargetInAnyWindow 永远返回 null，等于「点完就记账」——
             // 点错了也照记成功。这里用同一个启发式复核：还在就补刀
@@ -1648,6 +1721,7 @@ class SkipAccessibilityService : AccessibilityService() {
                 else findBuiltinTarget(p.pkg, p.ruleId, p.rectKey)
             }
             else -> findUserTargetInAnyWindow(p.pkg, p.ruleId)
+                ?.takeIf { userIdentityOk(it.first, p) }
         }
         if (found == null) {
             val appCtx = applicationContext
@@ -1734,6 +1808,13 @@ class SkipAccessibilityService : AccessibilityService() {
             pending = null
             return
         }
+        // 0.18.6（P1-5）：返回键规则不补刀——补刀只能按坐标点击，页面已变就是误点。
+        // 直接放弃、不记账（宁可漏跳）。
+        if (p.action == SkipRule.ACTION_BACK) {
+            traceD("giveup ${p.pkg} 「${p.detail}」返回键规则不补刀")
+            pending = null
+            return
+        }
         p.attempts++
         val rect = Rect()
         found.first.getBoundsInScreen(rect)
@@ -1742,6 +1823,30 @@ class SkipAccessibilityService : AccessibilityService() {
             traceD("retry#${p.attempts} ${p.pkg} gesture ok=$ok win=${found.second}")
         }
         mainHandler.postDelayed({ if (pending === p) verifySkip() }, VERIFY_DELAY_MS)
+    }
+
+    /** 路径规则复核的身份校验：类名与位置桶都要与点击时一致（0.18.6，P1-4） */
+    private fun pathIdentityOk(node: AccessibilityNodeInfo, p: PendingSkip): Boolean {
+        if (p.nodeCls.isNotEmpty()) {
+            val cls = runCatching { node.className?.toString() }.getOrNull().orEmpty()
+            if (cls != p.nodeCls) return false
+        }
+        if (p.rectKey.isNotEmpty()) {
+            val rk = runCatching { rectKeyOf(node) }.getOrNull() ?: return false
+            if (rk != p.rectKey) return false
+        }
+        return true
+    }
+
+    /** 用户规则复核的身份校验：页面（已知时）与位置桶都要与点击时一致（0.18.6，P1-4） */
+    private fun userIdentityOk(node: AccessibilityNodeInfo, p: PendingSkip): Boolean {
+        val curAct = lastActivityClass[p.pkg].orEmpty()
+        if (p.act.isNotEmpty() && curAct.isNotEmpty() && curAct != p.act) return false
+        if (p.rectKey.isNotEmpty()) {
+            val rk = runCatching { rectKeyOf(node) }.getOrNull() ?: return false
+            if (rk != p.rectKey) return false
+        }
+        return true
     }
 
     /**
@@ -2050,13 +2155,19 @@ class SkipAccessibilityService : AccessibilityService() {
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         var visited = 0
+        var digit = false
+        var skipLike = false
         while (queue.isNotEmpty() && visited < AD_EVIDENCE_MAX_NODES) {
             val n = queue.removeFirst()
             visited++
             val t = runCatching { n.text?.toString() }.getOrNull()?.trim()
+            if (t != null && (t.contains("跳过") || t.contains("关闭"))) skipLike = true
             if (!t.isNullOrEmpty() && t.length <= 6) {
                 if (AD_WORDS.any { w -> t.contains(w, ignoreCase = true) }) return true
-                if (t.length <= 3 && t.all { it.isDigit() }) return true
+                // 0.18.6（codex 审查 P1-7）：1~3 位纯数字单独不算广告证据——页码、未读数、
+                // 价格、评分、时间都会命中，userfree 规则的主界面保护（!adEv）因此失效。
+                // 数字只有配合「跳过 / 关闭」类文案（倒计时语境）才算。
+                if (t.length <= 3 && t.all { it.isDigit() }) digit = true
             }
             val vid = runCatching { n.viewIdResourceName }.getOrNull()
             if (vid != null && hasAdPrefix(vid)) return true
@@ -2065,7 +2176,7 @@ class SkipAccessibilityService : AccessibilityService() {
                 runCatching { n.getChild(i) }.getOrNull()?.let { queue.add(it) }
             }
         }
-        return false
+        return digit && skipLike
     }
 
     private fun hasAdPrefix(vid: String): Boolean {
@@ -2606,6 +2717,7 @@ class SkipAccessibilityService : AccessibilityService() {
             }
             traceD("path-rule ${r.id} path=${r.nodePath} $pkg ok=$fired")
             if (!fired) continue
+            commitGate("$pkg|${r.id}", now)
             val key = "$pkg#path/${r.nodePath}"
             lastSkipWindow = key
             lastSkipPkg = pkg
@@ -2613,6 +2725,9 @@ class SkipAccessibilityService : AccessibilityService() {
             pending = PendingSkip(
                 key, pkg, "路径·${r.nodePath}", 0, 1,
                 path = r.nodePath, ruleId = r.id,
+                act = act, rectKey = rectKeyOf(node),
+                action = r.action, winId = r.nodeWinId,
+                nodeCls = runCatching { node.className?.toString() }.getOrNull().orEmpty(),
             )
             val token = pending
             mainHandler.postDelayed({ if (pending === token) verifySkip() }, VERIFY_DELAY_MS)

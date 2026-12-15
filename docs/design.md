@@ -306,6 +306,7 @@
     | 0.18.3 | `findSelfDrawnClose` 新通道：desc 含「弹窗」+ 面积 ≥20% 屏 + 子树无任何 clickable + 无危险词 + 无字方形 ImageView 在 22–88% 祖先角部 → `dispatchGesture` 点中心 | 抖音商城「狂欢季消费券」弹窗：12 节点全 clickable=false，✕ 是不可点 ImageView、文字全是图 |
     | 0.18.4 | `findBannerClose` 无广告词路径：容器子树有 `banner` 语义 viewId + 唯一 close 语义 viewId 的 ✕（宽高比放宽到 `BANNER_CLOSE_MAX_ASPECT=1.60`）；`bannerProbe` 加 `banner=` 字段 | 小米商店「种果树，领水果」自营横幅：无任何广告词，✕=`orchard_banner_close` 96×66（宽高比 1.455），卡片 7.5% 屏（用户：自营推广弹窗也算广告，要自动关） |
     | 0.18.5 | `findUpdateCancel`：升级标题词 + 可点升级 CTA + 唯一取消类按钮（精确「取消」优先），无危险词/页面控件/WebView；命中点取消（tag=update-cancel） | 用户：各类 App 的升级弹窗也算广告，识别取消按钮；迅雷 `XUpgradeActivity`「发现新版本 / 取消 / 安装」 |
+    | 0.18.6 | 按 codex 全量审查修 P0×2 + P1×10：`ClickPerformer` 去无条件祖先冒泡；`findClose/findBannerClose` 单候选也要求 close 语义（`noSem` 拒绝）；`NodeGates.buttonAncestorAllowed`（宽≤4×、高≤2.2×）；`PendingSkip` 记 `winId/类名/矩形桶/action` 并复核；`ACTION_BACK` 不补刀；`zoneMismatch` 整条停用；`hasAdEvidence` 数字须配「跳过/关闭」；`gate`/`commitGate` 拆分；页内补扫加全局冷却/pending/页面指纹（变化重排≤2 次）；`NodeFactsCache` 每次扫描清、TTL 400ms；`findSelfDrawnClose` 须有广告词或 SDK 前缀；同包其它窗口补 `inAppPage` 闸 | 审查报告 `Skip-代码审查报告-codex-20261215.md`；探针回归发现其它窗口路径漏闸 |
 
     **危险词一票否决对开屏同样生效（0.18.4 后实测）**：迅雷 25.3.50.336 冷启动出现过一次
     旺脉 SDK 开屏广告（`com.wangmai.appsdkdex.WMPortraitActivity`，拼多多「2026开年抽好运」）：

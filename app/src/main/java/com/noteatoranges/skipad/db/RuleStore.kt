@@ -464,45 +464,38 @@ object RuleStore {
                     it.nodePath.isNullOrBlank()
             }
             .map { r ->
+                // 0.18.6（codex 审查 P1-6）：方向不一致不再把 zone 清成 null（那会被当成
+                // 「没有位置约束」，同名文字在整页任何位置都能命中），而是整条规则停用。
+                val zoneWanted = r.textContains != null
+                val z = r.zone
+                val land = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                val landMismatch = z != null && r.zoneLand != null && r.zoneLand != land
+                if (zoneWanted && landMismatch) {
+                    EngineTrace.add(
+                        "zone-skip ${r.id} 记录时${if (r.zoneLand == true) "横屏" else "竖屏"}、当前" +
+                            "${if (land) "横屏" else "竖屏"}，规则本轮停用（不撤销位置约束）"
+                    )
+                }
                 SkipRule(
                     // 没绑定页面的规则单独打标：这类规则在全应用生效，主界面同位置也可能命中，
                     // 执行前必须看到广告迹象才允许点（见 scanAndAct）
                     id = if (r.activity.isNullOrBlank()) "userfree:${r.id}" else "user:${r.id}",
                     patterns = listOfNotNull(r.textContains),
                     viewIds = listOfNotNull(r.viewId?.lowercase(java.util.Locale.ROOT)),
-                    maxAreaRatio = 0.3f,
+                    // 0.18.6：用户规则面积上限从 0.3 收到 0.12（与内置同值）——30% 屏的
+                    // 「可点祖先」等于半张卡片/整条横幅（codex 审查 P1-3）
+                    maxAreaRatio = 0.12f,
                     action = r.action,
                     cooldownMs = r.cooldownMs,
                     maxCount = r.maxCount,
                     // 只给文字规则加位置约束：viewId / 结构路径已经精确指向控件本身，
                     // 再加位置反而会在布局微调后把规则判死
-                    zone = if (r.textContains != null) zoneFor(context, r) else null,
+                    zone = if (zoneWanted && !landMismatch) z else null,
+                    zoneMismatch = zoneWanted && landMismatch,
                     // 父容器锁定只在用户手动选过时生效；空列表 = 不校验，与旧版本行为一致
                     parentNames = listOfNotNull(r.parentCls),
                 )
             }
-
-    /**
-     * 回放时的位置证据：只有「跟记录时同一屏幕方向」才算数。
-     *
-     * 比例只在同一方向下可比。竖屏记录时按钮在右上（宽 85%–98%、高 40%–53%），
-     * 横屏回放算出来是宽 39%–46%、高 87%–98%，拿旧比例去校验会使整条规则静默失配。
-     * 与其用错的约束去误杀，不如在这一层放弃约束 —— 文字/控件匹配本身还在生效。
-     *
-     * 旧规则（0.17.24 及以前）没有方向字段：没有证据说它错，沿用原行为不动，
-     * 免得升级本身变成一次行为回归。
-     */
-    private fun zoneFor(context: Context, r: SkipAppRule): RectF? {
-        val z = r.zone ?: return null
-        val recorded = r.zoneLand ?: return z
-        val now = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        if (recorded == now) return z
-        EngineTrace.add(
-            "zone-skip ${r.id} 记录时${if (recorded) "横屏" else "竖屏"}、当前" +
-                "${if (now) "横屏" else "竖屏"}，位置校验不参与本轮"
-        )
-        return null
-    }
 
     /**
      * 坐标类规则已停用（0.17.72）。

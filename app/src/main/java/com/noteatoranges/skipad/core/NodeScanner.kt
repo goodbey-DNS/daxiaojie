@@ -199,6 +199,23 @@ class NodeScanner(
                                 continue
                             }
                         }
+                        // 0.18.6（codex 审查 P1-3）：祖先面积合规也不代表它像按钮——一条
+                        // 1080×180（7.4% 屏）的横幅、整张卡片都在 12% 上限内，点下去落到
+                        // 横幅/卡片中心，可能直接触发落地页。按钮级祖先必须不比文字节点
+                        // 大出一个量级（宽 ≤4 倍、高 ≤2.2 倍），否则放弃。
+                        if (target !== node) {
+                            val selfRectForGate = runCatching { f.rect }.getOrNull()
+                            if (selfRectForGate == null || !NodeGates.buttonAncestorAllowed(
+                                    rect.width(), rect.height(),
+                                    selfRectForGate.width(), selfRectForGate.height(),
+                                    screenW, screenH, matched.node.rule.maxAreaRatio,
+                                )
+                            ) {
+                                reject = "「${(text ?: vid)?.take(12)}」可点祖先不像按钮" +
+                                    "(${rect.width()}x${rect.height()})"
+                                continue
+                            }
+                        }
                         // 日志用像素尺寸，不用占屏百分比。
                         //
                         // 原先打的是 (area / screenArea * 100).toInt()，toInt() 直接截断，
@@ -218,13 +235,19 @@ class NodeScanner(
                         // 比的是命中节点本身（带文字那个）的矩形，不是可点击祖先——
                         // 旧布局里跳过按钮常是一个全宽横栏里的两个字，用祖先矩形比就会被判在外面
                         val zone = matched.node.rule.zone
+                        val zoneMismatch = matched.node.rule.zoneMismatch
                         val hitRect = runCatching { f.rect }.getOrNull()
                         if (hitRect == null) {
                             reject = "「${text?.take(12)}」命中节点已失效"
                             continue
                         }
                         val zoneOk = zone == null || zoneHit(zone, hitRect, screenW, screenH)
-                        if (!zoneOk) {
+                        if (zoneMismatch) {
+                            // 0.18.6（codex 审查 P1-6）：规则记录方向与当前方向不一致时，
+                            // 以前 zoneFor 返回 null → 被当成「没有位置约束」，页面别处同名
+                            // 文字都能命中。现在直接停用这条规则（宁可漏跳），不再扩大范围。
+                            reject = "「${text?.take(12)}」屏幕方向与记录不一致，规则停用"
+                        } else if (!zoneOk) {
                             reject = "「${text?.take(12)}」不在记录的位置"
                         } else if (!neighborHasHint(node, matched.node.rule.neighborHints)) {
                             // 倒计时数字这类「旁边必须有跳过文案」的规则：孤立数字不点

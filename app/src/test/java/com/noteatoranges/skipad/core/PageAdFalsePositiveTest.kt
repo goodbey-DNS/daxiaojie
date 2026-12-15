@@ -180,14 +180,13 @@ class PageAdFalsePositiveTest {
         assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
     }
 
-    // ———————— 已知误杀：无语义的小图标 ————————
+    // ———————— 无语义小图标：0.18.6 起不再误点（原「已知误杀」两条改判） ————————
     //
-    // 广告 X 与「分享 / 收藏 / 更多」的区别只有语义。一个既无文字、无 desc、
-    // 也没有可识别 id 的小图标，结构上和 X 完全一样，无法区分。
-    // 下面两条**断言会命中**——这是把已知缺陷写成测试，不是把它当正确行为：
-    // 真实页面里只要满足「大容器含广告词 + 一个这种图标」就会被点。
-    // 缓解只有在服务层做「点击后验证」（点完发现是分享面板就拉黑该 App）。
-    // 有语义的同一结构见上面 12 条，全部通过。
+    // 0.18.6（codex 审查 P0-2）：广告 X 与「分享 / 收藏 / 更多」的区别只有语义。
+    // 既无文字、无 desc、也无 close 类 id 的小图标，不再被当成关闭钮——即使
+    // 所在容器含「立即购买 / 立即领取」等广告词。原来这两条断言 assertNotNull、
+    // 把已知误点写成预期；现在改为 assertNull（宁可漏跳，不可误点）。
+    // 带语义的同一结构见上面 12 条，全部通过。
 
     @Test
     fun `商店首页列表 卡片文案带广告二字 点不动`() {
@@ -236,23 +235,36 @@ class PageAdFalsePositiveTest {
     }
 
     @Test
-    fun `已知误杀 商品详情 立即购买加图区 右上是个无语义小图标`() {
+    fun `商品详情 立即购买加图区 右上无语义小图标 不再误点`() {
         val nodes = mutableListOf(
             root(),
             n(1, 0, 0, 200, screenW, 1650, cls = "android.widget.ImageView", clickable = true),
             n(2, 1, 60, 1500, 320, 1580, text = "立即购买", cls = "android.widget.TextView"),
             n(3, 1, 950, 260, 1040, 350, cls = "android.widget.ImageView", clickable = true),
         )
-        assertNotNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
     }
 
     @Test
-    fun `已知误杀 首页 banner 立即领取 右上是个无语义图标`() {
+    fun `首页 banner 立即领取 右上无语义图标 不再误点`() {
         val nodes = mutableListOf(
             root(),
             n(1, 0, 0, 300, screenW, 1500, cls = "android.widget.ImageView", clickable = true),
             n(2, 1, 100, 1350, 600, 1430, text = "立即领取", cls = "android.widget.TextView"),
             n(3, 1, 950, 330, 1040, 420, cls = "android.widget.ImageView", clickable = true),
+        )
+        assertNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
+    }
+
+    @Test
+    fun `同结构但小图标带close类id 仍会命中`() {
+        // 有语义的同一结构必须照常命中——收紧只针对「无语义图标」
+        val nodes = mutableListOf(
+            root(),
+            n(1, 0, 0, 200, screenW, 1650, cls = "android.widget.ImageView", clickable = true),
+            n(2, 1, 60, 1500, 320, 1580, text = "立即购买", cls = "android.widget.TextView"),
+            n(3, 1, 950, 260, 1040, 350, cls = "android.widget.ImageView", clickable = true,
+                viewId = "com.x:id/iv_close"),
         )
         assertNotNull(PageAdScanner.findClose(nodes, screenW, screenH, prefixes))
     }

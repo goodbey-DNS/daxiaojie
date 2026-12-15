@@ -262,4 +262,25 @@ class NodeGatesTest {
             ),
         )
     }
+
+    // —— 可点祖先是按钮还是横幅/卡片（0.18.6，codex 审查 P1-3） ——
+
+    @Test
+    fun `文字外一圈按钮级祖先 放行`() {
+        // 文字 100x40 的「跳过」，按钮 200x80（宽 2 倍、高 2 倍）
+        assertTrue(NodeGates.buttonAncestorAllowed(200, 80, 100, 40, 1080, 2400, 0.12f))
+    }
+
+    @Test
+    fun `整条横幅当可点祖先 即使面积在12pct内也拒绝`() {
+        // 文字 100x40，横幅 1080x180 = 7.4% 屏（旧判据会把横幅中心当落点）
+        assertFalse(NodeGates.buttonAncestorAllowed(1080, 180, 100, 40, 1080, 2400, 0.12f))
+    }
+
+    @Test
+    fun `祖先面积超上限或尺寸非法 拒绝`() {
+        assertFalse(NodeGates.buttonAncestorAllowed(900, 900, 100, 40, 1080, 2400, 0.12f))
+        assertFalse(NodeGates.buttonAncestorAllowed(200, 80, 0, 40, 1080, 2400, 0.12f))
+        assertFalse(NodeGates.buttonAncestorAllowed(0, 0, 100, 40, 1080, 2400, 0.12f))
+    }
 }
