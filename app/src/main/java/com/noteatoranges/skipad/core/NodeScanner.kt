@@ -281,12 +281,12 @@ class NodeScanner(
                 }
             }
 
-            // childCount / getChild 在节点失效时不一致会抛 ArrayIndexOutOfBoundsException，
-            // 系统内部 LongArray.get 越界直接抛，外层 catch 只能救进程、救不回这次扫描
-            val count = runCatching { node.childCount }.getOrDefault(0)
-            for (i in 0 until count) {
-                runCatching { node.getChild(i) }.getOrNull()?.let(queue::add)
-            }
+            // 0.18.8（P2-22 轻量优化）：子树边也走共享缓存（NodeFacts.children）——
+            // 同一轮扫描里第二次遍历（开屏窗口：用户规则没命中再跑词表扫描器）不再
+            // 重复 getChild 的跨进程调用；factsCache 在 scanAndAct 入口清空，单次扫描内有效。
+            // children 内部已逐下标 runCatching（childCount / getChild 在节点失效时不一致会抛
+            // ArrayIndexOutOfBoundsException，系统内部 LongArray.get 越界直接抛）。
+            f.children.forEach(queue::add)
         }
         lastDebug = if (verbose) {
             "no-match nodes=$visited texts=[${samples.joinToString("|").take(180)}]" +
@@ -413,9 +413,9 @@ class NodeScanner(
         while (hops < NEIGHBOR_HOPS) {
             val parent: AccessibilityNodeInfo = runCatching { cur.parent }.getOrNull() ?: return false
             if (hit(runCatching { factsOf(parent).label }.getOrNull())) return true
-            val count = runCatching { parent.childCount }.getOrDefault(0)
-            for (i in 0 until count) {
-                val sib = runCatching { parent.getChild(i) }.getOrNull() ?: continue
+            // 0.18.8：兄弟节点列表同样复用 NodeFacts.children 缓存
+            val kids = runCatching { factsOf(parent).children }.getOrNull().orEmpty()
+            for (sib in kids) {
                 if (sib == cur) continue
                 if (hit(runCatching { factsOf(sib).label }.getOrNull())) return true
             }

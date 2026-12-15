@@ -28,6 +28,7 @@ class NodeFacts(val node: AccessibilityNodeInfo) {
     private var descRead = false
     private var clickableValue: Boolean? = null
     private var visibleValue: Boolean? = null
+    private var childrenValue: List<AccessibilityNodeInfo>? = null
 
     val rect: Rect
         get() = rectValue ?: Rect().also { node.getBoundsInScreen(it) }.also { rectValue = it }
@@ -68,6 +69,22 @@ class NodeFacts(val node: AccessibilityNodeInfo) {
 
     val visible: Boolean
         get() = visibleValue ?: node.isVisibleToUser.also { visibleValue = it }
+
+    /**
+     * 子节点列表（0.18.8）：`getChild(i)` 同样是跨进程调用，而且 `childCount` / `getChild`
+     * 在节点失效时还会抛越界异常。同一轮扫描里第一次遍历把子节点列表读出来记下，
+     * 第二次遍历（开屏窗口里用户规则扫描后再跑词表扫描器）直接复用，不再重复走 Binder。
+     * 读取失败一律当空列表（与原来逐次 runCatching 的语义一致）。
+     */
+    val children: List<AccessibilityNodeInfo>
+        get() = childrenValue ?: runCatching {
+            val count = node.childCount
+            val out = ArrayList<AccessibilityNodeInfo>(count.coerceIn(0, 64))
+            for (i in 0 until minOf(count, 64)) {
+                runCatching { node.getChild(i) }.getOrNull()?.let { out.add(it) }
+            }
+            out
+        }.getOrDefault(emptyList()).also { childrenValue = it }
 
     /** text 优先，无 text 用 contentDescription（图片型按钮常只有 desc） */
     val label: String?

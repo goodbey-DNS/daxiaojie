@@ -110,6 +110,15 @@ class SkipAccessibilityService : AccessibilityService() {
     private val pageAdSweepRetries = HashMap<String, Int>()
 
     /**
+     * 事件路径最近一次真正扫过整树的时间（0.18.8，P2-22 轻量优化）。
+     *
+     * 开屏窗口里事件路径（80ms 节流）和主动扫描（每 120ms 一次）会同时驱动 scanAndAct：
+     * 页面有事件时两条路把同一棵树各遍历一遍。主动扫描看到 120ms 内事件刚扫过就跳过，
+     * 页面完全没有事件时主动扫描照常兜底（那是它存在的理由）。
+     */
+    private val lastEventScanAt = HashMap<String, Long>()
+
+    /**
      * 页内规则「按命中位置」记账的 key 会随弹窗位置累积；每包留最近 24 个即可
      * （0.18.7，P2-16）。只删计数 key，不动同名前缀的冷却 key 与其它规则。
      */
@@ -1021,6 +1030,8 @@ class SkipAccessibilityService : AccessibilityService() {
         }
 
         scanAndAct(pkg, root, now, splash, windowKeyFor(pkg, event, root))
+        if (lastEventScanAt.size > 100) lastEventScanAt.clear()
+        lastEventScanAt[pkg] = now
     }
 
     /** 此刻是否处在「刚切到这个 App」的开屏窗口里 */
@@ -1719,6 +1730,9 @@ class SkipAccessibilityService : AccessibilityService() {
         if (!isHot(now)) return
         if (lastFgPkg != null && lastFgPkg != pkg) return
         if (!isSplashNow(pkg, now)) return
+        // 0.18.8（P2-22 轻量优化）：事件路径刚扫过（ACTIVE_SCAN_GAP_MS 内），这次主动扫描跳过——
+        // 有事件驱动的页面不再被两条路径各遍历一遍整树；静态开屏页没有事件，主动扫描照常兜底。
+        if (now - (lastEventScanAt[pkg] ?: 0L) < ACTIVE_SCAN_GAP_MS) return
         val root = currentRootOf(pkg) ?: return
         if (root.packageName?.toString() != pkg) return
         scanAndAct(pkg, root, now, true, "$pkg/${root.className ?: ""}")
@@ -2959,6 +2973,9 @@ class SkipAccessibilityService : AccessibilityService() {
         const val HOT_CONTENT_THROTTLE_MS = 120L
 
         /** 主动扫描节拍：不依赖事件，每 120ms 自己取一次 root 扫 */
+        /** 事件扫描后多久内跳过主动扫描（0.18.8）：约等于 HOT_THROTTLE_MS(80) + 余量 */
+        const val ACTIVE_SCAN_GAP_MS = 120L
+
         const val HOT_SCAN_INTERVAL_MS = 120L
 
         /**

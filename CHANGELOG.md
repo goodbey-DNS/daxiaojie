@@ -2,6 +2,36 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.8 - 2026-12-15 · P2-22 轻量优化：事件/主动扫描去重 + NodeFacts.children 缓存子树边
+
+### 做了什么（不动 NodeScanner 判定逻辑，只少读 IPC）
+
+1. **主动扫描 vs 事件扫描去重**（`SkipAccessibilityService`）：`handleEvent` 每次走完 `scanAndAct`
+   记 `lastEventScanAt[pkg]`；`activeScan` 在其后 `ACTIVE_SCAN_GAP_MS = 120ms` 内直接跳过。
+   开屏 4 秒窗口里事件频繁时，原先主动扫描（每 120ms）与事件扫描（80ms 节流）会把同一棵树
+   各遍历一遍；现在事件驱动的页面只走事件那条，完全没事件的静态开屏页仍由主动扫描兜底。
+2. **子树边缓存**（`NodeFacts.children` + `NodeScanner`）：`getChild(i)` 也是跨进程调用，
+   `NodeFacts` 新增惰性 `children` 列表（逐下标 runCatching，最多 64 个），`NodeScanner` 主 BFS
+   与 `neighborHasHint` 的兄弟枚举改用它。`factsCache` 在 `scanAndAct` / `verifySkipOnce` 入口
+   清空，因此「开屏窗口里用户规则扫一遍、没命中再跑词表扫描器」的第二次遍历不再重复
+   Binder 读子树边与属性——等价于在单次扫描内共享整树快照，但不需要改 `NodeScanner` 的
+   判据与点击目标逻辑（判定仍拿真实 `AccessibilityNodeInfo`，零行为变化）。
+
+未做：把 `NodeScanner` 整体改成吃 `Snap` 快照列表的大重构（需 index→节点映射 + 全属性预读，
+早退场景反而更慢，风险收益不划算）。
+
+### 验证
+
+- 单测 220 条 0 失败；lintRelease「No issues found」；APK 3,197,284 B；装机 **0.18.8 / 180**（ac250e7d）
+- 探针 8 场景真机回归（20:52–20:55，脚本 x186probe3 含唤醒+常亮）：
+  N5 零点击（`page-ad-miss splash-skip`）；S1 `SCENE S1 CLICK skip-text-button` 且
+  `PROBE main skip clicked` 0 次 / `retry#` 0 次；C1 `OK-SKIP`；P1 `OK-CLOSE`；
+  P3 `page-ad-miss danger=1` 零点击；SD1 `selfdrawn-hit → OK-CLOSE`；
+  B1 `banner-hit …orchard_banner_close → OK-CLOSE`；U1 `update-cancel-hit → OK-CANCEL`
+- 踩坑：首次回归全场景 0 命中，排查是设备息屏（`mWakefulness=Asleep`）→ `rootInActiveWindow`
+  全 null、`reject=no-root`。`input keyevent KEYCODE_WAKEUP` + `wm dismiss-keyguard` +
+  `svc power stayon true` 后重跑全过；脚本已加唤醒。
+
 ## 0.18.7 - 2026-12-15 · codex 审查剩余 P2×11 + P3 文档 + S1 补刀误点（有问题有收益的都处理）
 
 ### P2（11 条）
