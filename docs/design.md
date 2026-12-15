@@ -306,6 +306,14 @@
     | 0.18.3 | `findSelfDrawnClose` 新通道：desc 含「弹窗」+ 面积 ≥20% 屏 + 子树无任何 clickable + 无危险词 + 无字方形 ImageView 在 22–88% 祖先角部 → `dispatchGesture` 点中心 | 抖音商城「狂欢季消费券」弹窗：12 节点全 clickable=false，✕ 是不可点 ImageView、文字全是图 |
     | 0.18.4 | `findBannerClose` 无广告词路径：容器子树有 `banner` 语义 viewId + 唯一 close 语义 viewId 的 ✕（宽高比放宽到 `BANNER_CLOSE_MAX_ASPECT=1.60`）；`bannerProbe` 加 `banner=` 字段 | 小米商店「种果树，领水果」自营横幅：无任何广告词，✕=`orchard_banner_close` 96×66（宽高比 1.455），卡片 7.5% 屏（用户：自营推广弹窗也算广告，要自动关） |
 
+    **危险词一票否决对开屏同样生效（0.18.4 后实测）**：迅雷 25.3.50.336 冷启动出现过一次
+    旺脉 SDK 开屏广告（`com.wangmai.appsdkdex.WMPortraitActivity`，拼多多「2026开年抽好运」）：
+    `page-ad-miss com.xunlei.downloadprovider shapes=1 pick=0 rej(… danger=1 …)` —— 几何候选有 1 个，
+    但广告顶部披露条「应用版本 8.36.0｜应用权限｜隐私政策｜功能介绍」命中 DANGER_WORDS（隐私/权限），
+    被一票否决，未关。**用户明确：这类带 隐私政策/应用权限 披露条的开屏广告不能放行** ——
+    危险词闸不按 SDK 类型或开屏场景开口子；同次测试迅雷自己的开屏「跳过 5」/「5 | 跳过」5 次冷启动全部
+    命中 `splash-common-text` 并跳过。
+
     位置闸在 0.17.98 有直接证据支撑不放宽：京东首页红包条 `w=1220 h=228 cy=22%`
     的 `strip-miss` 里 `cands=0`——条内一个可点小控件都没有，✕ 是自绘/图片。
     放宽只会把中屏促销条当弹窗点，收益为零。
