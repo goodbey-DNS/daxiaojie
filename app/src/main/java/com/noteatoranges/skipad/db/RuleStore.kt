@@ -440,7 +440,18 @@ object RuleStore {
 
     /** 某 App（某页面）下生效的规则 */
     fun forApp(context: Context, app: String, activity: String?): List<SkipAppRule> =
-        read(context).filter { it.enabled && it.app == app && activityMatches(it.activity, activity) }
+        read(context).filter { ruleBelongsToApp(it, app, activity) }
+
+    /**
+     * 这条规则是否属于当前 App / 页面（0.18.1 从三处 inline filter 抽出来的纯函数）。
+     *
+     * 三处调用（forApp / nodeRulesAsScannerRules / pathRules）原来各自写一遍
+     * `it.enabled && it.app == app && activityMatches(...)`，改一处漏两处的风险不值。
+     * 抽出来也才可能上 JVM 单测——此前「淘宝规则只在淘宝生效」这层**没有测试**，
+     * 只测了 activity 匹配；返回 true 而 app 不同就等于把淘宝规则带进了其它 App。
+     */
+    fun ruleBelongsToApp(rule: SkipAppRule, app: String, activity: String?): Boolean =
+        rule.enabled && rule.app == app && activityMatches(rule.activity, activity)
 
     /** 节点类规则转内置扫描规则（引擎复用 NodeScanner），已按包名与页面过滤。
      *  带结构路径的规则由服务单独按路径解析，不交给扫描器
@@ -448,9 +459,9 @@ object RuleStore {
     fun nodeRulesAsScannerRules(context: Context, app: String, activity: String?): List<SkipRule> =
         read(context)
             .filter {
-                it.enabled && it.kind == "node" && it.app == app &&
-                    it.nodePath.isNullOrBlank() &&
-                    activityMatches(it.activity, activity)
+                ruleBelongsToApp(it, app, activity) &&
+                    it.kind == "node" &&
+                    it.nodePath.isNullOrBlank()
             }
             .map { r ->
                 SkipRule(
@@ -505,9 +516,9 @@ object RuleStore {
     /** 带结构路径的节点规则：服务按「窗口根 → 子索引」直接定位，不靠文字/ID */
     fun pathRules(context: Context, app: String, activity: String?): List<SkipAppRule> =
         read(context).filter {
-            it.enabled && it.kind == "node" && it.app == app &&
-                !it.nodePath.isNullOrBlank() &&
-                activityMatches(it.activity, activity)
+            ruleBelongsToApp(it, app, activity) &&
+                it.kind == "node" &&
+                !it.nodePath.isNullOrBlank()
         }
 
     @Volatile

@@ -2,6 +2,43 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.1 - 2026-12-15 · 补「用户规则 App 隔离」单测：淘宝规则只在淘宝生效
+
+### 用户问：「淘宝自定义的规则就只在淘宝生效，这个测试过没有」
+
+**答：此前没有。** 代码确实按 `it.app == app` 过滤（0.10.0 起，`forApp` /
+`nodeRulesAsScannerRules` / `pathRules` 三处各写一遍），但单测只覆盖
+`RuleStore.activityMatches`（页面/Activity 这一维），**包名这一维没有测试**；
+真机上也没做过跨 App 反证。
+
+### 改了什么
+
+把三处 inline 过滤抽成一个纯函数：
+
+```kotlin
+fun ruleBelongsToApp(rule: SkipAppRule, app: String, activity: String?): Boolean =
+    rule.enabled && rule.app == app && activityMatches(rule.activity, activity)
+```
+
+`forApp` / `nodeRulesAsScannerRules` / `pathRules` 全部改调它（行为等价，只是不再三份拷贝）。
+
+### 新增 4 条单测（RuleStoreMatchTest）
+
+| 用例 | 断言 |
+|---|---|
+| 淘宝规则只在淘宝生效 京东抖音小米都不命中 | 同包 ✓；`com.jingdong.app.mall` / `com.ss.android.ugc.aweme` / `com.xiaomi.market` 全 ✗ |
+| 包名精确比较 前缀或加后缀都不认 | `com.taobao.taobao.lite`、`com.taobao`、`com.taobao.taobao2` 全 ✗ |
+| 停用的淘宝规则在淘宝也不命中 | enabled=false → ✗ |
+| 绑定了页面的淘宝规则只在淘宝那一页生效 | 同包同 Activity ✓；同包别页 ✗；别包同名 Activity ✗ |
+
+单测 175 → **179 条 0 失败**；lintRelease 零 issue；APK 3,184,132 B；提交后已装机（0.18.1 / 173）。
+
+### 仍未做
+
+真机跨 App 反证：在淘宝点选录一条规则 → 冷启动京东/抖音确认同位置零点击。
+需要走一遍快照点选 UI（或导入备份），设备上目前没有用户规则；`release` 包不可 `run-as`，
+没法直接塞 rules.json。
+
 ## 0.18.0 - 2026-12-15 · 内置「跳过」文本规则加主界面闸：页内跳过关键字不点
 
 ### 用户要求（2026-12-15）

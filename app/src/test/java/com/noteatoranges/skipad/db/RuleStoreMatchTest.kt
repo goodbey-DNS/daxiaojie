@@ -66,4 +66,58 @@ class RuleStoreMatchTest {
         // 将来若收紧成「.分隔」，这条测试会提醒有人误改了行为。
         assertTrue(RuleStore.activityMatches("MainActivity", "com.x.SomeMainActivity"))
     }
+
+    // —— App 隔离（0.18.1 才补：此前只测了 activity 匹配，包名一层没有测试）——
+
+    private fun ruleOf(
+        app: String,
+        activity: String? = null,
+        enabled: Boolean = true,
+        id: String = "r1",
+    ) = SkipAppRule(
+        id = id,
+        app = app,
+        appLabel = app,
+        kind = "node",
+        createdAt = 0L,
+        activity = activity,
+        enabled = enabled,
+    )
+
+    @Test
+    fun `淘宝规则只在淘宝生效 京东抖音小米都不命中`() {
+        val r = ruleOf("com.taobao.taobao")
+        assertTrue(RuleStore.ruleBelongsToApp(r, "com.taobao.taobao", "com.taobao.taobao.MainActivity"))
+        assertFalse(
+            RuleStore.ruleBelongsToApp(r, "com.jingdong.app.mall", "com.jingdong.app.mall.MainFrameActivity"),
+        )
+        assertFalse(
+            RuleStore.ruleBelongsToApp(r, "com.ss.android.ugc.aweme", "com.ss.android.ugc.aweme.MainActivity"),
+        )
+        assertFalse(RuleStore.ruleBelongsToApp(r, "com.xiaomi.market", null))
+    }
+
+    @Test
+    fun `包名精确比较 前缀或加后缀都不认`() {
+        val r = ruleOf("com.taobao.taobao")
+        assertFalse(RuleStore.ruleBelongsToApp(r, "com.taobao.taobao.lite", "x.Y"))
+        assertFalse(RuleStore.ruleBelongsToApp(r, "com.taobao", "x.Y"))
+        assertFalse(RuleStore.ruleBelongsToApp(r, "com.taobao.taobao2", "x.Y"))
+    }
+
+    @Test
+    fun `停用的淘宝规则在淘宝也不命中`() {
+        val r = ruleOf("com.taobao.taobao", enabled = false)
+        assertFalse(RuleStore.ruleBelongsToApp(r, "com.taobao.taobao", "com.taobao.taobao.MainActivity"))
+    }
+
+    @Test
+    fun `绑定了页面的淘宝规则只在淘宝那一页生效`() {
+        val r = ruleOf("com.taobao.taobao", activity = "TaobaoActivity")
+        assertTrue(RuleStore.ruleBelongsToApp(r, "com.taobao.taobao", "com.taobao.taobao.TaobaoActivity"))
+        assertFalse(RuleStore.ruleBelongsToApp(r, "com.taobao.taobao", "com.taobao.taobao.DetailActivity"))
+        assertFalse(
+            RuleStore.ruleBelongsToApp(r, "com.jingdong.app.mall", "com.jingdong.app.mall.TaobaoActivity"),
+        )
+    }
 }
