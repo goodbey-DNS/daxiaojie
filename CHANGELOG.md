@@ -33,11 +33,39 @@ fun ruleBelongsToApp(rule: SkipAppRule, app: String, activity: String?): Boolean
 
 单测 175 → **179 条 0 失败**；lintRelease 零 issue；APK 3,184,132 B；提交后已装机（0.18.1 / 173）。
 
-### 仍未做
+### 真机跨 App 反证（2026-12-15 11:00，0.18.1 / 173，已完成）
 
-真机跨 App 反证：在淘宝点选录一条规则 → 冷启动京东/抖音确认同位置零点击。
-需要走一遍快照点选 UI（或导入备份），设备上目前没有用户规则；`release` 包不可 `run-as`，
-没法直接塞 rules.json。
+路由：release 包不可 `run-as`、Activity 均未导出 → 走 App 自己的备份恢复入口：
+`adb push` 一个自造备份 zip 到 `/sdcard/Android/data/com.noteatoranges.skipad/files/backup/`
+→ App「设置 → 数据与维护 → 恢复最近一次备份 → 恢复」。
+
+**规则 1**：`app=com.taobao.taobao`、`activity=com.taobao.tao.welcome.Welcome`（淘宝首页实际 Activity）、
+`textContains=搜索`、action=click。
+
+| 冷启动 | 日志 | 结果 |
+|---|---|---|
+| 淘宝 | `match com.taobao.taobao 313ms: HIT「搜索栏」646x104 规则=user:tb-search-isolation-test` → `hot-hit … 1375ms` | ✅ 命中并点击，前台变成 `com.taobao.search.uniform.SearchActivity` |
+| 京东（首页右上同样有「搜索」） | 用户规则相关行 **0** | ✅ 未触发，前台仍是 `.MainFrameActivity` |
+| 抖音 | 用户规则相关行 **0** | ✅ 未触发 |
+| 小米商店 | 用户规则相关行 **0** | ✅ 未触发 |
+
+**规则 2（排除混淆的负向对照）**：`app=com.taobao.taobao`、`activity=MainFrameActivity`（京东首页 Activity 后缀对得上）、
+`textContains=搜索` → 京东冷启动 **0 行**触发。即 activity 和文字都对得上时，因 `app != app` 仍不生效；
+在淘宝它也不命中（activity 是 Welcome）。两次冷启动淘宝都是规则 1 命中、规则 2 不动。
+
+**清理**：恢复空 `rules.json` 备份 → 「已恢复：规则 0 条」；删掉 backup 目录下本次产生的 6 个 zip；
+设备回到 0 条用户规则、0 关键字、0 快照。
+
+### 踩坑（手改备份这条路）
+
+1. 在 `/sdcard/Android/data/<pkg>/files` 下用 `adb shell mkdir` 建 `backup/`，目录属主是
+   `shell:ext_data_rw` → App 的 `listFiles()` 返回 null，点「恢复最近一次备份」toast
+   「backup 目录里还没有备份文件」。**必须先让 App 自己「导出备份」一次**把目录建出来
+   （owner `u0_a280`），再 push 的 zip 才看得到。
+2. `adb push` 保留源文件 mtime（10:55）→ `latestBackup()` 按 mtime 选到了 App 自己 10:57
+   那份旧备份。`adb shell touch` 更新 mtime 后才是最新。
+3. 「恢复最近一次备份」与「从备份恢复（SAF）」是两个入口，前者只读 backup 目录里 mtime 最新的 zip。
+4. 点完 tab 立刻 `uiautomator dump` 可能还是旧页（截图已是新页）；以截图为准再决定下一步。
 
 ## 0.18.0 - 2026-12-15 · 内置「跳过」文本规则加主界面闸：页内跳过关键字不点
 
