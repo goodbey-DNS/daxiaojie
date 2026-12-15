@@ -45,6 +45,11 @@ object SnapshotStore {
         /** 抓取时的屏幕像素：长按取点的 dp 换算要用 */
         val screenW: Int = 0,
         val screenH: Int = 0,
+        /**
+         * 抓取时是否在开屏窗口内（0.18.9）；null = 旧快照没有这个字段。
+         * 据此给规则打「开屏专属 / 页内专属」标记，单 Activity App 也能分清阶段。
+         */
+        val splash: Boolean? = null,
     )
 
     fun save(
@@ -55,6 +60,7 @@ object SnapshotStore {
         screen: Bitmap?,
         screenW: Int = 0,
         screenH: Int = 0,
+        splash: Boolean = false,
     ): File {
         val dir = File(File(context.filesDir, "snapshots"), "${System.currentTimeMillis()}_$pkg")
         dir.mkdirs()
@@ -100,6 +106,7 @@ object SnapshotStore {
                 put("name", "")
                 put("screenW", screenW)
                 put("screenH", screenH)
+                put("splash", splash)
             }.toString()
         )
         prune(context)
@@ -132,6 +139,8 @@ object SnapshotStore {
                 j.optString("name"),
                 j.optInt("screenW", 0),
                 j.optInt("screenH", 0),
+                // 旧快照没有 splash 字段：null 表示「不知道阶段」，规则不加阶段限制
+                if (j.has("splash")) j.optBoolean("splash") else null,
             )
         } catch (e: Exception) {
             null

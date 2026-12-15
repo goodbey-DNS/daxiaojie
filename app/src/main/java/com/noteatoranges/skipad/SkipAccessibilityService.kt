@@ -1099,10 +1099,12 @@ class SkipAccessibilityService : AccessibilityService() {
         // 刷新用户规则扫描器（规则版本 / 包名 / 页面任一变化就重建）
         val ver = RuleStore.version(this)
         val act = lastActivityClass[pkg].orEmpty()
-        val key = "$ver|$pkg|$act"
+        // 0.18.9：阶段（开屏/页内）也进缓存键——单 Activity App 开屏与主界面同 act，
+        // 只按 act 建扫描器会复用错的阶段规则
+        val key = "$ver|$pkg|$act|$splash"
         if (key != userScannerKey) {
             userScannerKey = key
-            val nodeRules = RuleStore.nodeRulesAsScannerRules(this, pkg, act)
+            val nodeRules = RuleStore.nodeRulesAsScannerRules(this, pkg, act, splash)
             userScanner = if (nodeRules.isEmpty()) null else NodeScanner(nodeRules, factsCache).also {
                 // 正式包也打开详细诊断：NodeScanner 的 samples 本来就在每次扫描时收集
                 // （不受这个开关控制），关掉只省一次字符串拼接，却让「为什么没跳」
@@ -1116,7 +1118,7 @@ class SkipAccessibilityService : AccessibilityService() {
         // 结构路径规则最精确（用户从快照里点选的那个控件本身），先试一次；
         // 命中就不必再全树扫描。全局的两道闸（同 App 冷却、误点页静默）已在上面过完，
         // 这里只判规则自己的冷却与次数上限（在 tryPathRule 内部）
-        if (tryPathRule(root, pkg, act, now)) return true
+        if (tryPathRule(root, pkg, act, splash, now)) return true
 
         // 开屏窗口内：用户规则优先，没命中再走词表（内置默认词 + 手输命中/排除词）；
         // 窗口外：只认用户规则 + 页内广告弹窗检测（0.17.89）
@@ -2450,6 +2452,7 @@ class SkipAccessibilityService : AccessibilityService() {
         }
         // pkg 必须用调用方算好的那个：这里如果重新读 lastFgPkg，命不中就会存成 unknown，
         // 而规则里的 app 字段就是它——unknown 的规则永远不会生效
+        val splash = isSplashNow(pkg, SystemClock.elapsedRealtime())
         val act = lastActivityClass[pkg] ?: ""
         val appCtx = applicationContext
         takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor,
@@ -2463,7 +2466,7 @@ class SkipAccessibilityService : AccessibilityService() {
                     val shotH = if (srcH > 0) srcH else resources.displayMetrics.heightPixels
                     Io.run("snapshot-save") {
                         try {
-                            SnapshotStore.save(appCtx, pkg, act, emptyList(), bitmap, shotW, shotH)
+                            SnapshotStore.save(appCtx, pkg, act, emptyList(), bitmap, shotW, shotH, splash)
                         } finally {
                             // 全屏位图十几 MB：存盘抛异常也必须回收，不能指望 GC 及时接盘
                             bitmap.recycle()
@@ -2523,6 +2526,8 @@ class SkipAccessibilityService : AccessibilityService() {
             ?: candidates.firstOrNull()?.second?.className?.toString()
                 ?.takeIf { it.endsWith("Activity") }
             ?: ""
+        // 0.18.9：记下抓取时刻在不在开屏窗口，规则据此限定阶段
+        val captureSplash = isSplashNow(pkg, SystemClock.elapsedRealtime())
         val w = resources.displayMetrics.widthPixels
         val h = resources.displayMetrics.heightPixels
 
@@ -2607,7 +2612,7 @@ class SkipAccessibilityService : AccessibilityService() {
                         val shotH = if (srcH > 0) srcH else h
                         Io.run("snapshot-save") {
                             try {
-                                val dir = SnapshotStore.save(appCtx, pkg, act, nodes, bitmap, shotW, shotH)
+                                val dir = SnapshotStore.save(appCtx, pkg, act, nodes, bitmap, shotW, shotH, captureSplash)
                                 traceD("snapshot saved ${dir.path} nodes=$nodeCount ${shotW}x$shotH")
                             } finally {
                                 // 全屏图 1220×2712 一张 13MB，compress 完就没人用了，
@@ -2624,7 +2629,7 @@ class SkipAccessibilityService : AccessibilityService() {
             val nodeCount = nodes.size
             val (realW, realH) = realScreenPx()
             Io.run("snapshot-save") {
-                SnapshotStore.save(appCtx, pkg, act, nodes, null, realW, realH)
+                SnapshotStore.save(appCtx, pkg, act, nodes, null, realW, realH, captureSplash)
                 StatsStore.logEvent(appCtx, "快照已保存：$pkg（$nodeCount 节点，无截图）")
             }
             Toast.makeText(appCtx, R.string.snap_saved, Toast.LENGTH_SHORT).show()
@@ -2770,8 +2775,8 @@ class SkipAccessibilityService : AccessibilityService() {
      * 纯图标关闭钮（ImageButton，无 text/desc/viewId）关键字和扫描器都拿它没办法，
      * 但快照里记下的「窗口根 → 子索引」路径能精确落回同一个控件。
      */
-    private fun tryPathRule(root: AccessibilityNodeInfo, pkg: String, act: String, now: Long): Boolean {
-        val rules = RuleStore.pathRules(this, pkg, act)
+    private fun tryPathRule(root: AccessibilityNodeInfo, pkg: String, act: String, splash: Boolean, now: Long): Boolean {
+        val rules = RuleStore.pathRules(this, pkg, act, splash)
         if (rules.isEmpty()) return false
         for (r in rules) {
             val node = findByPathAnyWindow(pkg, r.nodePath ?: continue, r.nodeWinId) ?: continue

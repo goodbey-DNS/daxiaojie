@@ -33,6 +33,14 @@ data class SkipAppRule(
     val createdAt: Long,
     /** 限定页面（Activity 类名，允许只写后缀）；null = 该 App 全部页面 */
     val activity: String? = null,
+    /**
+     * 规则采集时的阶段（0.18.9）：true = 抓快照时在开屏窗口内，只在开屏窗口生效；
+     * false = 在页内，只在非开屏生效；null = 旧规则，不限制阶段（保持旧行为）。
+     *
+     * 只靠 [activity] 分不开开屏与页内：单 Activity App（微博 MainTabActivity 之类）
+     * 开屏和主界面同一个类名，页内采的规则会命中开屏、开屏采的规则会命中页内。
+     */
+    val splashOnly: Boolean? = null,
     /** 命中后的动作：click / back / none */
     val action: String = SkipRule.ACTION_CLICK,
     /** 同一条规则两次动作的最小间隔，0 = 不限 */
@@ -153,6 +161,7 @@ object RuleStore {
             enabled = j.optBoolean("enabled", true),
             createdAt = j.optLong("createdAt", 0L),
             activity = j.optString("activity").takeIf { it.isNotEmpty() },
+            splashOnly = if (j.has("splashOnly")) j.optBoolean("splashOnly") else null,
             action = j.optString("action").takeIf { it.isNotEmpty() } ?: SkipRule.ACTION_CLICK,
             cooldownMs = j.optLong("cooldownMs", 1000L),
             maxCount = j.optInt("maxCount", 0),
@@ -260,6 +269,7 @@ object RuleStore {
                 put("enabled", r.enabled)
                 put("createdAt", r.createdAt)
                 r.activity?.let { put("activity", it) }
+                r.splashOnly?.let { put("splashOnly", it) }
                 put("action", r.action)
                 put("cooldownMs", r.cooldownMs)
                 put("maxCount", r.maxCount)
@@ -470,6 +480,13 @@ object RuleStore {
         read(context).filter { ruleBelongsToApp(it, app, activity) }
 
     /**
+     * 阶段匹配（0.18.9）：`splashOnly == null` 是旧规则，不限制阶段（保持旧行为）；
+     * true 只在开屏窗口、false 只在页内。
+     */
+    fun phaseMatches(splashOnly: Boolean?, splash: Boolean): Boolean =
+        splashOnly == null || splashOnly == splash
+
+    /**
      * 这条规则是否属于当前 App / 页面（0.18.1 从三处 inline filter 抽出来的纯函数）。
      *
      * 三处调用（forApp / nodeRulesAsScannerRules / pathRules）原来各自写一遍
@@ -480,13 +497,14 @@ object RuleStore {
     fun ruleBelongsToApp(rule: SkipAppRule, app: String, activity: String?): Boolean =
         rule.enabled && rule.app == app && activityMatches(rule.activity, activity)
 
-    /** 节点类规则转内置扫描规则（引擎复用 NodeScanner），已按包名与页面过滤。
+    /** 节点类规则转内置扫描规则（引擎复用 NodeScanner），已按包名、页面与阶段过滤。
      *  带结构路径的规则由服务单独按路径解析，不交给扫描器
      */
-    fun nodeRulesAsScannerRules(context: Context, app: String, activity: String?): List<SkipRule> =
+    fun nodeRulesAsScannerRules(context: Context, app: String, activity: String?, splash: Boolean): List<SkipRule> =
         read(context)
             .filter {
                 ruleBelongsToApp(it, app, activity) &&
+                    phaseMatches(it.splashOnly, splash) &&
                     it.kind == "node" &&
                     it.nodePath.isNullOrBlank()
             }
@@ -534,9 +552,10 @@ object RuleStore {
      */
 
     /** 带结构路径的节点规则：服务按「窗口根 → 子索引」直接定位，不靠文字/ID */
-    fun pathRules(context: Context, app: String, activity: String?): List<SkipAppRule> =
+    fun pathRules(context: Context, app: String, activity: String?, splash: Boolean): List<SkipAppRule> =
         read(context).filter {
             ruleBelongsToApp(it, app, activity) &&
+                phaseMatches(it.splashOnly, splash) &&
                 it.kind == "node" &&
                 !it.nodePath.isNullOrBlank()
         }

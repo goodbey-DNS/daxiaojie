@@ -321,6 +321,7 @@
     | 0.18.6 | 按 codex 全量审查修 P0×2 + P1×10：`ClickPerformer` 去无条件祖先冒泡；`findClose/findBannerClose` 单候选也要求 close 语义（`noSem` 拒绝）；`NodeGates.buttonAncestorAllowed`（宽≤4×、高≤2.2×）；`PendingSkip` 记 `winId/类名/矩形桶/action` 并复核；`ACTION_BACK` 不补刀；`zoneMismatch` 整条停用；`hasAdEvidence` 数字须配「跳过/关闭」；`gate`/`commitGate` 拆分；页内补扫加全局冷却/pending/页面指纹（变化重排≤2 次）；`NodeFactsCache` 每次扫描清、TTL 400ms；`findSelfDrawnClose` 须有广告词或 SDK 前缀；同包其它窗口补 `inAppPage` 闸 | 审查报告 `Skip-代码审查报告-codex-20261215.md`；探针回归发现其它窗口路径漏闸 |
     | 0.18.7 | 剩余 P2×11：EngineTrace 后台单线程批量写+有界队列；诊断导出隐私确认；升级弹窗精确短语+危险词补删除/卸载+整页不认；删 typeWindowsChanged 声明；页内计数按命中位置桶；备份两段式(先校验后提交+manifest 必填+回滚)+RestoreResult；Store 读改写同锁；Keyword 导入规范化；onDestroy 清回调；S1 补刀要求 Activity 已知且一致 + 续窗只给类名像开屏的新页 | codex 审查 P2/P3 + 探针 S1 回归（`PROBE main skip clicked`） |
     | 0.18.8 | P2-22 轻量：`activeScan` 在事件扫描后 120ms 内跳过（`ACTIVE_SCAN_GAP_MS`）；`NodeFacts.children` 缓存子节点列表，`NodeScanner` BFS/兄弟枚举复用（单次扫描内第二次遍历不再重复 getChild） | 用户问 P2-22 重构收益；单次扫描共享快照的低风险等价实现 |
+    | 0.18.9 | 规则作用域闭环：`SnapshotStore.Meta.splash` + `SkipAppRule.splashOnly`（开屏/页内/旧规则三态）+ `RuleStore.phaseMatches`，`nodeRulesAsScannerRules`/`pathRules` 按阶段过滤，`scanAndAct` 把 splash 纳入 userScannerKey | 用户三条不变量：开屏规则不碰页内、页内规则不碰开屏、规则只对采集 App 生效 |
 
     **危险词一票否决对开屏同样生效（0.18.4 后实测）**：迅雷 25.3.50.336 冷启动出现过一次
     旺脉 SDK 开屏广告（`com.wangmai.appsdkdex.WMPortraitActivity`，拼多多「2026开年抽好运」）：

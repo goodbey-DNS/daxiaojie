@@ -554,6 +554,9 @@ class SnapshotDetailActivity : AppCompatActivity() {
         createdAt = System.currentTimeMillis(),
         // 快照是在哪个页面抓的，规则就先只在那个页面生效；换页不生效，误触面最小
         activity = meta.activity.takeIf { it.isNotBlank() },
+        // 0.18.9：抓快照时在不在开屏窗口里，规则就在哪个阶段生效——单 Activity App
+        // 开屏和主界面同一个类名，只有 activity 分不开，会被对方阶段误命中
+        splashOnly = meta.splash,
         anchorVid = anchorVid,
         anchorText = anchorText,
         dxDp = dxDp,
@@ -589,7 +592,12 @@ class SnapshotDetailActivity : AppCompatActivity() {
      */
     private fun scopeNote(): String {
         val act = meta.activity.trim()
-        return if (act.isEmpty()) {
+        val phase = when (meta.splash) {
+            true -> "只在「开屏」生效，进到页内就不动手。\n"
+            false -> "只在「页内」生效，开屏窗口内不动手。\n"
+            null -> ""
+        }
+        return phase + if (act.isEmpty()) {
             "⚠ 这份快照没记到页面名：规则会对整个 App 生效，误点风险比只限一页大。\n建议重抓一次快照再生成。\n\n"
         } else {
             "只在这一页生效（${act.substringAfterLast('.')}），换到别的页面就不动手。\n\n"

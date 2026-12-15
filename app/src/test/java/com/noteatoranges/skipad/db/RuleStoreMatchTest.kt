@@ -120,4 +120,24 @@ class RuleStoreMatchTest {
             RuleStore.ruleBelongsToApp(r, "com.jingdong.app.mall", "com.jingdong.app.mall.TaobaoActivity"),
         )
     }
+
+    // —— 阶段匹配（0.18.9：开屏 / 页内隔离）——
+
+    @Test
+    fun `旧规则没有阶段字段 两个阶段都生效`() {
+        assertTrue(RuleStore.phaseMatches(null, true))
+        assertTrue(RuleStore.phaseMatches(null, false))
+    }
+
+    @Test
+    fun `开屏专属规则只在开屏生效`() {
+        assertTrue(RuleStore.phaseMatches(true, true))
+        assertFalse(RuleStore.phaseMatches(true, false))
+    }
+
+    @Test
+    fun `页内专属规则只在页内生效`() {
+        assertTrue(RuleStore.phaseMatches(false, false))
+        assertFalse(RuleStore.phaseMatches(false, true))
+    }
 }

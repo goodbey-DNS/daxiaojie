@@ -2,6 +2,34 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.9 - 2026-12-15 · 三条规则作用域闭环（开屏↔页内隔离）
+
+用户要求逐条检查三个作用域不变量：①开屏的自定义规则和内置规则绝不碰页内；②页内采集的规则
+不影响开屏；③自定义规则只针对采集的 App。
+
+- **③（已闭环，0.18.1 实现）**：`RuleStore.ruleBelongsToApp = enabled && app==app && activityMatches`，
+  包名精确比较；0.18.1 已补 4 条单测 + 真机跨 App 反证（淘宝规则京东/抖音/小米商店零触发）。本轮不动。
+- **①/②（原只靠 Activity 区分，有缺口）**：自定义规则只有 `activity` 维度——单 Activity App
+  （微博 `MainTabActivity`、迅雷 `MainTabActivity` 等）开屏和主界面同一个类名，开屏采的规则会命中页内、
+  页内采的规则会命中开屏；`activity` 为空（App 全局规则）时两个阶段都放行。
+- **修复（新增「阶段」标记）**：
+  - `SnapshotStore.Meta` / `save()` 记 `splash`（抓快照时是否在开屏窗口，`isSplashNow`）；
+  - `SkipAppRule` 加 `splashOnly: Boolean?`（true=开屏专属、false=页内专属、null=旧规则不限制），
+    写盘/解析/备份恢复全部带上；
+  - `RuleStore.phaseMatches(splashOnly, splash)` + `nodeRulesAsScannerRules`/`pathRules` 加 `splash` 参数
+    按阶段过滤；`SnapshotDetailActivity` 生成规则时带上 `meta.splash`，`scopeNote()` 提示阶段；
+  - `scanAndAct` 把 `splash` 纳入 `userScannerKey`（单 Activity 同 act 也重建），`tryPathRule` 传 `splash`。
+- 内置规则本就在开屏窗口内（`kwSc = if (splash) … else null`）+ `looksLikeMainPage` 文本闸，页内不生效；
+  页内几何/横幅/升级/自绘通道本就在 `!splash` 才跑——这两条侧此前已闭环，本轮不改。
+
+### 验证
+
+- 单测 220 → **223 条 0 失败**（`RuleStoreMatchTest` 新增 3 条 `phaseMatches` 用例：旧规则两阶段生效、
+  开屏专属只在开屏、页内专属只在页内）；lintRelease「No issues found」；APK 3,198,232 B；
+  装机 **0.18.9 / 181**（ac250e7d）
+- 探针 8 场景回归全过（N5 零点击、S1 只点一次且 PROBE main skip 0 次、C1/P1/P3/SD1/B1/U1 符合预期）——
+  阶段过滤只影响用户自建规则，内置与页内通道零回归
+
 ## 0.18.8 - 2026-12-15 · P2-22 轻量优化：事件/主动扫描去重 + NodeFacts.children 缓存子树边
 
 ### 做了什么（不动 NodeScanner 判定逻辑，只少读 IPC）
