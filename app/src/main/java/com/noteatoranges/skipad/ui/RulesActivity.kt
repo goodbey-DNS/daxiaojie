@@ -72,17 +72,6 @@ class RulesActivity : AppCompatActivity() {
             Toast.makeText(this, if (checked) "内置默认词已启用" else "已关闭内置默认词，只认你填的词", Toast.LENGTH_SHORT).show()
         }
 
-        val pageAdSw = findViewById<SwitchCompat>(R.id.page_ad_switch)
-        pageAdSw.isChecked = EnginePrefs.pageAdAutoClose(this)
-        pageAdSw.setOnCheckedChangeListener { _, checked ->
-            EnginePrefs.setPageAdAutoClose(this, checked)
-            Toast.makeText(
-                this,
-                if (checked) "页内广告弹窗会自动关闭" else "已关闭页内弹窗处理，只跳开屏",
-                Toast.LENGTH_SHORT,
-            ).show()
-        }
-
         val sw = findViewById<SwitchCompat>(R.id.bubble_switch)
         sw.isChecked = CaptureBubble.isEnabled(this) && Settings.canDrawOverlays(this)
         sw.setOnClickListener {

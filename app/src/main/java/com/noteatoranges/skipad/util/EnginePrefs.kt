@@ -28,15 +28,6 @@ object EnginePrefs {
     private const val KEY_PENDING_CAPTURE = "pending_capture"
 
     /**
-     * 页内广告弹窗自动关闭（0.17.89）。
-     *
-     * 默认**开**：用户的诉求是「App 内的广告也关掉」，页内那些只有一个 X 的弹窗
-     * 内置词表一条都命中不了（没文字、不在开屏窗口）。关掉之后引擎只跑开屏与用户规则，
-     * 回到 0.17.88 的行为。
-     */
-    private const val KEY_PAGE_AD = "page_ad_auto_close"
-
-    /**
      * 内存缓存。null = 还没读过。
      *
      * 这个开关在热窗口里被问得很密（keywordScannerFor 每 80ms 一次，右上角判定再一次），
@@ -113,26 +104,6 @@ object EnginePrefs {
         val prefs = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
         if (prefs.getLong(KEY_OFF_SINCE, 0L) > 0L) return
         prefs.edit { putLong(KEY_OFF_SINCE, System.currentTimeMillis()) }
-    }
-
-    // ———————— 页内广告弹窗自动关闭 ————————
-
-    @Volatile
-    private var pageAdCached: Boolean? = null
-
-    /** 页内广告弹窗是否自动关闭，默认开 */
-    fun pageAdAutoClose(context: Context): Boolean {
-        pageAdCached?.let { return it }
-        val v = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-            .getBoolean(KEY_PAGE_AD, true)
-        pageAdCached = v
-        return v
-    }
-
-    fun setPageAdAutoClose(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-            .edit { putBoolean(KEY_PAGE_AD, enabled) }
-        pageAdCached = enabled
     }
 
     // ———————— 指定 App「下次开屏自动抓一张」 ————————

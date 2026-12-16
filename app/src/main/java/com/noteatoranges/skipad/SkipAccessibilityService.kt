@@ -28,7 +28,6 @@ import com.noteatoranges.skipad.core.GateVerdict
 import com.noteatoranges.skipad.core.NodeFactsCache
 import com.noteatoranges.skipad.core.NodeGates
 import com.noteatoranges.skipad.core.NodeScanner
-import com.noteatoranges.skipad.core.PageAdScanner
 import com.noteatoranges.skipad.core.PendingIdentity
 import com.noteatoranges.skipad.core.PixelMatcher
 import com.noteatoranges.skipad.core.PlainActTracker
@@ -113,12 +112,6 @@ class SkipAccessibilityService : AccessibilityService() {
     private var lastSkipAt = 0L
     private var lastFgPkg: String? = null
 
-    /** 页内广告检测的排程时间戳：同一 App 1.5 秒内只排一次，防止每帧起定时器 */
-    private val pageAdSweepAt = HashMap<String, Long>()
-
-    /** 页面指纹变化导致的页内补扫重排次数：每包最多 2 次，防止动画页面无限重排 */
-    private val pageAdSweepRetries = HashMap<String, Int>()
-
     // —— 像素规则（截图取点，0.18.12）的排程与预算 ——
 
     /** 上次排像素检查的时间：同 App [PIXEL_CHECK_GAP_MS] 内最多排一次 */
@@ -143,21 +136,6 @@ class SkipAccessibilityService : AccessibilityService() {
      * 页面完全没有事件时主动扫描照常兜底（那是它存在的理由）。
      */
     private val lastEventScanAt = HashMap<String, Long>()
-
-    /**
-     * 页内规则「按命中位置」记账的 key 会随弹窗位置累积；每包留最近 24 个即可
-     * （0.18.7，P2-16）。只删计数 key，不动同名前缀的冷却 key 与其它规则。
-     */
-    private fun prunePageAdGateKeys(pkg: String) {
-        val prefix = "$pkg|${BuiltinRules.PAGE_AD_RULE.id}|"
-        ruleGate.prune(prefix, 32, 24)
-    }
-
-    /** 页内几何通道没命中时的诊断落痕：同包 10 秒最多一条（0.18.2） */
-    private val lastPageAdMissAt = HashMap<String, Long>()
-
-    /** 横幅「为什么没关」的诊断落痕：同包 10 秒最多一条，避免信息流页刷屏（0.17.98） */
-    private val lastStripProbeAt = HashMap<String, Long>()
 
     /**
      * 上一次出现在屏幕上的包名，**包含桌面与系统界面**。
@@ -518,7 +496,7 @@ class SkipAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         super.onDestroy()
         // 0.18.7（codex 审查 P2-21）：先摘掉所有延迟回调与静态回调，服务销毁后不再执行
-        // 任何动作（schedulePageAdSweep / bubbleClicked 恢复 / verifySkip 重试等都挂在 mainHandler）
+        // 任何动作（bubbleClicked 恢复 / verifySkip 重试 / 像素核验等都挂在 mainHandler）
         runCatching { mainHandler.removeCallbacksAndMessages(null) }
         com.noteatoranges.skipad.util.CaptureBubble.onClick = null
         // 热窗口没走完就被销毁（换包、手动关开关）：把合并窗口还原，别把 50ms 留给下一次
@@ -1141,14 +1119,13 @@ class SkipAccessibilityService : AccessibilityService() {
         if (tryPathRule(root, pkg, act, splash, now)) return true
 
         // 开屏窗口内：用户规则优先，没命中再走词表（内置默认词 + 手输命中/排除词）；
-        // 窗口外：只认用户规则 + 页内广告弹窗检测（0.17.89）
+        // 窗口外：只认用户快照规则（节点/路径/像素规则，0.18.14 起页内无自动通道）
         val userSc = userScanner?.takeIf { userScannerPkg == pkg }
         val kwSc = if (splash) keywordScannerFor(pkg) else null
-        val pageAd = !splash && EnginePrefs.pageAdAutoClose(this)
         // 像素规则（0.18.12）：只对规则里的 App 生效，节点树里根本没节点的自绘弹窗走这条
         val pixelRules = RuleStore.pixelRules(this, pkg, act, splash)
         // 开屏窗口内即使两个扫描器都为空也要往下走：还要扫同包的其它窗口
-        if (userSc == null && kwSc == null && !splash && !pageAd && pixelRules.isEmpty()) {
+        if (userSc == null && kwSc == null && !splash && pixelRules.isEmpty()) {
             // 0.17.50：热窗口开着、却因为「这个包没有规则、也不在开屏窗口」而放过时留一行。
             // 0.17.48 之前的系统广告容器漏跳就是这个形态：hot-open 打的是宿主，
             // 真正承载广告的却是另一个包名，它没规则也不在开屏窗口 → 静默放过，
@@ -1279,16 +1256,7 @@ class SkipAccessibilityService : AccessibilityService() {
         // 扫描耗时：决定要不要给「每 App 事件次数」加预算时必须看这个数，
         // 不能凭感觉（上限是 TRAVERSE_TIMEOUT_MS=400ms）
         val cost = SystemClock.elapsedRealtime() - t0
-        // 页内广告弹窗（0.17.89）：没有任何文字、只有一个 X 的那一类。
-        // 走独立判定（几何 + 上下文），只在窗口外跑，且必须在用户规则之后——
-        // 用户明确指过的控件永远优先于几何猜测。
-        //
-        // 这里**不当场点**，只排一次 1.5 秒后的检查：冷启动的第一个事件常常是
-        // CONTENT_CHANGED，那一刻「刚切到这个 App」的 WSC 还没来、splash 仍是 false，
-        // 当场判定会把开屏广告的 X 当页内弹窗点掉（真机 C9 实测：54.097 显示，
-        // 54.320 就被点了，54.500 才 hot-open）。页内弹窗不差这 1.5 秒，
-        // 开屏差——所以让位给开屏那套更严的闸。
-        if (hit == null && pageAd) schedulePageAdSweep(pkg)
+        // 页内（0.18.14 起）不再跑任何自动通道：页内弹窗只靠用户手动快照建的规则
         if (hit == null && pixelRules.isNotEmpty()) schedulePixelCheck(pkg, splash)
         if (hit == null) {
             traceV("scan $pkg ${cost}ms: $dbg")
@@ -1383,181 +1351,6 @@ class SkipAccessibilityService : AccessibilityService() {
         return true
     }
 
-    // —— 页内广告弹窗（0.17.89） ——
-
-    /**
-     * 页内广告弹窗自动关闭：只在开屏窗口之外跑，判定交给 [PageAdScanner]。
-     *
-     * 为什么要有这条路：App 内的广告弹窗绝大多数只有一个 X，没有「跳过」字样、
-     * 没有 skip 类 id，内置词表一条都命中不了，用户只能自己点。这条通道用
-     * 「大容器 + 角部小 X + 广告迹象」三样凑出判定，再用危险词否决授权/支付框。
-     *
-     * 安全边界（都在 PageAdScanner 里，这里只复述为什么）：
-     * - 用户规则命中的情况根本不会走到这里（调用点在 hit == null 之后）；
-     * - 冷却 10 秒 + 每页 1 次；点击后页面若被关掉，下一次事件自然会换页重置计数；
-     * - 点失败（节点失效）不记账，允许下一次事件重试。
-     */
-    private fun tryPageAdClose(
-        pkg: String,
-        root: AccessibilityNodeInfo,
-        now: Long,
-        w: Int,
-        h: Int,
-    ): Boolean {
-        val snaps = ArrayList<PageAdScanner.Snap>(160)
-        val nodeByIndex = HashMap<Int, AccessibilityNodeInfo>(160)
-        flattenForPageAd(root, snaps, nodeByIndex)
-        if (snaps.size < 3) return false
-        // 横幅通道优先：满宽矮条（淘宝消费券横幅 4.3% 屏高）永远进不了弹窗的
-        // 22% 容器门槛，必须在弹窗判定之前单独试一次。
-        val banner = PageAdScanner.findBannerClose(snaps, w, h, BuiltinRules.AD_EVIDENCE_PREFIXES)
-        if (banner != null) {
-            val bn = nodeByIndex[banner.index]
-            if (bn != null && firePageAd(pkg, root, bn, now, banner.reason, "banner")) return true
-        }
-        // 0.18.5：应用升级弹窗（发现新版本 / 立即升级）——点「取消」而不是「安装」
-        val updateCancel = PageAdScanner.findUpdateCancel(snaps, w, h)
-        if (updateCancel != null) {
-            val un = nodeByIndex[updateCancel.index]
-            if (un != null && firePageAd(pkg, root, un, now, updateCancel.reason, "update-cancel")) return true
-        }
-        val hit = PageAdScanner.findClose(snaps, w, h, BuiltinRules.AD_EVIDENCE_PREFIXES)
-            ?: run {
-                // 0.18.3：自绘整图弹窗（抖音商城「狂欢季消费券」那类）——整屏「弹窗」容器里
-                // 一个可点节点都没有，✕ 是不可点的 ImageView，只能靠几何 + dispatchGesture。
-                // 放在 findClose 之后：普通弹窗永远走原通道。
-                PageAdScanner.findSelfDrawnClose(snaps, w, h, BuiltinRules.AD_EVIDENCE_PREFIXES)?.let { sd ->
-                    nodeByIndex[sd.index]?.let { node ->
-                        if (firePageAd(pkg, root, node, now, sd.reason, "selfdrawn")) return true
-                    }
-                }
-                probeBannerMiss(pkg, snaps, w, h)
-                probePageAdMiss(pkg, snaps, w, h)
-                return false
-            }
-        val node = nodeByIndex[hit.index] ?: return false
-        return firePageAd(pkg, root, node, now, hit.reason, "page-ad")
-    }
-
-    /**
-     * 满宽矮条没被关时留一行现场（0.17.98）。
-     *
-     * 只在两条通道都没命中时调用：横幅命中会直接关掉，不会再走到这里。
-     * 同包 10 秒一条——首页每帧都有事件，不节流会把日志冲成一片。
-     */
-    private fun probeBannerMiss(
-        pkg: String,
-        snaps: List<PageAdScanner.Snap>,
-        w: Int,
-        h: Int,
-    ) {
-        val now = SystemClock.elapsedRealtime()
-        if (now - (lastStripProbeAt[pkg] ?: 0L) < STRIP_PROBE_GAP_MS) return
-        val line = PageAdScanner.bannerProbe(snaps, w, h) ?: return
-        lastStripProbeAt[pkg] = now
-        traceD("strip-miss $pkg $line")
-    }
-
-    /**
-     * 页内几何通道没命中时留一行现场（0.18.2）。
-     *
-     * 与 [probeBannerMiss] 同一套节流：只在 findClose 返回 null 的路径上调用，
-     * 同包 10 秒一条。判定本身在 [PageAdScanner.findCloseProbe]。
-     */
-    private fun probePageAdMiss(
-        pkg: String,
-        snaps: List<PageAdScanner.Snap>,
-        w: Int,
-        h: Int,
-    ) {
-        val now = SystemClock.elapsedRealtime()
-        if (now - (lastPageAdMissAt[pkg] ?: 0L) < STRIP_PROBE_GAP_MS) return
-        val line = PageAdScanner.findCloseProbe(snaps, w, h, BuiltinRules.AD_EVIDENCE_PREFIXES) ?: return
-        lastPageAdMissAt[pkg] = now
-        traceD("page-ad-miss $pkg $line")
-    }
-
-    /** 页内 / 横幅通道共用的落点：冷却 → 落盘诊断树 → 点击 → 记账 */
-    private fun firePageAd(
-        pkg: String,
-        root: AccessibilityNodeInfo,
-        node: AccessibilityNodeInfo,
-        now: Long,
-        reason: String,
-        tag: String,
-    ): Boolean {
-        val rule = BuiltinRules.PAGE_AD_RULE
-        // 0.18.7（codex 审查 P2-16）：冷却按 App+规则 10 秒（同一 App 不分弹窗，防连点）；
-        // 次数上限按「命中控件位置桶」各记 1 次。以前 count 挂在 Activity 上，单 Activity
-        // App（弹窗/页面同一个类）关掉一次页内弹窗后整 App 的页内通道永久 gate-max。
-        // 现在不同弹窗的 ✕（位置不同）各有一次机会；同一位置仍受冷却 + 单击去重约束。
-        val cooldownKey = "$pkg|${rule.id}"
-        if (!gate(cooldownKey, rule.cooldownMs, 0, now)) return false
-        val hitKey = runCatching { rectKeyOf(node) }.getOrDefault("")
-        val countKey = "$pkg|${rule.id}|$hitKey"
-        prunePageAdGateKeys(pkg)
-        if (!gate(countKey, 0L, rule.maxCount, now)) return false
-        dumpTree(root, pkg, tag)
-        if (!clickNodeOnce(node)) {
-            traceD("$tag-fail $pkg $reason")
-            return false
-        }
-        commitGate(cooldownKey, now)
-        commitGate(countKey, now)
-        // 不走开屏那套收手逻辑：这里没有热窗口，也不该关掉开屏窗口状态
-        lastSkipPkg = pkg
-        lastSkipAt = now
-        traceD("$tag-hit $pkg $reason")
-        runCatching { StatsStore.logEvent(this, "$tag 已关 $pkg（$reason）") }
-        return true
-    }
-
-    /**
-     * 把当前窗口拍平成 [PageAdScanner.Snap]，同时留一份 index → 真实节点的映射。
-     *
-     * 必须先序（父在子前）：PageAdScanner 靠 parent 下标找容器。
-     * 节点数与访问次数都有上限——页内页面动辄几百个节点，判定本身是 O(n²) 的
-     * 容器查找，不设上限会把主线程拖进 100ms 以上。
-     */
-    private fun flattenForPageAd(
-        root: AccessibilityNodeInfo,
-        out: MutableList<PageAdScanner.Snap>,
-        map: MutableMap<Int, AccessibilityNodeInfo>,
-    ) {
-        val stack = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
-        stack.add(root to -1)
-        var visited = 0
-        while (stack.isNotEmpty() && out.size < PAGE_AD_MAX_NODES && visited < PAGE_AD_MAX_VISIT) {
-            val (n, parentIdx) = stack.removeLast()
-            visited++
-            val idx = out.size
-            val rect = Rect()
-            runCatching { n.getBoundsInScreen(rect) }
-            out.add(
-                PageAdScanner.Snap(
-                    index = idx,
-                    parent = parentIdx,
-                    clickable = runCatching { n.isClickable }.getOrDefault(false),
-                    visible = runCatching { n.isVisibleToUser }.getOrDefault(true),
-                    text = runCatching { n.text?.toString() }.getOrNull().orEmpty(),
-                    desc = runCatching { n.contentDescription?.toString() }.getOrNull().orEmpty(),
-                    viewId = runCatching { n.viewIdResourceName }.getOrNull().orEmpty(),
-                    cls = runCatching { n.className?.toString() }.getOrNull().orEmpty(),
-                    l = rect.left,
-                    t = rect.top,
-                    r = rect.right,
-                    b = rect.bottom,
-                )
-            )
-            map[idx] = n
-            // 逆序压栈，弹出时才是先序
-            val c = runCatching { n.childCount }.getOrDefault(0)
-            for (i in c - 1 downTo 0) {
-                runCatching { n.getChild(i) }.getOrNull()?.let { stack.add(it to idx) }
-            }
-        }
-    }
-
     // —— 热窗口 ——
 
     /** 现在是否在热窗口内 */
@@ -1641,84 +1434,7 @@ class SkipAccessibilityService : AccessibilityService() {
             }
         }
         traceV("hot-close $pkg scans=$hotScanCount hits=$hotHitCount")
-        // 0.17.89：开屏窗口里出现的页内弹窗（用户刚进 App 就弹的广告卡片）在窗口内
-        // 不会走页内检测（那条通道要求窗口外，避免和开屏规则抢同一批节点），
-        // 窗口一关页面又静止、没有新事件，这张弹窗就会一直留着。
-        // 窗口关闭后补扫一次，每个 App 一轮只补一次。
-        schedulePageAdSweep(pkg)
     }
-
-    /**
-     * 排一次页内广告检测（延迟执行，不当场点）。
-     *
-     * 延迟的理由：冷启动的第一个无障碍事件常常是 CONTENT_CHANGED，那一刻
-     * 「刚切到这个 App」的 WSC 还没到，`isSplashNow` 仍是 false——当场判定会把
-     * 开屏广告的 X 当成页内弹窗点掉，还顺手把 4 秒的同 App 冷却占掉，让真正该
-     * 处理开屏的内置规则整段失效（真机 C9 实测：54.097 显示，54.320 被 page-ad
-     * 点掉，54.500 才 hot-open）。
-     *
-     * 1.5 秒后 WSC 必然已到，届时：
-     * - 若还在开屏窗口内 → 让位给内置规则，不点；
-     * - 窗口已关 → 正常判定。
-     * 页内弹窗晚 1.5 秒关掉没有人会察觉，开屏晚 1.5 秒就是整整一段广告。
-     *
-     * 同一 App 1.5 秒内只排一次：内容变化事件很密，不去重等于每帧起一个定时器。
-     */
-    private fun schedulePageAdSweep(pkg: String) {
-        if (!EnginePrefs.pageAdAutoClose(this)) return
-        val now0 = SystemClock.elapsedRealtime()
-        if (now0 - (pageAdSweepAt[pkg] ?: 0L) < PAGE_AD_SWEEP_DELAY_MS) return
-        if (pageAdSweepAt.size > 50) pageAdSweepAt.clear()
-        pageAdSweepAt[pkg] = now0
-        // 0.18.6（codex 审查 P1-9）：排队时记下页面指纹；回调时若根窗口/Activity 变了、
-        // 全局冷却期内、或开屏那轮还在核验（pending），一律放弃——以前只有页内规则自己的
-        // 冷却，其他规则刚点完 4 秒静默期内排队中的页内扫描照样会点下一个「关闭钮」。
-        val schedRoot = runCatching { rootInActiveWindow }.getOrNull()
-        val schedAct = lastActivityClass[pkg].orEmpty()
-        mainHandler.postDelayed({
-            if (pkg in blacklist || pkg == packageName) return@postDelayed
-            val root = runCatching { rootInActiveWindow }.getOrNull() ?: return@postDelayed
-            val rp = runCatching { root.packageName?.toString() }.getOrNull() ?: return@postDelayed
-            if (rp != pkg) return@postDelayed
-            val now = SystemClock.elapsedRealtime()
-            if (isBadPage(pkg, now)) return@postDelayed
-            if (pending != null) {
-                traceV("page-ad-defer $pkg 核验中")
-                return@postDelayed
-            }
-            if (lastSkipPkg == pkg && now - lastSkipAt < COOLDOWN_MS) {
-                traceV("page-ad-defer $pkg 全局冷却内 ${now - lastSkipAt}ms")
-                return@postDelayed
-            }
-            val curAct = lastActivityClass[pkg].orEmpty()
-            val actChanged = schedAct.isNotEmpty() && curAct.isNotEmpty() && curAct != schedAct
-            val rootChanged = schedRoot != null && !runCatching { sameRoot(schedRoot, root) }.getOrDefault(false)
-            if (actChanged || rootChanged) {
-                // 0.18.6（P1-9）：排队后页面又变了——放弃旧页面的这次扫描，但给新页面重新排一次
-                // （每包最多 2 次；否则像探针 B1 那样 启动窗口→内容窗口 的瞬态切换会把
-                // 页内检测永久错过：第一次排程的根被换掉、之后又不再有新事件）
-                val retried = pageAdSweepRetries[pkg] ?: 0
-                if (retried < 2) {
-                    pageAdSweepRetries[pkg] = retried + 1
-                    traceV("page-ad-defer $pkg 页面已换，重新排队($retried)")
-                    pageAdSweepAt[pkg] = 0L
-                    schedulePageAdSweep(pkg)
-                } else {
-                    traceV("page-ad-defer $pkg 页面已换，放弃")
-                }
-                return@postDelayed
-            }
-            pageAdSweepRetries.remove(pkg)
-            if (isSplashNow(pkg, now)) {
-                // 开屏窗口还开着：这一刻该由内置规则说话，页内检测让位
-                traceV("page-ad-defer $pkg 开屏窗口内")
-                return@postDelayed
-            }
-            val (w, h) = realScreenPx()
-            if (tryPageAdClose(pkg, root, now, w, h)) traceD("page-ad-hit $pkg")
-        }, PAGE_AD_SWEEP_DELAY_MS)
-    }
-
     // —— 像素规则（截图取点，0.18.12） ——
 
     /**
@@ -3246,18 +2962,6 @@ class SkipAccessibilityService : AccessibilityService() {
     const val PIXEL_BUDGET_MAX = 8
     const val PIXEL_VERIFY_DELAY_MS = 1000L
     const val PIXEL_MISS_TRACE_GAP_MS = 10_000L
-
-        /** 页内广告判定：最多拍平多少个节点（父在子前） */
-        const val PAGE_AD_MAX_NODES = 200
-
-        /** 页内广告判定：最多访问多少个节点（含被丢弃的） */
-        const val PAGE_AD_MAX_VISIT = 400
-
-        /** 页内广告检测的延迟执行与去重间隔（ms） */
-        const val PAGE_AD_SWEEP_DELAY_MS = 1500L
-
-        /** 横幅未关诊断（strip-miss）的同包落痕间隔（ms） */
-        const val STRIP_PROBE_GAP_MS = 10_000L
 
         /**
          * 同包续窗的有效期：点击成功后多久之内，还能因为「同包换页」再开一次窗。

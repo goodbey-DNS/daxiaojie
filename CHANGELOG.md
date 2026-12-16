@@ -2,6 +2,40 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.14 - 2026-12-16 · 删除页内自动通道（PageAdScanner），页内只认手动快照规则
+
+### 需求
+
+- 用户：自动通道删除，依赖手动获取快照执行，安全可靠。
+- 指页内几何自动识别那套（0.17.89 起的页内弹窗/banner/升级弹窗/自绘弹窗通道）；开屏内置词表+关键字保留。
+
+### 改法
+
+- 删除 `core/PageAdScanner.kt`（`findClose`/`findBannerClose`/`findUpdateCancel`/
+  `findSelfDrawnClose`/探针）及两个单测文件（`PageAdScannerTest`、`PageAdFalsePositiveTest`）。
+- `SkipAccessibilityService`：移除 `tryPageAdClose`、`schedulePageAdSweep`、`firePageAd`、
+  `flattenForPageAd`、`probeBannerMiss`、`probePageAdMiss`、`prunePageAdGateKeys` 以及
+  `pageAdSweepAt`/`pageAdSweepRetries`/`lastPageAdMissAt`/`lastStripProbeAt` 字段与
+  `PAGE_AD_*`、`STRIP_PROBE_GAP_MS` 常量、import；`scanAndAct` 的 `pageAd` 分支与
+  `exitHotWindow` 末尾的补扫调用一并去掉；`hit == null` 只剩像素规则排程。
+- `BuiltinRules.PAGE_AD_RULE`（page-ad-close）及常量删除；`EnginePrefs.pageAdAutoClose`/
+  `setPageAdAutoClose`/`KEY_PAGE_AD` 删除；规则页「关闭页内广告弹窗」开关及字符串
+  `rules_page_ad_title/desc`、`activity_rules.xml` 对应块删除；备份写/读的
+  `pageAdAutoClose` 字段删除（旧备份里该字段被忽略，不影响恢复其它数据）。
+- 页内现在只跑：用户从快照点选的节点/路径规则 + 像素规则（都须 `splash=false` 阶段）。
+- `RuleGate.prune` 方法保留（暂未被生产调用，单测仍覆盖）。
+
+### 兼容 / 影响面
+
+- 页内不再自动关任何弹窗（含 upgrade-cancel、banner、selfdrawn、几何 X）。要关页内弹窗，
+  必须手动抓快照建规则（节点点选或长按截图建像素规则）。
+- 开屏通道不变（内置跳过/关闭/X + 关键字 + 开屏快照规则）。
+
+### 验证
+
+- 单测 303 → **211 条 0 失败**（移除 PageAdScannerTest 75 条 + PageAdFalsePositiveTest 17 条）；`lintRelease`「No issues found」；
+  APK 3,189,976 B（`dist\daxiaojie-0.18.14-release.apk`）；未装机（设备未连接）。
+
 ## 0.18.13 - 2026-12-16 · 简化作用域：开屏与页内两套规则严格互斥 + 开屏补关闭词/X 识别
 
 ### 需求（用户原话整理）

@@ -7,7 +7,7 @@ import android.graphics.RectF
  *
  * 0.18.7 口径（修正旧注释）：规则来源有用户从快照点选生成（[com.noteatoranges.skipad.db.RuleStore]，
  * 按 App+页面隔离生效）、开屏窗口内的内置词表（[BuiltinRules]）与用户手输关键字（`kw:<pkg>`）。
- * 页内弹窗 / 横幅 / 升级弹窗 / 自绘整图弹窗不经过本模型，由 [PageAdScanner] 负责。
+ * 页内弹窗（0.18.14 起）没有自动通道：页内只认用户手动快照建的规则（节点/路径/像素）。
  *
  * 防误触双约束是本模型的底线（任何匹配都必须同时过这两关）：
  * - [maxTextLength]：节点文本超长视为正文里提到关键字，不是按钮；
@@ -177,26 +177,6 @@ object BuiltinRules {
      * 长什么样，所以不进点击面。
      */
     val AD_EVIDENCE_PREFIXES = SDK_PREFIXES + listOf("mobads")
-
-    /**
-     * 页内广告弹窗的关闭规则（0.17.89）。
-     *
-     * 刻意**不进 [defaults]**：它既没有文本也没有 viewId 特征，能不能点完全由
-     * [PageAdScanner] 的几何 + 上下文判定决定。放进 defaults 会让开屏窗口的
-     * NodeScanner 每帧多编译一条注定匹配不上的规则，还会污染 [ids] 那条
-     * 「内置规则 id 集合」的单测。这里只借它的冷却/上限字段与记账用的 id。
-     *
-     * 冷却 10 秒、每页 1 次：页内弹窗不像开屏只有 4 秒窗口，点错一次用户要自己
-     * 收拾（关掉的可能是活动页、会员页），所以比开屏那套 1.2 秒 / 2 次保守得多。
-     */
-    val PAGE_AD_RULE = SkipRule(
-        id = "page-ad-close",
-        cooldownMs = PAGE_AD_COOLDOWN_MS,
-        maxCount = PAGE_AD_MAX_COUNT,
-    )
-
-    private const val PAGE_AD_COOLDOWN_MS = 10_000L
-    private const val PAGE_AD_MAX_COUNT = 1
 
     fun defaults(): List<SkipRule> = listOf(
         // viewId 带 skip 的基本就是广告 SDK 的跳过按钮本体（穿山甲 tt_splash_skip_btn 等）；
