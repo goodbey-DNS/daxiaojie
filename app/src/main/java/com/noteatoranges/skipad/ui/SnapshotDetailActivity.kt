@@ -324,13 +324,58 @@ class SnapshotDetailActivity : AppCompatActivity() {
     }
 
     /**
+     * 0.18.15 分层方案（用户：有节点用节点规则、自绘无节点才用像素规则、都没有就漏掉）：
+     * 长按点先看控件树里有没有「可用节点」落在这——有就优先引导用节点规则。
+     *
+     * 可用节点 = 包含该点、有文字/说明/编号之一或是可点击控件，且不是整屏大容器
+     * （面积 < 88% 屏；整屏根布局谁点都命中它，没有区分度）。取面积最小的那个。
+     * 没有可用节点（淘宝那种自绘 X，点里完全没有节点）才走像素规则。
+     */
+    private fun nodeAtPointForRule(x: Int, y: Int): SnapshotStore.Node? {
+        val sw = if (meta.screenW > 0) meta.screenW else overlay.contentW
+        val sh = if (meta.screenH > 0) meta.screenH else overlay.contentH
+        val screenArea = sw.toLong() * sh.toLong()
+        return nodes.asSequence()
+            .filter { it.w > 0 && it.h > 0 && x >= it.l && x <= it.r && y >= it.t && y <= it.b }
+            .filter { screenArea <= 0L || it.w.toLong() * it.h * 100L < screenArea * 88L }
+            .filter { it.text.isNotBlank() || it.desc.isNotBlank() || it.vid.isNotBlank() || it.clickable }
+            .minByOrNull { it.w.toLong() * it.h }
+    }
+
+    /**
      * 长按截图建像素规则（0.18.12）。
      *
      * 淘宝「超级吃货卡」这类弹窗画在 Surface / WebView 里，无障碍节点树一个节点都没有，
      * 点选节点选不到那个 X；长按直接取屏幕像素，用图案本身当识别特征。
      * 作用域：app 固定为快照抓取的那个 App（只对它生效，不限页面），阶段沿用快照的\n     * meta.splash（开屏抓的只在开屏窗口比对，页内抓的只在页内比对）。
+     *
+     * 0.18.15：长按点落在可用节点里时先提示「这里有节点，节点规则更准」，
+     * 用户可改用节点规则，也可坚持建像素规则。
      */
     private fun onLongPressPixel(x: Int, y: Int) {
+        val hit = nodeAtPointForRule(x, y)
+        if (hit != null) {
+            AlertDialog.Builder(this)
+                .setTitle("这里读得到控件节点，优先用节点规则")
+                .setMessage(
+                    "长按位置落在 #${hit.idx} ${hit.cls.substringAfterLast('.')}" +
+                        (if (hit.text.isNotBlank()) "「${hit.text.take(16)}」" else "") +
+                        " 上。\n\n节点规则按文字 / 编号 / 层级路径匹配，比像素图案更准，" +
+                        "App 改版也不容易失效。\n只有控件树里没有节点的 X（自绘弹窗）才建议用像素规则。"
+                )
+                .setPositiveButton("改用节点规则") { _, _ ->
+                    selectNode(hit)
+                    showGenerateDialog(hit)
+                }
+                .setNeutralButton("仍然建像素规则") { _, _ -> confirmPixelAt(x, y) }
+                .setNegativeButton("取消", null)
+                .show()
+            return
+        }
+        confirmPixelAt(x, y)
+    }
+
+    private fun confirmPixelAt(x: Int, y: Int) {
         val (rw, rh) = realScreenPx()
         val sw = if (meta.screenW > 0) meta.screenW else rw
         val sh = if (meta.screenH > 0) meta.screenH else rh
