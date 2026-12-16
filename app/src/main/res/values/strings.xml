@@ -136,6 +136,9 @@
     <string name="rule_scope_page">只在那一页动手</string>
     <string name="rule_scope_app">整个 App 都会试</string>
     <string name="rule_scope_with_limits">%1$s · %2$s</string>
+    <!-- 规则生效阶段（0.18.13 严格隔离）：开屏规则不碰页内，页内规则不碰开屏 -->
+    <string name="rule_phase_splash">开屏时生效</string>
+    <string name="rule_phase_page">页内生效</string>
 
     <!-- 规则频次限制：%1$s = 秒数（可能是小数），%2$d = 次数 -->
     <string name="rules_limit_gap">间隔 %1$s 秒</string>

@@ -185,20 +185,30 @@ class RuleStoreMatchTest {
     }
 
     @Test
-    fun `旧规则没有阶段字段 两个阶段都生效`() {
-        assertTrue(RuleStore.phaseMatches(null, true))
+    fun `旧规则没有阶段字段 按页内处理 开屏不跑`() {
+        assertFalse(RuleStore.phaseMatches(null, true))
         assertTrue(RuleStore.phaseMatches(null, false))
     }
 
     @Test
-    fun `开屏专属规则只在开屏生效`() {
+    fun `开屏专属规则只在开屏生效 页内屏蔽`() {
         assertTrue(RuleStore.phaseMatches(true, true))
         assertFalse(RuleStore.phaseMatches(true, false))
     }
 
     @Test
-    fun `页内专属规则只在页内生效`() {
+    fun `页内专属规则只在页内生效 开屏屏蔽`() {
         assertTrue(RuleStore.phaseMatches(false, false))
         assertFalse(RuleStore.phaseMatches(false, true))
+    }
+
+    @Test
+    fun `页内像素规则在开屏阶段被屏蔽 旧像素规则按页内处理`() {
+        val r = pixelRule("com.taobao.taobao", splashOnly = false)
+        assertFalse(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", "x.Welcome", true))
+        assertTrue(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", "x.Main", false))
+        val legacy = pixelRule("com.taobao.taobao", splashOnly = null)
+        assertFalse(RuleStore.pixelRuleBelongs(legacy, "com.taobao.taobao", "x.Splash", true))
+        assertTrue(RuleStore.pixelRuleBelongs(legacy, "com.taobao.taobao", "x.Main", false))
     }
 }

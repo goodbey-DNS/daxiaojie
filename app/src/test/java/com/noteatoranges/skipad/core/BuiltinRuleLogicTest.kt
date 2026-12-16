@@ -172,11 +172,28 @@ class BuiltinRuleLogicTest {
                 "ad-skip-viewid",
                 "ad-sdk-viewid",
                 "splash-common-text",
+                "splash-close-text",
+                "splash-close-symbol",
                 "splash-countdown-regex",
                 "splash-countdown-num",
             ),
             BuiltinRules.ids,
         )
+    }
+
+    @Test
+    fun `开屏关闭词用首尾闸 X 符号单独一条用长度闸`() {
+        // 关闭词：strictText 要求落在文本首尾；不含单字符符号（否则会被剥成空串）
+        val t = rule("splash-close-text")
+        assertTrue(t.strictText)
+        assertTrue(t.patterns.containsAll(listOf("关闭", "關閉", "close")))
+        assertFalse(t.patterns.any { it.length <= 1 })
+        assertEquals(12, t.maxTextLength)
+        // X 符号：strictText 会把「×」当首尾符号剥掉 → 必须关掉，靠 2 字长度闸兜底
+        val s = rule("splash-close-symbol")
+        assertFalse(s.strictText)
+        assertTrue(s.patterns.containsAll(listOf("×", "✕")))
+        assertEquals(2, s.maxTextLength)
     }
 
     // —— 文本长度闸 ——

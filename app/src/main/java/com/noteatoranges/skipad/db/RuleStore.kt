@@ -34,8 +34,9 @@ data class SkipAppRule(
     /** 限定页面（Activity 类名，允许只写后缀）；null = 该 App 全部页面 */
     val activity: String? = null,
     /**
-     * 规则采集时的阶段（0.18.9）：true = 抓快照时在开屏窗口内，只在开屏窗口生效；
-     * false = 在页内，只在非开屏生效；null = 旧规则，不限制阶段（保持旧行为）。
+     * 规则采集时的阶段（0.18.9 新增；0.18.13 起严格隔离）：true = 抓快照时在开屏窗口内，
+     * 只在开屏窗口生效；false = 在页内，只在非开屏生效；null = 旧规则（没记阶段），
+     * 统一按页内生效（见 [phaseMatches]）。
      *
      * 只靠 [activity] 分不开开屏与页内：单 Activity App（微博 MainTabActivity 之类）
      * 开屏和主界面同一个类名，页内采的规则会命中开屏、开屏采的规则会命中页内。
@@ -495,11 +496,19 @@ object RuleStore {
         read(context).filter { ruleBelongsToApp(it, app, activity) }
 
     /**
-     * 阶段匹配（0.18.9）：`splashOnly == null` 是旧规则，不限制阶段（保持旧行为）；
-     * true 只在开屏窗口、false 只在页内。
+     * 阶段匹配（0.18.13 起严格隔离，不再有「两阶段都生效」的旧规则）：
+     * - `splashOnly == true`  → 开屏专属，只在开屏窗口生效；
+     * - `splashOnly == false` → 页内专属，只在开屏窗口之外生效；
+     * - `splashOnly == null`  → 0.18.9 之前采的旧规则没记阶段，统一按**页内**处理。
+     *   开屏侧只认内置词表、关键字和开屏快照生成的规则：开屏只有 4 秒窗口，
+     *   旧规则若在开屏里跑，等于把页面上任意同名控件交给一个 4 秒里的盲点。
+     *
+     * 简化后的模型（0.18.13）：
+     * - 开屏：内置「跳过 / 关闭 / X / 倒计时」+ 用户关键字 + 开屏快照规则，全部只看 splash=true；
+     * - 页内：只跑页内快照规则（含像素规则），全部只看 splash=false。
      */
     fun phaseMatches(splashOnly: Boolean?, splash: Boolean): Boolean =
-        splashOnly == null || splashOnly == splash
+        (splashOnly == true) == splash
 
     /**
      * 这条规则是否属于当前 App / 页面（0.18.1 从三处 inline filter 抽出来的纯函数）。

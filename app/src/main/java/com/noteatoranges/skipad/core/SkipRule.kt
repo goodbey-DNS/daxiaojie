@@ -248,6 +248,27 @@ object BuiltinRules {
             cooldownMs = BUILTIN_COOLDOWN_MS,
             maxCount = BUILTIN_MAX_COUNT,
         ),
+        // 0.18.13：开屏关闭钮的文字形态（「关闭 / 關閉 / close」）。有些开屏广告的关闭钮
+        // 不是 SDK 资源名，只有 contentDescription 写着「关闭」，原先只能等用户手输关键字。
+        // 与「跳过」同受主界面闸约束，但**不享贴角例外**（首页角落的关闭钮比跳过常见）。
+        SkipRule(
+            id = "splash-close-text",
+            patterns = listOf("关闭", "關閉", "close"),
+            strictText = true,
+            maxTextLength = 12,
+            cooldownMs = BUILTIN_COOLDOWN_MS,
+            maxCount = BUILTIN_MAX_COUNT,
+        ),
+        // 0.18.13：开屏 X 图标的符号形态。单独一条是因为 strictText 会剥掉首尾符号
+        // （「×」剥完是空串，永远命中不了）；这里不剥首尾，改用 2 字长度上限
+        // 保证只认单纯的「×」「✕」「×2」这类，不认长文本里夹带的乘号。
+        SkipRule(
+            id = "splash-close-symbol",
+            patterns = listOf("×", "✕", "✖", "╳", "✗", "✘"),
+            maxTextLength = 2,
+            cooldownMs = BUILTIN_COOLDOWN_MS,
+            maxCount = BUILTIN_MAX_COUNT,
+        ),
         // 0.17.33 收紧：原来还带一条 `(?i)skip[\s\d]*(s|sec|秒)?`，后半段全可空，
         // 实际等于「文本含 skip 就命中」——正文里一句「怎么 skip 这个广告」也会被点；
         // 而且正则命中不走 strictText 的首尾约束，等于把 0.17.28 的修复绕过去了。

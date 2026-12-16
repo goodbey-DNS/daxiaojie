@@ -2,6 +2,49 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.13 - 2026-12-16 · 简化作用域：开屏与页内两套规则严格互斥 + 开屏补关闭词/X 识别
+
+### 需求（用户原话整理）
+
+- 开屏跳过规则独立，屏蔽页内：能识别「跳过」文字和 X 关闭钮，也能加关键字；
+- 页内规则独立，屏蔽开屏：依赖手动抓取快照建规则；
+- 目标是用严格两阶段替换掉 `splashOnly=null`（两阶段都生效）的旧逻辑。
+
+### 改法
+
+1. **阶段严格二选一**（`db/RuleStore.kt`）：`phaseMatches` 改为
+   `(splashOnly == true) == splash` —— 开屏规则只在开屏窗口生效、页内规则只在页内生效；
+   0.18.9 之前没有阶段字段的旧规则（`null`）统一按**页内**处理，开屏阶段不跑
+   （宁可漏跳不可误点；旧规则本来多为页内快照采集）。
+   - 受影响查询全部走这条：`nodeRulesAsScannerRules` / `pathRules` / `pixelRuleBelongs`。
+2. **开屏内置补「关闭 / X」两条**（`core/SkipRule.kt`）：
+   - `splash-close-text`：`关闭 / 關閉 / close`，`strictText=true`（首尾判定）、`maxTextLength=12`；
+   - `splash-close-symbol`：`× ✕ ✖ ╳ ✗ ✘`，**不开 strictText**（`stripEdge` 会把符号剥成空串，
+     永远命中不了），改用 `maxTextLength=2` 保证只认单纯符号或「×2」这类短文本；
+   - 两条都走开屏窗口内的 `keywordScannerFor`，与「跳过」共用冷却 1.2s / 上限 2 次。
+3. **主界面闸区分例外**（`SkipAccessibilityService`）：`isSplashTextRule` 纳入两条新规则
+   （页面像主界面时不点）；新增 `cornerExceptionAllowed`，**贴角例外只留给「跳过 / 倒计时」**，
+   关闭词与 X 不享——首页角落的关闭钮（WebView 关闭、活动条关闭）远比「跳过」常见，
+   宁可漏跳。主窗口与同包其它窗口两处分支同步改。
+4. **规则列表显示阶段**（`ui/RulesActivity.kt` + `strings.xml`）：每条规则的说明行前加
+   「开屏时生效」/「页内生效」（旧规则 null 显示页内），`rule_phase_splash` / `rule_phase_page`。
+5. 关键字本来就只在开屏窗口内参与（`kwSc = if (splash) … else null`），这次没动逻辑，
+   只在规则页沿用原有说明「只在开屏那几秒内参与匹配」。
+
+### 兼容 / 影响面
+
+- 旧规则（无 `splashOnly`）不再在开屏窗口生效：若用户有靠旧规则跳开屏的 App，会改为漏跳，
+  需重抓开屏快照（或靠内置「跳过 / 关闭 / X」与关键字覆盖）。这是本次「严格互斥」的既定代价。
+- 页内几何通道（PageAdScanner：页内弹窗/横幅/升级/自绘整图）本就在 `!splash` 才跑，未改。
+- 数据格式不变，不用迁移；`splashOnly=null` 在界面上显示为「页内生效」。
+
+### 验证
+
+- 单测 301 → **303 条 0 失败**（`RuleStoreMatchTest`：旧规则改判为仅页内 + 新增页内像素规则阶段用例；
+  `BuiltinRuleLogicTest`：内置 id 集合加两条 + 关闭词/X 配置约束）；
+  `lintRelease`「No issues found」；APK 3,213,408 B（`dist\daxiaojie-0.18.13-release.apk`）。
+- 设备未连接（`adb devices` 为空），未装机、未跑真机探针。
+
 ## 0.18.12 - 2026-12-16 · 像素规则（截图取点）：节点树里没有的自绘弹窗，按截图图案点
 
 ### 现象（用户：淘宝弹窗添加规则选不中那个 X）

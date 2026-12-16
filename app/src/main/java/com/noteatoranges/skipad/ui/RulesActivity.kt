@@ -486,7 +486,8 @@ class RulesActivity : AppCompatActivity() {
                     append(getString(res, r.maxCount))
                 }
             }
-            val scope = getString(if (scoped) R.string.rule_scope_page else R.string.rule_scope_app)
+            val phase = getString(if (r.splashOnly == true) R.string.rule_phase_splash else R.string.rule_phase_page)
+            val scope = phase + " · " + getString(if (scoped) R.string.rule_scope_page else R.string.rule_scope_app)
             text = if (limits.isEmpty()) scope
             else getString(R.string.rule_scope_with_limits, scope, limits)
             textSize = 11f

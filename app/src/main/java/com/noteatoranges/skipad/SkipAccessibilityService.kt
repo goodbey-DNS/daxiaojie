@@ -1183,7 +1183,11 @@ class SkipAccessibilityService : AccessibilityService() {
             // （bounds 937,0 263×285），这种贴角小按钮例外放行。
             val kwIsText = kwHit != null && isSplashTextRule(kwHit.second.id)
             val mainLike = kwIsText && inAppPage(root)
-            if (mainLike && kwHit != null && !isCornerSkipHit(kwHit.first, w, h)) {
+            // 0.18.13：只有「跳过 / 倒计时」享贴角例外；「关闭 / ×」不享——首页角落的
+            // 关闭钮（WebView 关闭、活动条关闭）比「跳过」常见得多，宁漏不误点
+            val cornerOk = kwHit != null && isCornerSkipHit(kwHit.first, w, h) &&
+                cornerExceptionAllowed(kwHit.second.id)
+            if (mainLike && kwHit != null && !cornerOk) {
                 traceD("splash-text-in-app $pkg 规则=${kwHit.second.id} 页面像主界面，不点")
                 dbg = "reject=splash-text-in-app 规则=${kwHit.second.id}"
             } else {
@@ -1231,7 +1235,9 @@ class SkipAccessibilityService : AccessibilityService() {
                     // inAppPage，其它窗口（含启动 Splash Screen 窗口）照扫，N5 探针
                     // （可滚动列表 + 右上「跳过」）会被这条支路点掉（WRONG-APP-SKIP）。
                     val h2Main = h2 != null && isSplashTextRule(h2.second.id) && inAppPage(r0)
-                    if (h2Main && h2 != null && !isCornerSkipHit(h2.first, w, h)) {
+                    val h2CornerOk = h2 != null && isCornerSkipHit(h2.first, w, h) &&
+                        cornerExceptionAllowed(h2.second.id)
+                    if (h2Main && h2 != null && !h2CornerOk) {
                         traceD("splash-text-in-app $pkg 规则=${h2.second.id} 页面像主界面，不点(win#${w0.id})")
                         dbg = "reject=splash-text-in-app 规则=${h2.second.id}"
                     } else if (h2 != null) {
@@ -2451,8 +2457,16 @@ class SkipAccessibilityService : AccessibilityService() {
         return n
     }
 
-    /** 内置「跳过」文本规则（受「不能碰页内跳过关键字」这条约束管的只有这两族） */
+    /**
+     * 「跳过类」开屏文本规则：内置跳过词 + 倒计时两族 + 关闭词/X 两族（0.18.13）。
+     * 这几族都要过「页面像主界面就不点」的闸（[inAppPage]）。
+     */
     private fun isSplashTextRule(id: String): Boolean =
+        id == "splash-common-text" || id.startsWith("splash-countdown") ||
+            id == "splash-close-text" || id == "splash-close-symbol"
+
+    /** 只有「跳过 / 倒计时」享主界面闸的贴角例外；关闭词与 X 符号不享（0.18.13） */
+    private fun cornerExceptionAllowed(id: String): Boolean =
         id == "splash-common-text" || id.startsWith("splash-countdown")
 
     /**
