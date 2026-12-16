@@ -88,9 +88,7 @@
   发给别人或传到网盘前请自己确认。
 
 ## 致谢与声明
-
-- 思路致敬：[李跳跳]（已停更）、[GKD](https://github.com/gkd-kit/gkd)（GPL-3.0，本项目仅借鉴设计思想，未复制任何代码）、[Android-Touch-Helper](https://github.com/zfdang/Android-Touch-Helper)（MIT）； skip: https://github.com/GuoXiCheng/SKIP
-- 说明：仅是借鉴思路，未使用代码，纯个人学习自用。
+- 说明：仅是借鉴GitHub中的开源项目思路，未使用代码，纯个人学习自用。
 - 本项目以 **MIT** 发布（全文见 [LICENSE](LICENSE)）。作者自用为主，不提供商业支持，也不上架任何应用商店；
   使用、修改与分发以 LICENSE 为准。
 
