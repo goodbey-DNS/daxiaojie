@@ -2,6 +2,71 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.17 - 2026-12-16 · 旁观者视角四件：规则健康 / 截图限流重试 / 旧规则迁移提示 / 空态引导
+
+### 需求
+
+- 用户从旁观者视角提问「还需要完善哪些地方」，选定第一梯队四件开工：
+  ① 规则失效没人知道（记账有了，但缺「长期未命中」的醒目提示与重抓指引）；
+  ② 旧规则在 0.18.13 被静默归页内，为开屏建的那部分静默失效；
+  ③ 页内自动通道删除后，新装用户不知道要手动抓快照；
+  ④ 抓快照撞上系统截图限流（errorCode=3）时只弹一句「系统没让截屏」，点了没反应。
+
+### 改法
+
+- **规则健康**（新 `core/RuleHealth.kt`，纯函数）：
+  - `RuleHealth.of(rule, now)` → `Status(line, stale)`：把规则页原来内联的 `hitLineOf` 抽出来；
+    建了 <7 天不显示；7–29 天灰字；满 30 天警示色 + 追加「· 长期未命中，App 可能改版了，可重抓快照」
+    （长期未命中时不再显示「上次点的是什么」）。
+  - `RulesActivity`：记账行改调 `RuleHealth.of`；展开组头加「N 条长期未命中」警示色徽标
+    （默认全收起，不点开也能看见哪组有死规则）；新增字符串 `rule_stale_badge`。
+- **截图限流重试**（新 `core/CaptureRetry.kt`，纯函数）：
+  - `ERROR_RATE_LIMITED = 3`（已用 android-36/37 android.jar 的 javap 核对
+    `AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT = 3`）、`MAX_RETRY = 1`、
+    `RETRY_DELAY_MS = 700`；`shouldRetry(errorCode, retryDone)` 只对限流错误重试一次。
+  - `SkipAccessibilityService`：`captureNow` / `captureNowUnsafe` / `captureScreenshotOnly` 增加
+    `shotRetry` 参数；`TakeScreenshotCallback.onFailure` 改为调用抽象 `onFail(errorCode)`；
+    两个调用点的 `onFail` 先 `retryShotIfRateLimited`（落痕 `capture-shot-ratelimit retry=N` 并
+    `postDelayed` 700ms 重走 `captureNow(attempt, shotRetry+1)`，不弹钮不弹提示），最终失败才
+    `CaptureBubble.apply` + 提示；限流最终失败文案为新字符串 `snap_shot_rate_limited`，其它错误仍是
+    `snap_shot_failed`。
+- **旧规则迁移提示**：
+  - `RuleStore.legacyPhaseRules(rules)`：`splashOnly == null` 且 kind 为 node/pixel 的规则
+    （已停用的 point 规则不算）。
+  - `RulesActivity.maybeShowLegacyPhaseNotice()`：`onResume` 时若未弹过且存在旧规则 → 弹一次性对话框
+    （标题 `legacy_phase_title` 列条数、正文 `legacy_phase_body` 列前 8 条「App：条件」+ 重抓开屏快照指引），
+    `rules_ui` 里记 `legacy_phase_notice_done=true`；没有旧规则不记账（以后从旧备份恢复旧规则还能再提示）。
+- **空态引导**：`strings.xml` 的 `rules_empty` 改为三步（开抓取悬浮窗 → 点小圆钮抓快照 → 点开快照
+  点选建规则 / 自绘 X 长按建像素规则）；`snapshots_empty` 补上「点悬浮小圆钮」入口；
+  `activity_rules.xml` 的 `rules_empty` 加 `lineSpacingExtra=3dp`。
+- 版本 0.18.17 / versionCode 189。
+
+### 新增单测（212 → 225 条）
+
+- `core/RuleHealthTest`（8 条）：7 天阈值、30 天长期未命中文案、命中证据/总次数、未来时间、isStale 一致。
+- `core/CaptureRetryTest`（4 条）：限流重试一次、重试后不再试、其它错误码不重试、常量 3。
+- `db/RuleStoreMatchTest` 增 1 条：`legacyPhaseRules` 只挑 splashOnly==null 的 node/pixel。
+
+### 验证
+
+- 单测 **225 条 0 失败**；`lintRelease` No issues found；APK **3,196,644 B**
+  （`dist\daxiaojie-0.18.17-release.apk`，旧 0.18.16 包已入回收站）。
+- 真机（`ac250e7d`，0.18.17/189 覆盖安装）：版本号显示 v0.18.17；用备份恢复注入测试规则后
+  ① 迁移对话框出现「有 1 条旧规则现在只在页内生效 · SplashProbe：文字『旧规则测试』」；
+  ② 组头出现「4 条 · 1 条长期未命中」，展开后该规则行显示「从未命中（建了 40 天）· 长期未命中，App 可能改版了，可重抓快照」；
+  ③ 规则清空后空态显示三步引导；随后恢复原备份，回到 2 条规则、无徽标、不再弹迁移框。
+- 未在真机验证：限流 700ms 重试路径（无法精确制造 333ms 内两次截图，靠单测 + 代码走查）；
+  正常抓快照路径本轮未重测（`input tap` 注入的点击落在下层 Activity，没点中悬浮钮，属 Android 15 注入触摸穿透，不是本次改动引入）。
+
+### 踩坑
+
+- `adb push` 保留本地文件的 mtime，`Backup.latestBackup` 按 mtime 取最新 → 推上去的测试备份要
+  `adb shell touch -m -t 202612161800.00` 改时间（toybox 要 `YYYYMMDDhhmm.ss` 格式，`YYMMDDhhmm.ss` 报 bad date）。
+- `uiautomator dump` 会抢无障碍导致服务短暂 unbind（日志 `service-unbind`），服务随后自动重绑；
+  悬浮钮开启时尽量别 dump。
+- 恢复测试结束后，测试期间 `导出/恢复` 在设备 backup 目录留下的自动自备份（162204/162511/162645/162749）
+  未删，只是本机 App 私有目录里的规则/快照文本，不含外传。
+
 ## 0.18.16 - 2026-12-16 · 作用域总闸收口：规则只对采集 App 生效 + 开屏/页内绝不互通
 
 ### 需求（用户强调的硬约束）

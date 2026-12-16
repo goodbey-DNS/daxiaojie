@@ -16,6 +16,7 @@ import androidx.appcompat.widget.SwitchCompat
 import androidx.appcompat.app.AppCompatActivity
 import com.noteatoranges.skipad.R
 import com.noteatoranges.skipad.SkipAccessibilityService
+import com.noteatoranges.skipad.core.RuleHealth
 import com.noteatoranges.skipad.db.KeywordRule
 import com.noteatoranges.skipad.db.KeywordStore
 import com.noteatoranges.skipad.db.RuleStore
@@ -35,6 +36,8 @@ class RulesActivity : AppCompatActivity() {
         private const val UI_PREFS = "rules_ui"
         /** 刚生成规则的那个 App：回到列表时要自动展开它的分组 */
         const val PREF_EXPAND_PKG = "expand_pkg"
+        /** 旧规则阶段迁移提示是否已经弹过（0.18.17，只弹一次） */
+        private const val PREF_LEGACY_NOTICE_DONE = "legacy_phase_notice_done"
     }
 
     /** 折叠状态：App 包名 → 是否展开。默认全部收起，用户点开才看细节 */
@@ -113,6 +116,44 @@ class RulesActivity : AppCompatActivity() {
         renderRules()
         renderKeywords()
         renderSnapshots()
+        maybeShowLegacyPhaseNotice()
+    }
+
+    /**
+     * 旧规则阶段迁移提示（0.18.17，一次性）。
+     *
+     * 0.18.13 起没记阶段（splashOnly == null）的旧规则统一按页内生效，之前靠它跳开屏的
+     * 用户会静默漏跳。升级后第一次打开规则页时把受影响的规则列出来说清楚，并给出重抓指引。
+     * 没有旧规则就不弹也不记账——以后若从旧备份恢复了旧规则，还能再提醒到。
+     */
+    private fun maybeShowLegacyPhaseNotice() {
+        val uiPrefs = getSharedPreferences(UI_PREFS, MODE_PRIVATE)
+        if (uiPrefs.getBoolean(PREF_LEGACY_NOTICE_DONE, false)) return
+        val legacy = RuleStore.legacyPhaseRules(RuleStore.all(this))
+        if (legacy.isEmpty()) return
+        // 先记账再弹：避免弹窗展示期间 onResume 重入导致连弹两个
+        uiPrefs.edit { putBoolean(PREF_LEGACY_NOTICE_DONE, true) }
+        val shown = legacy.take(8)
+        val lines = buildString {
+            shown.forEach { r ->
+                val label = r.appLabel.ifBlank { r.app }
+                val what = when (r.kind) {
+                    RuleStore.KIND_PIXEL -> "像素规则"
+                    else -> listOfNotNull(
+                        r.textContains?.let { "文字「$it」" },
+                        r.viewId?.let { "编号 $it" },
+                        r.nodePath?.let { "层级 $it" },
+                    ).firstOrNull() ?: "节点规则"
+                }
+                append("· ").append(label).append("：").append(what).append('\n')
+            }
+            if (legacy.size > shown.size) append("· …还有 ").append(legacy.size - shown.size).append(" 条\n")
+        }.trimEnd()
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.legacy_phase_title, legacy.size))
+            .setMessage(getString(R.string.legacy_phase_body, lines))
+            .setPositiveButton(R.string.legacy_phase_ok, null)
+            .show()
     }
 
     override fun onDestroy() {
@@ -326,6 +367,7 @@ class RulesActivity : AppCompatActivity() {
 
         val grouped = LinkedHashMap<String, MutableList<com.noteatoranges.skipad.db.SkipAppRule>>()
         rules.forEach { grouped.getOrPut(it.app) { mutableListOf() }.add(it) }
+        val now = System.currentTimeMillis()
 
         grouped.forEach { (pkg, list) ->
             val label = list.first().appLabel.ifBlank { pkg }
@@ -344,7 +386,9 @@ class RulesActivity : AppCompatActivity() {
                 setTextColor(getColor(R.color.text_secondary))
                 setPadding(dp(6), 0, 0, 0)
             }
-            ruleContainer.addView(buildGroupHeader(pkg, label, list.size, arrow) {
+            // 组头直接标「N 条长期未命中」：默认全收起，不点开也要能看见哪组有死规则
+            val staleCount = list.count { RuleHealth.isStale(it, now) }
+            ruleContainer.addView(buildGroupHeader(pkg, label, list.size, arrow, staleCount = staleCount) {
                 val nowOpen = body.visibility != View.VISIBLE
                 body.visibility = if (nowOpen) View.VISIBLE else View.GONE
                 arrow.text = if (nowOpen) "▾" else "▸"
@@ -361,6 +405,7 @@ class RulesActivity : AppCompatActivity() {
         count: Int,
         arrow: TextView,
         unit: String = "条",
+        staleCount: Int = 0,
         onToggle: () -> Unit,
     ): View {
         val info = AppLabels.get(this, pkg)
@@ -387,37 +432,23 @@ class RulesActivity : AppCompatActivity() {
                 textSize = 12f
                 setTextColor(getColor(R.color.text_secondary))
             })
+            if (staleCount > 0) {
+                addView(TextView(this@RulesActivity).apply {
+                    text = getString(R.string.rule_stale_badge, staleCount)
+                    textSize = 11f
+                    setTextColor(getColor(R.color.status_off))
+                    setPadding(dp(8), 0, 0, 0)
+                })
+            }
             addView(arrow)
         }
     }
 
-    /**
-     * 规则记账行：这条规则多久没动手了。
+    /** 单条规则：匹配条件 / 动作 / 页面范围 / 换动作 / 开关 / 删除
      *
-     * 返回 null = 不显示。刚建不到 7 天的规则一律不说，否则新用户一进列表满屏
-     * 「从未命中」，等于把所有规则都标成可疑。超过 30 天没命中的用警示色，
-     * 但仍然不自动删——判死权留给用户，这里只负责把事实摆出来。
+     * 记账行（多久没命中、是否长期未命中）的判定在 [RuleHealth]（纯函数，有单测），
+     * 这里只负责显示。超过 30 天没命中的用警示色并提示可重抓快照，但不自动删。
      */
-    private fun hitLineOf(r: com.noteatoranges.skipad.db.SkipAppRule): Pair<String, Boolean>? {
-        val now = System.currentTimeMillis()
-        val day = 86_400_000L
-        if (r.lastHitAt > 0L) {
-            val days = ((now - r.lastHitAt) / day).toInt()
-            val whenText = when {
-                days <= 0 -> "今天命中过"
-                days == 1 -> "昨天命中过"
-                else -> "$days 天前命中过"
-            }
-            val total = if (r.hitCount > 1) " · 共 ${r.hitCount} 次" else ""
-            val ev = r.lastEvidence?.takeIf { it.isNotBlank() }?.let { " · 上次点的是 ${it.take(22)}" } ?: ""
-            return (whenText + total + ev) to (days >= 30)
-        }
-        val age = ((now - r.createdAt) / day).toInt()
-        if (age < 7) return null
-        return "从未命中（建了 $age 天）" to (age >= 30)
-    }
-
-    /** 单条规则：匹配条件 / 动作 / 页面范围 / 换动作 / 开关 / 删除 */
     private fun buildRuleRow(r: com.noteatoranges.skipad.db.SkipAppRule): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -485,11 +516,12 @@ class RulesActivity : AppCompatActivity() {
         // 记账行：这条规则还活着吗。
         // 规则库最大的问题不是写得全不全，是没法判断哪条已经死了——
         // 一条规则可以安静失效半年，界面上它和刚建的那条长得一模一样
-        hitLineOf(r)?.let { (line, dead) ->
+        val health = RuleHealth.of(r, System.currentTimeMillis())
+        health.line?.let { line ->
             info.addView(TextView(this).apply {
                 text = line
                 textSize = 11f
-                setTextColor(getColor(if (dead) R.color.status_off else R.color.text_secondary))
+                setTextColor(getColor(if (health.stale) R.color.status_off else R.color.text_secondary))
                 setPadding(0, dp(2), 0, 0)
             })
         }

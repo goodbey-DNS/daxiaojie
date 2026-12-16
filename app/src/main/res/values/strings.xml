@@ -65,19 +65,25 @@
     <string name="snapshot_hint">先点选节点建规则（有节点的控件最准，可点击的排最前），生成后立即生效，下次同款广告自动跳过。\n节点树里没有的 X（自绘弹窗）再长按截图那个位置建「像素规则」，按截图图案识别，只对该 App 生效。</string>
     <string name="snap_saved">快照已保存</string>
     <string name="snap_shot_failed">快照失败：系统没让截屏，稍后再试</string>
+    <string name="snap_shot_rate_limited">系统截图限流：刚截过一张，稍等 1 秒再点一次</string>
     <string name="snap_too_few">快照失败：这个页面几乎读不到控件，换个界面再试</string>
     <string name="snap_shot_only">这个应用禁止读取控件，已只保存截图——点开快照长按取点可建坐标规则</string>
 
     <string name="section_rules">跳过规则</string>
     <string name="section_snapshots">快照（点开点选生成规则）</string>
-    <string name="rules_empty">还没有自建规则——用下面的快照功能生成</string>
-    <string name="snapshots_empty">还没有快照——广告在屏上时，下拉通知栏点「抓取快照」</string>
+    <string name="rules_empty">还没有自建规则，三步建一条：\n① 打开上方「抓取悬浮窗」（首次需允许「显示在其他应用上层」）\n② 广告弹窗出现时点屏幕上的小圆钮，抓一张快照\n③ 在下方快照列表点开它，点选关闭按钮生成规则；节点树里没有的 X，长按截图位置建像素规则</string>
+    <string name="snapshots_empty">还没有快照——广告在屏上时，点悬浮小圆钮或下拉通知栏点「抓取」</string>
     <string name="rule_title">跳过规则</string>
     <string name="rule_kind_node">找按钮</string>
     <string name="rule_kind_pixel">像素规则（截图取点）</string>
     <string name="rule_saved">规则已保存，立即生效</string>
     <string name="rule_deleted">规则已删除</string>
     <string name="rule_delete_confirm">删除这条规则？</string>
+    <!-- 规则健康（0.18.17）：长期未命中警告标在组头；旧规则迁移提示只弹一次 -->
+    <string name="rule_stale_badge">%1$d 条长期未命中</string>
+    <string name="legacy_phase_title">有 %1$d 条旧规则现在只在页内生效</string>
+    <string name="legacy_phase_body">这些规则建于 0.18.9 之前，没记录当时是在开屏还是页内抓的，现在统一按「页内生效」处理。\n\n%1$s\n\n页内弹窗的规则不受影响；如果其中有为开屏广告建的规则，请重新抓一张开屏快照再建一次。</string>
+    <string name="legacy_phase_ok">知道了</string>
 
     <string name="section_ka_settings">服务保活</string>
 

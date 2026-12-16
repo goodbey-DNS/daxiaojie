@@ -21,6 +21,7 @@ import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.noteatoranges.skipad.core.BuiltinRules
+import com.noteatoranges.skipad.core.CaptureRetry
 import com.noteatoranges.skipad.core.ClickPerformer
 import com.noteatoranges.skipad.core.CornerSkipFinder
 import com.noteatoranges.skipad.core.EngineTrace
@@ -2451,7 +2452,7 @@ class SkipAccessibilityService : AccessibilityService() {
      * 有些应用（货拉拉企业版）在主界面把无障碍遍历整个关掉了，节点树根本读不到；
      * 但截图仍可截，用户长按截图取点就能建坐标规则——坐标规则不依赖控件树。
      */
-    private fun captureScreenshotOnly(attempt: Int, pkg: String) {
+    private fun captureScreenshotOnly(attempt: Int, pkg: String, shotRetry: Int = 0) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             dumpSnapFailure(attempt)
             Toast.makeText(this, R.string.snap_too_few, Toast.LENGTH_SHORT).show()
@@ -2464,6 +2465,13 @@ class SkipAccessibilityService : AccessibilityService() {
         val appCtx = applicationContext
         takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor,
             object : TakeScreenshotCallback() {
+                override fun onFail(errorCode: Int) {
+                    // 限流（刚截过一张）不打扰用户：自动等一会儿重抓一次（0.18.17）
+                    if (retryShotIfRateLimited(errorCode, shotRetry, attempt)) return
+                    com.noteatoranges.skipad.util.CaptureBubble.apply(this@SkipAccessibilityService)
+                    Toast.makeText(appCtx, shotFailText(errorCode), Toast.LENGTH_SHORT).show()
+                }
+
                 override fun onResult(bitmap: Bitmap?, srcW: Int, srcH: Int) {
                     if (bitmap == null) {
                         Toast.makeText(appCtx, R.string.snap_shot_failed, Toast.LENGTH_SHORT).show()
@@ -2485,18 +2493,35 @@ class SkipAccessibilityService : AccessibilityService() {
             })
     }
 
-    private fun captureNow(attempt: Int = 0) {
+    private fun captureNow(attempt: Int = 0, shotRetry: Int = 0) {
         // 抓快照会在多处被 postDelayed 调度（收起通知栏后、重试等待后），
         // 那些回调里抛异常同样会带走进程。统一在这里兜住
         try {
-            captureNowUnsafe(attempt)
+            captureNowUnsafe(attempt, shotRetry)
         } catch (t: Throwable) {
             traceW("capture-fail attempt=$attempt", t)
             bubbleToast("抓取失败：${t.javaClass.simpleName}")
         }
     }
 
-    private fun captureNowUnsafe(attempt: Int = 0) {
+    /**
+     * 截图被系统限流（ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT）时自动重试一次（0.18.17）。
+     * 前提：CaptureRetry.shouldRetry（限流错误且重试次数未用完）。
+     * 返回 true 表示已排重试，调用方不要再弹失败提示、不要把悬浮钮立刻弹回——
+     * 悬浮钮弹回会被截进重试的那一帧里。
+     */
+    private fun retryShotIfRateLimited(errorCode: Int, shotRetry: Int, attempt: Int): Boolean {
+        if (!CaptureRetry.shouldRetry(errorCode, shotRetry)) return false
+        traceI("capture-shot-ratelimit retry=${shotRetry + 1}")
+        mainHandler.postDelayed({ captureNow(attempt, shotRetry + 1) }, CaptureRetry.RETRY_DELAY_MS)
+        return true
+    }
+
+    /** 抓快照最终失败时给用户看的话：限流说限流，其它错误说没让截屏 */
+    private fun shotFailText(errorCode: Int): Int =
+        if (CaptureRetry.isRateLimited(errorCode)) R.string.snap_shot_rate_limited else R.string.snap_shot_failed
+
+    private fun captureNowUnsafe(attempt: Int = 0, shotRetry: Int = 0) {
         // 再试一次拿前台包名：hide 之后活动窗口就是目标 App
         runCatching { rootInActiveWindow?.packageName?.toString() }
             .getOrNull()
@@ -2508,14 +2533,14 @@ class SkipAccessibilityService : AccessibilityService() {
             // rootInActiveWindow 与 window.getRoot() 都可能返回 null。
             // 以前这里直接报错，HyperOS + Android 17 上这就是「抓不到」的主因。
             if (attempt < CAPTURE_MAX_RETRY) {
-                mainHandler.postDelayed({ captureNow(attempt + 1) }, CAPTURE_RETRY_DELAY_MS)
+                mainHandler.postDelayed({ captureNow(attempt + 1, shotRetry) }, CAPTURE_RETRY_DELAY_MS)
                 return
             }
             // 一个窗口都拿不到（应用禁了无障碍，连自己的悬浮钮也刚被移除）：
             // 只要知道前台是哪个 App，就还能只存截图
             val fg = lastFgPkg
             traceI("capture-empty attempts=$attempt fg=$fg")
-            captureScreenshotOnly(attempt, fg ?: UNKNOWN_PKG)
+            captureScreenshotOnly(attempt, fg ?: UNKNOWN_PKG, shotRetry)
             return
         }
         // 包名优先取「不是自己」的窗口；取不到再用最后记录的前台包；
@@ -2551,7 +2576,7 @@ class SkipAccessibilityService : AccessibilityService() {
         if (windowRoots.isEmpty()) {
             // 目标 App 的窗口一个都拿不到（它自己把无障碍遍历禁了）：只存截图，
             // 不能拿自己的悬浮钮根充数——那会把大小姐的界面当成目标 App 存进去
-            captureScreenshotOnly(attempt, pkg)
+            captureScreenshotOnly(attempt, pkg, shotRetry)
             return
         }
 
@@ -2597,19 +2622,26 @@ class SkipAccessibilityService : AccessibilityService() {
         traceI("capture nodes=${nodes.size} pkg=$pkg windows=${windowRoots.size}")
         if (nodes.size < 3) {
             if (attempt < CAPTURE_MAX_RETRY) {
-                mainHandler.postDelayed({ captureNow(attempt + 1) }, CAPTURE_RETRY_DELAY_MS)
+                mainHandler.postDelayed({ captureNow(attempt + 1, shotRetry) }, CAPTURE_RETRY_DELAY_MS)
                 return
             }
             // 还拿不到就是应用自己禁了无障碍遍历（货拉拉企业版主界面就是，
             // 系统级 uiautomator 一样读不到）。降级：只存截图，用户仍能长按取点建坐标规则
-            captureScreenshotOnly(attempt, pkg)
+            captureScreenshotOnly(attempt, pkg, shotRetry)
             return
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val appCtx = applicationContext
             takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor,
                 object : TakeScreenshotCallback() {
+                    override fun onFail(errorCode: Int) {
+                        // 限流：自动等一会儿重抓一次；最终失败才弹钮 + 提示
+                        if (retryShotIfRateLimited(errorCode, shotRetry, attempt)) return
+                        com.noteatoranges.skipad.util.CaptureBubble.apply(this@SkipAccessibilityService)
+                        Toast.makeText(appCtx, shotFailText(errorCode), Toast.LENGTH_SHORT).show()
+                    }
+
                     override fun onResult(bitmap: Bitmap?, srcW: Int, srcH: Int) {
-                        val appCtx = applicationContext
                         val nodeCount = nodes.size
                         // 宽高用截图自己的尺寸，不是 displayMetrics：
                         // displayMetrics 给的是「应用可用高度」(1220x2453)，不含导航栏；
@@ -2688,14 +2720,11 @@ class SkipAccessibilityService : AccessibilityService() {
         AccessibilityService.TakeScreenshotCallback {
         override fun onFailure(errorCode: Int) {
             traceW("takeScreenshot failed: $errorCode")
-            // 截图失败原来只写日志：用户点了没反应，也不知道为什么
-            com.noteatoranges.skipad.util.CaptureBubble.apply(this@SkipAccessibilityService)
-            Toast.makeText(
-                this@SkipAccessibilityService,
-                R.string.snap_shot_failed,
-                Toast.LENGTH_SHORT,
-            ).show()
+            // 0.18.17：失败怎么处理交给调用方——限流会先自动重试一次，最终失败才弹钮 + 提示
+            onFail(errorCode)
         }
+
+        abstract fun onFail(errorCode: Int)
 
         override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
             var shotW = 0
