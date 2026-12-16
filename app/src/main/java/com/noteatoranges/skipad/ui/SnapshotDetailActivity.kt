@@ -16,6 +16,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import com.noteatoranges.skipad.R
+import com.noteatoranges.skipad.core.PixelMatcher
 import com.noteatoranges.skipad.db.RuleStore
 import com.noteatoranges.skipad.db.SkipAppRule
 import com.noteatoranges.skipad.db.SnapshotStore
@@ -23,6 +24,7 @@ import com.noteatoranges.skipad.util.AppLabels
 import com.noteatoranges.skipad.util.Ui
 import java.io.File
 import java.util.UUID
+import kotlin.math.roundToInt
 
 /**
  * 快照详情（GKD 式可视化点选）：广告截图上叠加控件框，
@@ -78,6 +80,8 @@ class SnapshotDetailActivity : AppCompatActivity() {
         // 位图按 inSampleSize=2 解码，只有一半大，拿它算会让控件框整体偏 2 倍
         overlay.setContent(bmp, nodes, meta.screenW, meta.screenH)
         overlay.onNodeTapped = { node -> selectNode(node) }
+        // 0.18.12：长按截图任意位置建像素规则（自绘弹窗的 X 不在节点树里，只能按像素找）
+        overlay.onLongTapped = { x, y -> onLongPressPixel(x, y) }
         genButton.setOnClickListener {
             selected?.let { showGenerateDialog(it) }
         }
@@ -297,6 +301,96 @@ class SnapshotDetailActivity : AppCompatActivity() {
             }
             .setNegativeButton("取消", null)
             .show()
+    }
+
+    /**
+     * 长按截图建像素规则（0.18.12）。
+     *
+     * 淘宝「超级吃货卡」这类弹窗画在 Surface / WebView 里，无障碍节点树一个节点都没有，
+     * 点选节点选不到那个 X；长按直接取屏幕像素，用图案本身当识别特征。
+     * 作用域：app 固定为快照抓取的那个 App（只对它生效，不限页面），阶段沿用快照的\n     * meta.splash（开屏抓的只在开屏窗口比对，页内抓的只在页内比对）。
+     */
+    private fun onLongPressPixel(x: Int, y: Int) {
+        val (rw, rh) = realScreenPx()
+        val sw = if (meta.screenW > 0) meta.screenW else rw
+        val sh = if (meta.screenH > 0) meta.screenH else rh
+        val half = (PixelMatcher.PATCH_HALF_RATIO * sw).roundToInt().coerceAtLeast(8)
+        val cx = x.coerceIn(half, (sw - half).coerceAtLeast(half))
+        val cy = y.coerceIn(half, (sh - half).coerceAtLeast(half))
+        val appLabel = AppLabels.get(this, meta.pkg).label
+        AlertDialog.Builder(this)
+            .setTitle("在这里建像素规则？")
+            .setMessage(
+                "位置：($cx, $cy) · 屏幕的 ${(cx * 100f / sw).toInt()}%、${(cy * 100f / sh).toInt()}%\n" +
+                    "只在「$appLabel」里生效（这个 App 的任意页面），换到别的 App 不会动。\n" +
+                    phaseNote() +
+                    "运行时对这块截图比对图案，图案还在才点。"
+            )
+            .setPositiveButton("保存") { _, _ -> savePixelRule(cx, cy, half, sw, sh) }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun savePixelRule(cx: Int, cy: Int, half: Int, sw: Int, sh: Int) {
+        val screen = SnapshotStore.loadScreen(dir)
+        if (screen == null) {
+            Toast.makeText(this, "这份快照没有截图，建不了像素规则", Toast.LENGTH_SHORT).show()
+            return
+        }
+        // 页面展示用的图是 inSampleSize=2 解码的；取模板必须解全尺寸，否则签名对不上原图
+        val bmp = BitmapFactory.decodeFile(screen.absolutePath)
+        if (bmp == null) {
+            Toast.makeText(this, "截图读不出来", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val bw = bmp.width
+            val bh = bmp.height
+            // 坐标统一到实际截图的像素空间（meta 与截图尺寸不一致时按比例缩放）
+            val bx = (cx.toFloat() * bw / sw).roundToInt()
+            val by = (cy.toFloat() * bh / sh).roundToInt()
+            val bhalf = (half.toFloat() * bw / sw).roundToInt().coerceAtLeast(8)
+            val side = bhalf * 2
+            if (bw < side || bh < side) {
+                Toast.makeText(this, "截图太小，建不了像素规则", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val x0 = (bx - bhalf).coerceIn(0, bw - side)
+            val y0 = (by - bhalf).coerceIn(0, bh - side)
+            val pixels = IntArray(side * side)
+            bmp.getPixels(pixels, 0, side, x0, y0, side, side)
+            val lum = PixelMatcher.luminanceOf(pixels)
+            val sig = PixelMatcher.signature(lum, side, side, bhalf, bhalf, bhalf)
+            val built = SkipAppRule(
+                id = UUID.randomUUID().toString(),
+                app = meta.pkg,
+                appLabel = AppLabels.get(this, meta.pkg).label,
+                kind = RuleStore.KIND_PIXEL,
+                xRatio = cx.toFloat() / sw,
+                yRatio = cy.toFloat() / sh,
+                patch = PixelMatcher.encode(sig),
+                patchRatio = half.toFloat() / sw,
+                delayMs = 900L,
+                createdAt = System.currentTimeMillis(),
+                // 像素规则按 App 生效（用户 2026-12-16 明确要求）：不限页面，
+                // 靠「只记记录点附近搜索 + 图案阈值 0.90」把误点面控住；阶段仍沿用快照的 splash
+                activity = null,
+                splashOnly = meta.splash,
+                cooldownMs = 2500L,
+                maxCount = 2,
+            )
+            RuleStore.add(this, built)
+            Log.i(
+                "DaxiaojieEngine",
+                "pixel-rule-gen app=${built.app} id=${built.id} at=($cx,$cy) " +
+                    "ratio=${built.xRatio},${built.yRatio} half=$half activity=${built.activity ?: "-"}",
+            )
+            Toast.makeText(this, R.string.rule_saved, Toast.LENGTH_SHORT).show()
+            getSharedPreferences("rules_ui", MODE_PRIVATE)
+                .edit { putString(RulesActivity.PREF_EXPAND_PKG, meta.pkg) }
+        } finally {
+            bmp.recycle()
+        }
     }
 
     /** '3 秒后跳过' → '跳过'；'跳过广告 5' → '跳过广告'；不含核心词才退化成去数字 */
@@ -590,6 +684,13 @@ class SnapshotDetailActivity : AppCompatActivity() {
      * activity 存空 → 规则变成「全 App 生效」。这对用户是风险扩大，必须当面说清，
      * 不能像以前那样写一句「只在「本页面」生效」却实际放开到整个应用。
      */
+    /** 像素规则的阶段说明（只分开屏 / 页内，不绑页面） */
+    private fun phaseNote(): String = when (meta.splash) {
+        true -> "只在开屏窗口内比对，进到页内就不动手。\n"
+        false -> "只在页内比对，开屏窗口内不动手。\n"
+        null -> ""
+    }
+
     private fun scopeNote(): String {
         val act = meta.activity.trim()
         val phase = when (meta.splash) {

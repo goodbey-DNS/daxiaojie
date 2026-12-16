@@ -72,6 +72,16 @@ data class SkipAppRule(
      * 所以默认不加，由用户在确认框里按需勾选。
      */
     val parentCls: String? = null,
+    /**
+     * 像素规则（0.18.12）：截图取点的模板签名（[com.noteatoranges.skipad.core.PixelMatcher]
+     * 的 Base64，12×12 每格一个亮度字节）。
+     *
+     * 用在无障碍节点树里根本没有节点的自绘弹窗（淘宝「超级吃货卡」这类）：
+     * 引擎运行时重新截图，和这份签名比对，图案还在才点。
+     */
+    val patch: String? = null,
+    /** 模板半边长 / 屏幕宽（截图取点时的比例；回放时按当前屏宽还原） */
+    val patchRatio: Float? = null,
     /** 路径锚点记录时的大致尺寸（dp）：偏差超 40% 视为已不是同一个控件 */
     val nodeWDp: Int? = null,
     val nodeHDp: Int? = null,
@@ -173,6 +183,8 @@ object RuleStore {
             nodeWinId = j.optInt("nodeWinId", 0),
             nodeCls = j.optString("nodeCls").takeIf { it.isNotEmpty() },
             parentCls = j.optString("parentCls").takeIf { it.isNotEmpty() },
+            patch = j.optString("patch").takeIf { it.isNotEmpty() },
+            patchRatio = if (j.has("patchRatio")) j.optDouble("patchRatio").toFloat() else null,
             nodeWDp = if (j.has("nodeWDp")) j.optInt("nodeWDp") else null,
             nodeHDp = if (j.has("nodeHDp")) j.optInt("nodeHDp") else null,
             dpX = if (j.has("dpX")) j.optDouble("dpX").toFloat() else null,
@@ -281,6 +293,8 @@ object RuleStore {
                 if (r.nodeWinId != 0) put("nodeWinId", r.nodeWinId)
                 r.nodeCls?.let { put("nodeCls", it) }
                 r.parentCls?.let { put("parentCls", it) }
+                r.patch?.let { put("patch", it) }
+                r.patchRatio?.let { put("patchRatio", it.toDouble()) }
                 r.nodeWDp?.let { put("nodeWDp", it) }
                 r.nodeHDp?.let { put("nodeHDp", it) }
                 r.dpX?.let { put("dpX", it.toDouble()) }
@@ -384,6 +398,7 @@ object RuleStore {
             a.nodePath == b.nodePath &&
             // 父容器也是匹配条件的一部分：同词同页但锁的容器不同，是两条规则
             a.parentCls == b.parentCls &&
+            a.patch == b.patch &&
             a.anchorVid == b.anchorVid && a.anchorText == b.anchorText &&
             a.dxDp == b.dxDp && a.dyDp == b.dyDp &&
             a.dpX == b.dpX && a.dpY == b.dpY &&
@@ -550,6 +565,24 @@ object RuleStore {
      * 规则页看得见、删得掉；读取靠 [read]，不需要单独的查询入口。
      * dpX/dpY 字段本身保留在 [SkipAppRule] 里，旧备份照样能反序列化。
      */
+
+    /** 像素规则（0.18.12）：kind=pixel，模板签名与落点比例齐全才算数 */
+    const val KIND_PIXEL = "pixel"
+
+    /**
+     * 像素规则只对规则里的 app 生效（0.18.12，用户明确要求），并按页面与阶段过滤。
+     * 纯函数，JVM 单测直接钉「淘宝的像素规则不会在别的 App 生效」。
+     */
+    fun pixelRuleBelongs(rule: SkipAppRule, app: String, activity: String?, splash: Boolean): Boolean =
+        ruleBelongsToApp(rule, app, activity) &&
+            phaseMatches(rule.splashOnly, splash) &&
+            rule.kind == KIND_PIXEL &&
+            !rule.patch.isNullOrBlank() &&
+            rule.xRatio != null && rule.yRatio != null
+
+    /** 当前 App / 页面 / 阶段可用的像素规则 */
+    fun pixelRules(context: Context, app: String, activity: String?, splash: Boolean): List<SkipAppRule> =
+        read(context).filter { pixelRuleBelongs(it, app, activity, splash) }
 
     /** 带结构路径的节点规则：服务按「窗口根 → 子索引」直接定位，不靠文字/ID */
     fun pathRules(context: Context, app: String, activity: String?, splash: Boolean): List<SkipAppRule> =

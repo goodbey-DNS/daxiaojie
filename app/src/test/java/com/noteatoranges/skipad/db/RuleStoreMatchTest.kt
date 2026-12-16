@@ -123,6 +123,67 @@ class RuleStoreMatchTest {
 
     // —— 阶段匹配（0.18.9：开屏 / 页内隔离）——
 
+    // —— 像素规则（0.18.12：截图取点，只对指定 App 生效）——
+
+    private fun pixelRule(
+        app: String,
+        activity: String? = null,
+        splashOnly: Boolean? = false,
+        patch: String? = "AAAA",
+        xRatio: Float? = 0.5f,
+        yRatio: Float? = 0.78f,
+        kind: String = RuleStore.KIND_PIXEL,
+        enabled: Boolean = true,
+    ) = SkipAppRule(
+        id = "p1",
+        app = app,
+        appLabel = app,
+        kind = kind,
+        xRatio = xRatio,
+        yRatio = yRatio,
+        patch = patch,
+        createdAt = 0L,
+        activity = activity,
+        splashOnly = splashOnly,
+        enabled = enabled,
+    )
+
+    @Test
+    fun `淘宝像素规则只在淘宝生效 别的 App 一律不命中`() {
+        val r = pixelRule("com.taobao.taobao")
+        assertTrue(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", "com.taobao.tao.welcome.Welcome", false))
+        assertFalse(RuleStore.pixelRuleBelongs(r, "com.jingdong.app.mall", "com.jd.MainFrameActivity", false))
+        assertFalse(RuleStore.pixelRuleBelongs(r, "com.xiaomi.market", null, false))
+    }
+
+    @Test
+    fun `像素规则按阶段过滤 开屏抓的只在开屏生效`() {
+        val r = pixelRule("com.taobao.taobao", splashOnly = true)
+        assertTrue(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", "x.Welcome", true))
+        assertFalse(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", "x.Welcome", false))
+    }
+
+    @Test
+    fun `像素规则按页面过滤 绑定的页面之外不命中`() {
+        val r = pixelRule("com.taobao.taobao", activity = "com.taobao.tao.welcome.Welcome")
+        assertTrue(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", "com.taobao.tao.welcome.Welcome", false))
+        assertFalse(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", "com.taobao.MainFrameActivity", false))
+        assertFalse(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", null, false))
+    }
+
+    @Test
+    fun `缺模板 缺坐标 停用 或不是像素类型都不算像素规则`() {
+        val base = pixelRule("com.taobao.taobao")
+        assertFalse(RuleStore.pixelRuleBelongs(base.copy(patch = null), "com.taobao.taobao", "x", false))
+        assertFalse(RuleStore.pixelRuleBelongs(base.copy(patch = " "), "com.taobao.taobao", "x", false))
+        assertFalse(RuleStore.pixelRuleBelongs(base.copy(xRatio = null), "com.taobao.taobao", "x", false))
+        assertFalse(RuleStore.pixelRuleBelongs(base.copy(yRatio = null), "com.taobao.taobao", "x", false))
+        assertFalse(RuleStore.pixelRuleBelongs(base.copy(enabled = false), "com.taobao.taobao", "x", false))
+        assertFalse(
+            RuleStore.pixelRuleBelongs(base.copy(kind = "node"), "com.taobao.taobao", "x", false),
+        )
+    }
+
     @Test
     fun `旧规则没有阶段字段 两个阶段都生效`() {
         assertTrue(RuleStore.phaseMatches(null, true))

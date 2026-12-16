@@ -440,8 +440,13 @@ class RulesActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         info.addView(TextView(this).apply {
-            // 坐标规则已整体移除：老数据还留在库里，但不会再执行，标出来让用户删掉
-            text = if (r.kind == "node") getString(R.string.rule_kind_node) else "坐标规则（已停用）"
+            // 坐标规则已整体移除：老数据还留在库里，但不会再执行，标出来让用户删掉；
+            // 像素规则（0.18.12）是截图取点的合法类型，正常显示
+            text = when (r.kind) {
+                "node" -> getString(R.string.rule_kind_node)
+                RuleStore.KIND_PIXEL -> getString(R.string.rule_kind_pixel)
+                else -> "坐标规则（已停用）"
+            }
             textSize = 13f
             setTextColor(getColor(R.color.text_primary))
             paint.isFakeBoldText = true
@@ -454,6 +459,13 @@ class RulesActivity : AppCompatActivity() {
                     r.nodePath?.let { "按层级 $it" },
                     // 锁父容器是收窄条件，不写出来用户会以为规则「没生效」
                     r.parentCls?.let { "锁定父容器 $it" },
+                    "动作：${r.actionLabel}",
+                ).joinToString(" / ")
+                RuleStore.KIND_PIXEL -> listOfNotNull(
+                    r.xRatio?.let { x ->
+                        val y = r.yRatio ?: 0f
+                        "屏幕 ${(x * 100).toInt()}%、${(y * 100).toInt()}% 处的图案"
+                    },
                     "动作：${r.actionLabel}",
                 ).joinToString(" / ")
                 else -> "按屏幕坐标的规则已停用，建议删除"

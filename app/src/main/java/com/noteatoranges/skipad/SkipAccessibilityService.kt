@@ -30,6 +30,7 @@ import com.noteatoranges.skipad.core.NodeGates
 import com.noteatoranges.skipad.core.NodeScanner
 import com.noteatoranges.skipad.core.PageAdScanner
 import com.noteatoranges.skipad.core.PendingIdentity
+import com.noteatoranges.skipad.core.PixelMatcher
 import com.noteatoranges.skipad.core.PlainActTracker
 import com.noteatoranges.skipad.core.RetryDecision
 import com.noteatoranges.skipad.core.RetryWindow
@@ -40,6 +41,7 @@ import com.noteatoranges.skipad.core.VerifyJudge
 import com.noteatoranges.skipad.core.VerifyOutcome
 import com.noteatoranges.skipad.db.KeywordStore
 import com.noteatoranges.skipad.db.RuleStore
+import com.noteatoranges.skipad.db.SkipAppRule
 import com.noteatoranges.skipad.db.SnapshotStore
 import com.noteatoranges.skipad.db.StatsDb
 import com.noteatoranges.skipad.keepalive.KeepAlive
@@ -49,6 +51,7 @@ import com.noteatoranges.skipad.util.Io
 import java.io.File
 import java.util.concurrent.Executor
 import java.util.UUID
+import kotlin.math.roundToInt
 
 /**
  * 核心无障碍服务：窗口事件 → **只按用户规则**匹配 → 模拟点击。
@@ -115,6 +118,22 @@ class SkipAccessibilityService : AccessibilityService() {
 
     /** 页面指纹变化导致的页内补扫重排次数：每包最多 2 次，防止动画页面无限重排 */
     private val pageAdSweepRetries = HashMap<String, Int>()
+
+    // —— 像素规则（截图取点，0.18.12）的排程与预算 ——
+
+    /** 上次排像素检查的时间：同 App [PIXEL_CHECK_GAP_MS] 内最多排一次 */
+    private val pixelCheckAt = HashMap<String, Long>()
+
+    /** 截图预算窗口起点与次数：每 App 每 [PIXEL_BUDGET_WINDOW_MS] 最多 [PIXEL_BUDGET_MAX] 张 */
+    private val pixelBudgetStart = HashMap<String, Long>()
+    private val pixelBudgetCount = HashMap<String, Int>()
+
+    /** 正在等截图回调；同时只允许一张（旧回调按 token 丢弃） */
+    private var pixelShotInFlight = false
+    private var pixelShotSeq = 0
+
+    /** 像素规则未命中诊断的节流时间戳（同包 [PIXEL_MISS_TRACE_GAP_MS] 一条） */
+    private val lastPixelMissAt = HashMap<String, Long>()
 
     /**
      * 事件路径最近一次真正扫过整树的时间（0.18.8，P2-22 轻量优化）。
@@ -595,6 +614,11 @@ class SkipAccessibilityService : AccessibilityService() {
         val cls = f.cls.substringAfterLast('.')
         val evidence = "$cls ${f.rect.width()}x${f.rect.height()} 「${label.take(24)}」"
         RuleStore.noteHit(rule.id.substringAfter(':'), evidence)
+        scheduleHitFlush()
+    }
+
+    /** 记账已排队，避免一次跳转连开多个延迟任务 */
+    private fun scheduleHitFlush() {
         if (hitFlushScheduled) return
         hitFlushScheduled = true
         // 延迟合并：一次跳转会连来好几个事件，每条都写盘等于每次开屏都序列化一遍规则表
@@ -1121,8 +1145,10 @@ class SkipAccessibilityService : AccessibilityService() {
         val userSc = userScanner?.takeIf { userScannerPkg == pkg }
         val kwSc = if (splash) keywordScannerFor(pkg) else null
         val pageAd = !splash && EnginePrefs.pageAdAutoClose(this)
+        // 像素规则（0.18.12）：只对规则里的 App 生效，节点树里根本没节点的自绘弹窗走这条
+        val pixelRules = RuleStore.pixelRules(this, pkg, act, splash)
         // 开屏窗口内即使两个扫描器都为空也要往下走：还要扫同包的其它窗口
-        if (userSc == null && kwSc == null && !splash && !pageAd) {
+        if (userSc == null && kwSc == null && !splash && !pageAd && pixelRules.isEmpty()) {
             // 0.17.50：热窗口开着、却因为「这个包没有规则、也不在开屏窗口」而放过时留一行。
             // 0.17.48 之前的系统广告容器漏跳就是这个形态：hot-open 打的是宿主，
             // 真正承载广告的却是另一个包名，它没规则也不在开屏窗口 → 静默放过，
@@ -1257,6 +1283,7 @@ class SkipAccessibilityService : AccessibilityService() {
         // 54.320 就被点了，54.500 才 hot-open）。页内弹窗不差这 1.5 秒，
         // 开屏差——所以让位给开屏那套更严的闸。
         if (hit == null && pageAd) schedulePageAdSweep(pkg)
+        if (hit == null && pixelRules.isNotEmpty()) schedulePixelCheck(pkg, splash)
         if (hit == null) {
             traceV("scan $pkg ${cost}ms: $dbg")
             traceMiss(pkg, dbg)
@@ -1684,6 +1711,246 @@ class SkipAccessibilityService : AccessibilityService() {
             val (w, h) = realScreenPx()
             if (tryPageAdClose(pkg, root, now, w, h)) traceD("page-ad-hit $pkg")
         }, PAGE_AD_SWEEP_DELAY_MS)
+    }
+
+    // —— 像素规则（截图取点，0.18.12） ——
+
+    /**
+     * 排一次像素规则检查：延迟 [PIXEL_CHECK_DELAY_MS] 后截一张图，和规则里的模板比对。
+     *
+     * 只在「当前 App / 页面 / 阶段有像素规则」时被调用（scanAndAct 的 no-hit 分支）。
+     * 同一 App [PIXEL_CHECK_GAP_MS] 内只排一次，每 [PIXEL_BUDGET_WINDOW_MS] 最多
+     * [PIXEL_BUDGET_MAX] 张截图——信息流页面事件很密，不设预算就是不停地截全屏图。
+     */
+    private fun schedulePixelCheck(pkg: String, splash: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        if (pkg in blacklist || pkg == packageName) return
+        if (pixelShotInFlight) return
+        val now0 = SystemClock.elapsedRealtime()
+        if (now0 - (pixelCheckAt[pkg] ?: 0L) < PIXEL_CHECK_GAP_MS) return
+        val winStart = pixelBudgetStart[pkg] ?: 0L
+        if (winStart == 0L || now0 - winStart > PIXEL_BUDGET_WINDOW_MS) {
+            if (pixelBudgetStart.size > 50) {
+                pixelBudgetStart.clear()
+                pixelBudgetCount.clear()
+            }
+            pixelBudgetStart[pkg] = now0
+            pixelBudgetCount[pkg] = 0
+        }
+        if ((pixelBudgetCount[pkg] ?: 0) >= PIXEL_BUDGET_MAX) return
+        if (pixelCheckAt.size > 50) pixelCheckAt.clear()
+        pixelCheckAt[pkg] = now0
+        mainHandler.postDelayed({
+            val now = SystemClock.elapsedRealtime()
+            // 延迟期间可能切了 App / 开始核验 / 刚被别的通道点过 / 进入误点页静默
+            if (foregroundPackage() != pkg) return@postDelayed
+            if (pending != null) return@postDelayed
+            if (lastSkipPkg == pkg && now - lastSkipAt < COOLDOWN_MS) return@postDelayed
+            if (isBadPage(pkg, now)) return@postDelayed
+            val curSplash = isSplashNow(pkg, now)
+            if (curSplash != splash) return@postDelayed
+            val act = lastActivityClass[pkg].orEmpty()
+            val rules = RuleStore.pixelRules(this, pkg, act, curSplash)
+            if (rules.isEmpty()) return@postDelayed
+            pixelBudgetCount[pkg] = (pixelBudgetCount[pkg] ?: 0) + 1
+            startPixelShot(pkg, curSplash)
+        }, PIXEL_CHECK_DELAY_MS)
+    }
+
+    /** 发一次截图请求，回调里跑模板比对 */
+    private fun startPixelShot(pkg: String, splash: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        pixelShotInFlight = true
+        val token = ++pixelShotSeq
+        takeScreenshot(
+            android.view.Display.DEFAULT_DISPLAY,
+            mainExecutor,
+            object : QuietScreenshotCallback() {
+                override fun onFail(errorCode: Int) {
+                    if (token == pixelShotSeq) pixelShotInFlight = false
+                    traceV("pixel-shot-fail $pkg code=$errorCode")
+                }
+
+                override fun onShot(bitmap: Bitmap?) {
+                    if (token != pixelShotSeq) {
+                        bitmap?.recycle()
+                        return
+                    }
+                    pixelShotInFlight = false
+                    if (bitmap == null) {
+                        traceV("pixel-shot-decode-fail $pkg")
+                        return
+                    }
+                    try {
+                        handlePixelShot(pkg, splash, bitmap)
+                    } catch (t: Throwable) {
+                        traceW("pixel-shot-fail $pkg", t)
+                    } finally {
+                        bitmap.recycle()
+                    }
+                }
+            },
+        )
+    }
+
+    /**
+     * 截图到手：逐条规则在记录点附近找模板，图案在才点。
+     *
+     * 只在规则自己的 App 里跑（rules 已按 app / 页面 / 阶段过滤）。
+     * 动作成功才记账；图案不在时把这条规则的次数清零（冷却保留）——
+     * 弹窗关掉后图案自然消失，下次再弹出来还能点，而同一个一直没关掉的弹窗
+     * 超过 maxCount 次后自动停手。
+     */
+    private fun handlePixelShot(pkg: String, splash: Boolean, bitmap: Bitmap) {
+        val now = SystemClock.elapsedRealtime()
+        if (foregroundPackage() != pkg) {
+            traceV("pixel-shot-skip $pkg 前台已换")
+            return
+        }
+        if (isSplashNow(pkg, now) != splash) {
+            traceV("pixel-shot-skip $pkg 阶段已变")
+            return
+        }
+        if (isBadPage(pkg, now)) return
+        // 规则在排队到截图回调之间可能被改过（开关 / 删除 / 换页），重新取一次
+        val rules = RuleStore.pixelRules(this, pkg, lastActivityClass[pkg].orEmpty(), splash)
+        if (rules.isEmpty()) return
+        for (rule in rules) {
+            val tpl = PixelMatcher.decode(rule.patch) ?: continue
+            val probe = probePixelRule(bitmap, rule, tpl)
+            val gk = "$pkg|pixel:${rule.id}"
+            if (probe == null || probe.score < PixelMatcher.MATCH_THRESHOLD) {
+                ruleGate.resetCounts(gk)
+                if (now - (lastPixelMissAt[pkg] ?: 0L) >= PIXEL_MISS_TRACE_GAP_MS) {
+                    lastPixelMissAt[pkg] = now
+                    traceV("pixel-miss $pkg id=${rule.id} best=${probe?.score ?: -1f}")
+                }
+                continue
+            }
+            val scoreText = "%.2f".format(probe.score)
+            if (!gate(gk, rule.cooldownMs, rule.maxCount, now)) {
+                traceV("pixel-gate $pkg id=${rule.id} score=$scoreText")
+                continue
+            }
+            if (rule.action == SkipRule.ACTION_NONE) {
+                traceD("pixel-match-only $pkg id=${rule.id} score=$scoreText at=(${probe.x},${probe.y})")
+                continue
+            }
+            val fired = if (rule.action == SkipRule.ACTION_BACK) {
+                performGlobalAction(GLOBAL_ACTION_BACK)
+            } else {
+                clicker?.clickPoint(probe.x.toFloat(), probe.y.toFloat()) == true
+            }
+            if (!fired) {
+                traceD("pixel-action-fail $pkg id=${rule.id} action=${rule.action}")
+                continue
+            }
+            commitGate(gk, now)
+            lastSkipPkg = pkg
+            lastSkipAt = now
+            val evidence = "像素 score=$scoreText @(${probe.x},${probe.y})"
+            RuleStore.noteHit(rule.id, evidence)
+            scheduleHitFlush()
+            runCatching { StatsStore.logEvent(this, "像素规则已点 $pkg（$evidence）") }
+            traceD("pixel-hit $pkg id=${rule.id} score=$scoreText at=(${probe.x},${probe.y})")
+            if (splash) {
+                // 开屏阶段命中：和节点规则一样立即关窗、记续窗凭据
+                splashClosedAt[pkg] = now
+                hotHitCount++
+                plainTracker.forget(pkg, lastActivityClass[pkg].orEmpty())
+                lastHitAt[pkg] = now
+                lastHitAct[pkg] = lastActivityClass[pkg].orEmpty()
+                if (hotPkg == pkg) exitHotWindow(now)
+            }
+            schedulePixelVerify(pkg, rule.id)
+            return
+        }
+    }
+
+    private class PixelProbe(val score: Float, val x: Int, val y: Int)
+
+    /**
+     * 在截图上找一条像素规则的模板：只在记录点附近搜（不整屏乱找）。
+     *
+     * 只取搜索窗口那一小块像素（Bitmap.getPixels 带区域参数），不拷整屏 12MB。
+     * 返回的是屏幕像素坐标（截图与屏幕同尺寸）。
+     */
+    private fun probePixelRule(bitmap: Bitmap, rule: SkipAppRule, tpl: IntArray): PixelProbe? {
+        val w = bitmap.width
+        val h = bitmap.height
+        val xr = rule.xRatio ?: return null
+        val yr = rule.yRatio ?: return null
+        val half = ((rule.patchRatio ?: PixelMatcher.PATCH_HALF_RATIO) * w).roundToInt().coerceAtLeast(6)
+        val expCx = (xr * w).roundToInt()
+        val expCy = (yr * h).roundToInt()
+        val rx = (PixelMatcher.SEARCH_X_RATIO * w).roundToInt()
+        val ry = (PixelMatcher.SEARCH_Y_RATIO * h).roundToInt()
+        val pad = 2
+        val x0 = (expCx - rx - half - pad).coerceAtLeast(0)
+        val y0 = (expCy - ry - half - pad).coerceAtLeast(0)
+        val x1 = (expCx + rx + half + pad).coerceAtMost(w)
+        val y1 = (expCy + ry + half + pad).coerceAtMost(h)
+        val rw = x1 - x0
+        val rh = y1 - y0
+        if (rw < half * 2 + 1 || rh < half * 2 + 1) return null
+        val pixels = IntArray(rw * rh)
+        if (!runCatching { bitmap.getPixels(pixels, 0, rw, x0, y0, rw, rh) }.isSuccess) return null
+        val lum = PixelMatcher.luminanceOf(pixels)
+        val hit = PixelMatcher.findBest(lum, rw, rh, tpl, expCx - x0, expCy - y0, half, rx, ry) ?: return null
+        return PixelProbe(hit.score, x0 + hit.cx, y0 + hit.cy)
+    }
+
+    /** 点击 1 秒后再截一张图，确认图案真的消失了（只记账，不重试） */
+    private fun schedulePixelVerify(pkg: String, ruleId: String) {
+        mainHandler.postDelayed({
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return@postDelayed
+            if (pixelShotInFlight) return@postDelayed
+            val now = SystemClock.elapsedRealtime()
+            if (foregroundPackage() != pkg) {
+                traceD("pixel-verify ok $pkg id=$ruleId 已切走")
+                return@postDelayed
+            }
+            val act = lastActivityClass[pkg].orEmpty()
+            val rule = RuleStore.pixelRules(this, pkg, act, isSplashNow(pkg, now)).firstOrNull { it.id == ruleId }
+            val tpl = PixelMatcher.decode(rule?.patch)
+            if (rule == null || tpl == null) {
+                traceD("pixel-verify ok $pkg id=$ruleId 目标已消失")
+                return@postDelayed
+            }
+            pixelShotInFlight = true
+            val token = ++pixelShotSeq
+            takeScreenshot(
+                android.view.Display.DEFAULT_DISPLAY,
+                mainExecutor,
+                object : QuietScreenshotCallback() {
+                    override fun onFail(errorCode: Int) {
+                        if (token == pixelShotSeq) pixelShotInFlight = false
+                    }
+
+                    override fun onShot(bitmap: Bitmap?) {
+                        if (token != pixelShotSeq) {
+                            bitmap?.recycle()
+                            return
+                        }
+                        pixelShotInFlight = false
+                        if (bitmap == null) return
+                        try {
+                            val probe = probePixelRule(bitmap, rule, tpl)
+                            val still = probe != null && probe.score >= PixelMatcher.MATCH_THRESHOLD
+                            if (still) {
+                                traceD("pixel-verify still $pkg id=$ruleId score=${probe!!.score}")
+                            } else {
+                                traceD("pixel-verify ok $pkg id=$ruleId")
+                            }
+                        } catch (t: Throwable) {
+                            traceW("pixel-verify-fail $pkg", t)
+                        } finally {
+                            bitmap.recycle()
+                        }
+                    }
+                },
+            )
+        }, PIXEL_VERIFY_DELAY_MS)
     }
 
     /** 改系统事件合并窗口；服务未连接或系统拒绝时静默跳过 */
@@ -2647,6 +2914,39 @@ class SkipAccessibilityService : AccessibilityService() {
     }
 
     /**
+     * 像素规则用的静默截图回调（0.18.12）：失败只落痕，不弹 Toast、不弹悬浮钮——
+     * 这条通道是后台自动跑的，弹窗只会打扰用户。
+     */
+    @RequiresApi(Build.VERSION_CODES.R)
+    private inner abstract class QuietScreenshotCallback : AccessibilityService.TakeScreenshotCallback {
+        override fun onFailure(errorCode: Int) {
+            onFail(errorCode)
+        }
+
+        override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
+            var bitmap: Bitmap? = null
+            try {
+                val hw = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
+                bitmap = hw?.copy(Bitmap.Config.ARGB_8888, false)
+                hw?.recycle()
+            } catch (t: Throwable) {
+                traceW("pixel-decode-fail", t)
+            } finally {
+                runCatching { screenshot.hardwareBuffer.close() }
+            }
+            try {
+                onShot(bitmap)
+            } catch (t: Throwable) {
+                traceW("pixel-shot-fail", t)
+                bitmap?.recycle()
+            }
+        }
+
+        abstract fun onFail(errorCode: Int)
+        abstract fun onShot(bitmap: Bitmap?)
+    }
+
+    /**
      * takeScreenshot 回调适配（API 30+），HardwareBuffer 转 Bitmap。
      *
      * 必须标 [RequiresApi]：类声明直接继承 API 30 的接口，minSdk 是 26。
@@ -2924,6 +3224,14 @@ class SkipAccessibilityService : AccessibilityService() {
          * 再长就会覆盖到开屏页跳过去之后的主界面，那正是误点开始的地方。
          */
         const val SPLASH_WINDOW_MS = 4000L
+
+    /** 像素规则（0.18.12）：排程延迟 / 同 App 最小间隔 / 截图预算 / 核验延迟 */
+    const val PIXEL_CHECK_DELAY_MS = 700L
+    const val PIXEL_CHECK_GAP_MS = 1200L
+    const val PIXEL_BUDGET_WINDOW_MS = 30_000L
+    const val PIXEL_BUDGET_MAX = 8
+    const val PIXEL_VERIFY_DELAY_MS = 1000L
+    const val PIXEL_MISS_TRACE_GAP_MS = 10_000L
 
         /** 页内广告判定：最多拍平多少个节点（父在子前） */
         const val PAGE_AD_MAX_NODES = 200

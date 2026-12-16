@@ -2,6 +2,45 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.12 - 2026-12-16 · 像素规则（截图取点）：节点树里没有的自绘弹窗，按截图图案点
+
+### 现象（用户：淘宝弹窗添加规则选不中那个 X）
+
+- 淘宝闪购首页弹出「超级吃货卡可使用」卡片，卡片下方一个白色 X（1200×2608，中心约 (600,2042)，45×45px）。
+- `uiautomator dump` 126 个节点全是首页内容：搜「去使用 / 吃货 / 超级 / 爆红包 / 无门槛 / 加购」全部 0 命中，
+  X 所在区域没有任何节点；窗口列表里淘宝只有一个窗口——弹窗画在 Surface/WebView 里，没暴露给无障碍。
+- Skip 的「添加规则」靠快照 `tree.json` 点选节点（`ScreenshotOverlayView` 取覆盖点击点的最小节点）→
+  点 X 只能选到全屏容器，选不中 X；引擎运行时同样看不到它，文本 / viewId / 路径 / 页内几何通道全部无效。
+
+### 改法：新增「像素规则」通道（kind=pixel，只对指定 App 生效）
+
+- **`core/PixelMatcher.kt`**（纯 JVM）：模板 = 以长按点为中心、半边长 = 3% 屏宽（1200→36px，72×72）的方块，
+  切成 12×12 格取**平均亮度**签名（Base64 存规则）；回放时在记录点 ±10% 屏宽 / ±8% 屏高内以 2px 步长、
+  用积分图求每格均值比对；单格亮度容差 36、命中格占比 ≥ 0.90 才算命中。只比亮度不比 RGB——
+  半透明圆底透出的页面内容变色不影响判定（实测绿色图标亮度差约 20，X 笔画与底色差约 125）。
+- **`db/RuleStore.kt`**：`SkipAppRule` 新增 `patch`（签名 Base64）、`patchRatio`（半边长/屏宽）；
+  `KIND_PIXEL = "pixel"`；`pixelRuleBelongs`（enabled + app 精确相等 + 阶段匹配 + kind=pixel + 字段齐全）、
+  `pixelRules`。JSON 读写、`sameMatcher`、备份（rules.json 原样打包）都已带上。
+- **快照详情页 `SnapshotDetailActivity`**：长按截图任意位置 → 确认框（显示位置百分比；
+  **只对快照抓取的那个 App 生效，不限页面**；阶段沿用快照 `meta.splash`）→ 从全尺寸截图裁模板 →
+  保存像素规则（cooldown 2500ms、maxCount 2）。规则页显示「像素规则（截图取点）」。
+- **引擎 `SkipAccessibilityService`**：`scanAndAct` 无命中且当前 App/阶段有像素规则时 →
+  `schedulePixelCheck`（延迟 700ms；同 App 间隔 1.2s；每 App 每 30s 最多 8 张截图）→
+  `takeScreenshot`（API 30+，静默回调不弹 Toast）→ `handlePixelShot` 逐条在记录点附近比对 →
+  命中且过 gate → `dispatchGesture` 点最佳匹配坐标（或返回键 / 只看不动）→ 记账 `pixel-hit`；
+  图案不在时 `resetCounts`（冷却保留）；1 秒后 `schedulePixelVerify` 再截一张确认 `pixel-verify ok/still`。
+  开屏阶段命中与节点规则一样关窗、记续窗凭据。
+- **参数依据**：真实截图 `tb-popup-now2.png` 自匹配 1.0（偏移 3px 0.85）；无弹窗探针截图（P1/SD1/B1/U1 等）
+  在记录点附近最高只有 0.72，阈值 0.90 留了余量。
+
+### 验证
+
+- 单测 279 → **296 条 0 失败**（PixelMatcherTest 13 条：亮度换算 / 签名 / 编解码 / 平移搜索 / 图案不在低于阈值 /
+  亮度偏移容差 / 越界与坏模板返回 null；RuleStoreMatchTest 新增 4 条：淘宝像素规则不在别的 App 生效 / 阶段过滤 /
+  页面过滤 / 缺字段不算）
+- `lintRelease`「No issues found」；APK **3,211,620 B**（`dist\daxiaojie-0.18.12-release.apk`）
+- 装机与真机验证：构建时设备已断开（`adb devices` 为空），待设备连上后装机，用淘宝弹窗快照长按 X 建规则实测
+
 ## 0.18.11 - 2026-12-16 · 京东开屏广告浮层「跳过」被主界面闸拒 → 贴角例外
 
 ### 现象（用户：京东连续启动几次，开屏广告都没有跳过）

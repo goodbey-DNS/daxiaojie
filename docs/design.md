@@ -37,6 +37,7 @@
 | L3 | per-App viewId 规则（`com.xxx:id/skip_btn`） | 图片型/无文本按钮 | ✅ |
 | L4 | per-App 相对坐标（**角落锚定 + 屏幕比例**，非绝对像素） | WebView 渲染的开屏（节点树里只有 WebView 壳） | ❌ 已停用（0.17.72） |
 | L5 | 端侧 OCR（ML Kit / Paddle），对 L4 场景截图识别"跳过"字样后按识别框点击 | WebView 内动态广告位 | 未做（L4 停了之后，这是唯一出路） |
+| L5' | per-App 像素规则（**截图取点**：长按快照取 12×12 亮度签名，运行时截图在记录点附近比对，图案还在才点） | 节点树里根本没有节点的自绘弹窗 / 图片按钮（淘宝「超级吃货卡」弹窗） | ✅ 0.18.12（仅用户长按快照建的规则，只对规则 App 生效） |
 
 > **L4 为什么停用（0.17.72）**：坐标点按只看位置、不看内容，开屏位置一变就点到别处，
 > 不如用户自己点一下。`SkipAppRule` 里的 `dpX/dpY/xRatio/yRatio` 字段保留，只为让旧备份
@@ -53,7 +54,10 @@
 > 4. 页内弹窗 ✕（几何 + 广告证据 + 危险词否决；0.18.6 起单候选也须 close 语义）；
 > 5. 自营推广横幅（满宽矮条 + 广告词或 banner 语义 + close 语义 ✕）；
 > 6. 应用升级弹窗（升级标题 + 精确升级 CTA + 唯一精确取消钮，点「取消」）；
-> 7. 自绘整图弹窗（desc「弹窗」+ 面积 ≥20% + 无字小图在角部 + 广告词或 SDK 前缀）。
+> 7. 自绘整图弹窗（desc「弹窗」+ 面积 ≥20% + 无字小图在角部 + 广告词或 SDK 前缀）；
+> 8. 像素规则（0.18.12，用户长按快照截图建的 kind=pixel；只对规则里的 App 生效，
+>    在记录点 ±10%W/±8%H 内比对 12×12 亮度签名，命中格占比 ≥0.90 才点；
+>    冷却 2.5s + 每页 2 次 + 每 App 30s 最多 8 张截图；图案不在时次数清零、冷却保留）。
 > 全部通道共用：危险词否决、页面控件闸、同 App 冷却、点击后核验；0.18.6 起按位置去重、
 > 动作成功才记账。
 
@@ -323,6 +327,7 @@
     | 0.18.8 | P2-22 轻量：`activeScan` 在事件扫描后 120ms 内跳过（`ACTIVE_SCAN_GAP_MS`）；`NodeFacts.children` 缓存子节点列表，`NodeScanner` BFS/兄弟枚举复用（单次扫描内第二次遍历不再重复 getChild） | 用户问 P2-22 重构收益；单次扫描共享快照的低风险等价实现 |
     | 0.18.9 | 规则作用域闭环：`SnapshotStore.Meta.splash` + `SkipAppRule.splashOnly`（开屏/页内/旧规则三态）+ `RuleStore.phaseMatches`，`nodeRulesAsScannerRules`/`pathRules` 按阶段过滤，`scanAndAct` 把 splash 纳入 userScannerKey | 用户三条不变量：开屏规则不碰页内、页内规则不碰开屏、规则只对采集 App 生效 |
     | 0.18.11 | 主界面闸贴角例外：`NodeGates.cornerSkipButton`（贴右 ≤2% 屏宽 + 顶边 ≤6% 屏高 + 宽 ≤40% + 高 ≤16%），主/同包其它窗口两处 `inAppPage` 分支均放行贴角跳过钮，日志 `splash-text-corner` | 京东开屏广告是 MainFrameActivity 里的全屏浮层（首页 RecyclerView 同树 114 节点）→ 被 `splash-text-in-app` 拒掉，连续几次都没跳过；快照实测「跳过」desc，bounds (937,0) 263×285 |
+    | 0.18.12 | 像素规则 `kind=pixel`（`core/PixelMatcher`）：模板=半边长 3% 屏宽的方块→12×12 亮度签名（Base64），在记录点 ±10%W/±8%H 内 2px 步长积分图搜索，单格容差 36、命中格占比 ≥0.90；`RuleStore.pixelRuleBelongs`（app 精确相等 + 阶段 + kind + 字段齐全）；快照详情页长按取点建规则；引擎 no-hit 时截图比对→命中过 gate→dispatchGesture，1s 后二次截图核验 | 淘宝「超级吃货卡」弹窗由 Surface/WebView 自绘：uiautomator dump 126 节点全是首页，弹窗文字与 X 零命中，添加规则选不中 X；用户要求像素通道只对指定 App 生效 |
 
     **危险词一票否决对开屏同样生效（0.18.4 后实测）**：迅雷 25.3.50.336 冷启动出现过一次
     旺脉 SDK 开屏广告（`com.wangmai.appsdkdex.WMPortraitActivity`，拼多多「2026开年抽好运」）：
