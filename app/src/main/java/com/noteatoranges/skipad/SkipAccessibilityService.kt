@@ -1152,10 +1152,18 @@ class SkipAccessibilityService : AccessibilityService() {
             // 那不是开屏按钮（用户 2026-12-15 明确要求不能碰页内跳过关键字）。
             // 判「像主界面」用节点数 + 滚动/输入控件，命中即放弃文本规则；
             // viewId 规则（tt_splash_skip_btn 这类）是强证据，不走这道闸。
-            if (kwHit != null && isSplashTextRule(kwHit.second.id) && inAppPage(root)) {
+            // 0.18.11（京东实测）：首页上用全屏浮层盖开屏广告的形态——首页的
+            // RecyclerView/节点数把页面判成「像主界面」，但广告的「跳过」钮贴顶贴右
+            // （bounds 937,0 263×285），这种贴角小按钮例外放行。
+            val kwIsText = kwHit != null && isSplashTextRule(kwHit.second.id)
+            val mainLike = kwIsText && inAppPage(root)
+            if (mainLike && kwHit != null && !isCornerSkipHit(kwHit.first, w, h)) {
                 traceD("splash-text-in-app $pkg 规则=${kwHit.second.id} 页面像主界面，不点")
                 dbg = "reject=splash-text-in-app 规则=${kwHit.second.id}"
             } else {
+                if (mainLike && kwHit != null) {
+                    traceD("splash-text-corner $pkg 规则=${kwHit.second.id} 贴角跳过钮，主界面闸放行")
+                }
                 hit = kwHit
             }
         }
@@ -1196,10 +1204,12 @@ class SkipAccessibilityService : AccessibilityService() {
                     // 0.18.6：主界面闸对同包其它窗口同样生效。以前只对主窗口 root 判
                     // inAppPage，其它窗口（含启动 Splash Screen 窗口）照扫，N5 探针
                     // （可滚动列表 + 右上「跳过」）会被这条支路点掉（WRONG-APP-SKIP）。
-                    if (h2 != null && isSplashTextRule(h2.second.id) && inAppPage(r0)) {
+                    val h2Main = h2 != null && isSplashTextRule(h2.second.id) && inAppPage(r0)
+                    if (h2Main && h2 != null && !isCornerSkipHit(h2.first, w, h)) {
                         traceD("splash-text-in-app $pkg 规则=${h2.second.id} 页面像主界面，不点(win#${w0.id})")
                         dbg = "reject=splash-text-in-app 规则=${h2.second.id}"
                     } else if (h2 != null) {
+                        if (h2Main) traceD("splash-text-corner $pkg 规则=${h2.second.id} 贴角跳过钮，主界面闸放行(win#${w0.id})")
                         hit = h2
                         hitRoot = r0
                         dbg = kwSc?.lastDebug
@@ -2201,6 +2211,20 @@ class SkipAccessibilityService : AccessibilityService() {
             }
         }
         return NodeGates.looksLikeMainPage(n, classes)
+    }
+
+    /**
+     * 命中节点是不是「贴右上角的小按钮」（0.18.11，主界面闸的例外）。
+     *
+     * 判据本体是 [NodeGates.cornerSkipButton]：右缘贴屏右、顶缘贴屏顶，宽 ≤ 屏宽 40%、
+     * 高 ≤ 屏高 16%。页内右上「跳过」带边距（探针 N5：top 40dp / right 24dp）不满足。
+     */
+    private fun isCornerSkipHit(node: AccessibilityNodeInfo?, w: Int, h: Int): Boolean {
+        node ?: return false
+        val r = Rect()
+        val ok = runCatching { node.getBoundsInScreen(r) }.isSuccess
+        if (!ok) return false
+        return NodeGates.cornerSkipButton(r.left, r.top, r.right, r.bottom, w, h)
     }
 
     private fun hasAdEvidence(root: AccessibilityNodeInfo?, hit: AccessibilityNodeInfo): Boolean {

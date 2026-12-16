@@ -283,4 +283,64 @@ class NodeGatesTest {
         assertFalse(NodeGates.buttonAncestorAllowed(200, 80, 0, 40, 1080, 2400, 0.12f))
         assertFalse(NodeGates.buttonAncestorAllowed(0, 0, 100, 40, 1080, 2400, 0.12f))
     }
+
+    // —— 主界面闸的贴角例外（0.18.11，京东开屏广告浮层实测） ——
+
+    private val sw = 1200
+    private val sh = 2608
+
+    @Test
+    fun `京东开屏浮层的跳过钮 贴顶贴右 放行`() {
+        // 快照实测：desc「跳过」，bounds (937,0)-(1200,285)，263×285
+        assertTrue(NodeGates.cornerSkipButton(937, 0, 1200, 285, sw, sh))
+    }
+
+    @Test
+    fun `右上跳过带内边距 不放行（探针 N5：top 40dp 右 24dp）`() {
+        // 264×144，right=1200-72=1128，top=120
+        assertFalse(NodeGates.cornerSkipButton(864, 120, 1128, 264, sw, sh))
+    }
+
+    @Test
+    fun `不贴右缘或顶缘 不放行`() {
+        // 右缘差 1px 出容差（容差 24px：right 必须 >= 1176）
+        assertFalse(NodeGates.cornerSkipButton(913, 0, 1175, 285, sw, sh))
+        // 顶缘 157px > 156px（6% 屏高，含状态栏区域）
+        assertFalse(NodeGates.cornerSkipButton(937, 157, 1200, 285, sw, sh))
+    }
+
+    @Test
+    fun `贴边容差边界值放行`() {
+        assertTrue(NodeGates.cornerSkipButton(937, 0, 1176, 285, sw, sh))
+        assertTrue(NodeGates.cornerSkipButton(937, 156, 1200, 285, sw, sh))
+    }
+
+    @Test
+    fun `内容区从状态栏下 144px 起的贴右按钮 放行（探针 J1）`() {
+        // 探针 J1：内容区 top=144、右侧贴边、264×285
+        assertTrue(NodeGates.cornerSkipButton(936, 144, 1200, 429, sw, sh))
+    }
+
+    @Test
+    fun `贴角但尺寸过大 不放行`() {
+        // 宽 481 > 480（40% 屏宽）
+        assertFalse(NodeGates.cornerSkipButton(719, 0, 1200, 285, sw, sh))
+        // 高 418 > 417（16% 屏高）
+        assertFalse(NodeGates.cornerSkipButton(937, 0, 1200, 418, sw, sh))
+    }
+
+    @Test
+    fun `贴左上角或整行 不放行`() {
+        assertFalse(NodeGates.cornerSkipButton(0, 0, 263, 285, sw, sh))
+        // 整行横幅（1200×120 贴顶）
+        assertFalse(NodeGates.cornerSkipButton(0, 0, 1200, 120, sw, sh))
+    }
+
+    @Test
+    fun `零尺寸或非法屏幕 不放行`() {
+        assertFalse(NodeGates.cornerSkipButton(937, 0, 937, 285, sw, sh))
+        assertFalse(NodeGates.cornerSkipButton(937, 0, 1200, 0, sw, sh))
+        assertFalse(NodeGates.cornerSkipButton(937, 0, 1200, 285, 0, sh))
+        assertFalse(NodeGates.cornerSkipButton(937, 0, 1200, 285, sw, 0))
+    }
 }

@@ -2,6 +2,41 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.11 - 2026-12-16 · 京东开屏广告浮层「跳过」被主界面闸拒 → 贴角例外
+
+### 现象（用户：京东连续启动几次，开屏广告都没有跳过）
+
+- 诊断页：`splash-text-in-app com.jingdong.app.mall 规则=splash-common-text 页面像主界面，不点`
+  （09:01:50–53 连续 29 次扫描全被这道闸拒掉）。用户抓的快照显示屏幕上是京东开屏广告
+  「小猿AI学习机X7」+ 右上「3 跳过」。
+- 快照节点（114 节点）：「跳过」= `RelativeLayout`，说明「跳过」，bounds `(937,0) 263×285`（贴顶贴右）；
+  同一棵树里还有首页的 `RecyclerView #8`、`ViewPager #41`、`StaggeredGridLayoutManager #61`、
+  `HorizontalScrollView #13`——京东开屏广告是**在 MainFrameActivity 里用全屏浮层盖在首页上**，
+  控件树 = 首页 + 浮层。
+- 0.18.0 的主界面闸 `inAppPage(root)`：节点数 >40 或含 RecyclerView/ViewPager/… → 判「像主界面」
+  → 内置文本规则一律不点。京东这个形态必中 → 开屏广告永远不跳。
+
+### 改法：主界面闸的「贴右上角小按钮」例外
+
+- `NodeGates.cornerSkipButton(left, top, right, bottom, w, h)`（纯函数）：
+  右边贴屏右（≤2% 屏宽 = 24px）、顶边 ≤6% 屏高（156px，含状态栏区）、宽 ≤40% 屏宽、高 ≤16% 屏高。
+- 服务 `scanAndAct` 主窗口 + 同包其它窗口两处 `inAppPage` 分支：命中 + 贴角例外 → 放行，
+  日志 `splash-text-corner … 贴角跳过钮，主界面闸放行`。
+- 页内右上「跳过」带边距（探针 N5：right 24dp=72px、top 40dp）不满足 → 仍 `splash-text-in-app`。
+- 探针新增 J1 场景：首页滚容器垫底 + 全屏浮层 + 右上贴边「跳过」264×285（内容区 top=144px），期望 OK-SKIP。
+
+### 验证
+
+- 单测 271 → **279 条 0 失败**（NodeGatesTest 新增 8 条：京东贴角放行 / N5 带边距拒 / 容差边界 /
+  尺寸过大拒 / 左上与整行拒 / 零尺寸拒 / 内容区 144px 贴右放行）；lintRelease「No issues found」；
+  APK 3,201,300 B（`dist\daxiaojie-0.18.11-release.apk`）
+- 装机 0.18.11 / 183（70e1e783，Android 17）
+- 探针 9 场景全过（J1 OK-SKIP、N5 零点击、S1/C1/P1/SD1/U1/B1 命中、P3 danger=1 零点击）
+- 真实京东：装 0.18.11 后 4 次冷启动未再出现广告（诊断只有「没找到跳过按钮」），待再现确认
+- 踩坑：70e1e783 的 logcat 读不到（`logcat -g` 全 0 B readable），判定改用 `mCurrentFocus`
+  （clicked → 探针 MainActivity / stay → SceneActivity）；`WindowsInsetsController` 在
+  setContentView 前调用会 NPE；`setDecorFitsSystemWindows(false)`/隐藏状态栏在 MIUI 上没把内容顶到 0。
+
 ## 0.18.10 - 2026-12-16 · 服务层状态机抽成纯逻辑 + JVM 单测（行为零变化）
 
 服务类里三段「只能上真机碰」的状态机抽到 `core/`，判据原样搬运、不改行为：

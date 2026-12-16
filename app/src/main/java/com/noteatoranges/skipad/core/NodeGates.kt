@@ -159,4 +159,51 @@ object NodeGates {
         "recyclerview", "listview", "scrollview", "viewpager",
         "edittext", "searchview", "autocompletetextview",
     )
+
+    /**
+     * 「贴在右上角的小按钮」——主界面闸的例外（0.18.11，京东开屏广告实测）。
+     *
+     * 京东的开屏广告是**在 MainFrameActivity 里用全屏浮层盖在首页上**的形态：
+     * 控件树里同时有首页的 RecyclerView / ViewPager 等节点（114 个节点）和广告的
+     * 「跳过」按钮（`说明「跳过」`，bounds `(937,0) 263×285`，贴顶贴右）。于是
+     * [looksLikeMainPage] 判成「像主界面」，内置文本规则被 `splash-text-in-app` 拒掉，
+     * 开屏广告一次次都没跳过。
+     *
+     * 例外只认这种**贴右上角的小控件**：
+     * - 右边贴屏幕右缘（容差 [CORNER_EDGE_RIGHT_RATIO] 屏宽，2% = 24px）；
+     * - 顶边在屏幕顶部 [CORNER_EDGE_TOP_RATIO] 屏高以内（6% = 156px，含状态栏区）；
+     * - 宽 ≤ 屏宽 40%、高 ≤ 屏高 16%（主界面的整行「跳过」文案或列表项远大于此）；
+     * - 宽高必须为正。
+     *
+     * 页内跳过关键字（探针 N5：右上「跳过」带 right 24dp = 72px 边距）不贴右缘，不放行；
+     * 引导页/列表/视频页里的「跳过」正文也都不满足，闸门原样生效。
+     */
+    fun cornerSkipButton(
+        left: Int,
+        top: Int,
+        right: Int,
+        bottom: Int,
+        screenW: Int,
+        screenH: Int,
+    ): Boolean {
+        if (screenW <= 0 || screenH <= 0) return false
+        val bw = right - left
+        val bh = bottom - top
+        if (bw <= 0 || bh <= 0) return false
+        if (bw > screenW * CORNER_MAX_WIDTH_RATIO) return false
+        if (bh > screenH * CORNER_MAX_HEIGHT_RATIO) return false
+        if (right < screenW - screenW * CORNER_EDGE_RIGHT_RATIO) return false
+        if (top > screenH * CORNER_EDGE_TOP_RATIO) return false
+        return true
+    }
+
+    /** 右边贴屏幕右缘的容差：屏宽 2%（1200 宽上 24px；页内右上按钮普遍 ≥16dp=48px 边距） */
+    const val CORNER_EDGE_RIGHT_RATIO = 0.02f
+
+    /** 顶边容差：屏高 6%（2608 高上 156px）——含状态栏区域；京东实测 top=0，内容区从状态栏下 144px 起也算 */
+    const val CORNER_EDGE_TOP_RATIO = 0.06f
+
+    /** 贴角按钮的尺寸上限：宽 ≤ 屏宽 40%、高 ≤ 屏高 16%（京东实测 21.9% × 10.9%） */
+    const val CORNER_MAX_WIDTH_RATIO = 0.40f
+    const val CORNER_MAX_HEIGHT_RATIO = 0.16f
 }
