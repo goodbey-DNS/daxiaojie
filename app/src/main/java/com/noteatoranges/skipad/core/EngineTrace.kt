@@ -61,15 +61,35 @@ object EngineTrace {
     private const val DECISION_FILE = "decision.log"
 
     /** 结论日志按字节裁剪，超过这个大小就只留最近 [DECISION_KEEP] 行 */
-    private const val DECISION_MAX_BYTES = 64 * 1024
+    private const val DECISION_MAX_BYTES = 96 * 1024
 
-    private const val DECISION_KEEP = 240
+    private const val DECISION_KEEP = 400
 
-    /** 哪些行算「结论」：用户真正关心的、能回答「跳没跳过」的那些 */
+    /**
+     * 哪些行算「结论」：用户真正关心的、能回答「跳没跳过 / 为什么没跳 / 规则干了什么」的那些。
+     *
+     * 0.18.20 补齐：新增像素规则链路（pixel-*）、开屏窗口与命中（hot-open/hot-hit）、
+     * 规则保存（rule-gen/pixel-rule-gen/pixel-tpl-add）、抓快照开始与限流重试、
+     * 以及「规则命中了但没点」的拒绝理由（match-only/no-ad-evidence/action-fail 等）。
+     * 没电脑时只能靠 App 内诊断页 / 导出日志取证，这些行不能只活在 logcat 里。
+     */
     private val DECISION_PREFIXES = arrayOf(
+        // —— 开屏跳过链路 ——
         "verified ", "giveup ", "landing ", "off-app ", "userfree-skip ", "demote-page-skip ",
-        "miss ", "hot-close ", "hot-skip ",
-        "capture nodes=", "capture-empty", "capture-fail", "snapshot saved ",
+        "miss ", "hot-open ", "hot-hit ", "hot-close ", "hot-skip ",
+        // —— 规则命中了但没点 / 被闸门拦下的原因 ——
+        "match-only ", "no-ad-evidence ", "ad-evidence ", "action-fail ",
+        "splash-text-corner ", "splash-text-in-app ",
+        // —— 像素规则链路（0.18.20）——
+        "pixel-hit ", "pixel-miss ", "pixel-gate ", "pixel-action-fail ", "pixel-match-only ",
+        "pixel-verify still-final", "pixel-verify ok", "pixel-verify inconclusive",
+        "pixel-shot-fail", "pixel-shot-skip ",
+        // —— 快照采集与规则生成 ——
+        "auto-capture ", "capture attempt=", "capture nodes=", "capture-empty", "capture-fail",
+        "capture-shot-ratelimit", "snapshot saved ", "snapshot-fail", "notif-fail",
+        "takeScreenshot failed",
+        "rule-gen ", "pixel-rule-gen ", "pixel-tpl-add ",
+        // —— 服务连接 ——
         "service-connected ", "service-unbind",
     )
 
@@ -198,6 +218,9 @@ object EngineTrace {
         for (p in DECISION_PREFIXES) if (msg.startsWith(p)) return true
         return false
     }
+
+    /** 单测用：这条痕迹会不会进结论日志（与 [add] 用的同一份前缀表） */
+    fun isDecisionLine(msg: String): Boolean = isDecision(msg)
 
     /** 追加到结论日志；文件太大时裁剪到最近 [DECISION_KEEP] 行 */
     private fun appendDecision(line: String) {

@@ -63,6 +63,18 @@ object Diagnosis {
     private val SERVICE_CONNECTED = Regex("""^service-connected (\S+)$""")
     private val DEMOTE = Regex("""^demote-page-skip (\S+)""")
 
+    // —— 像素规则链路（0.18.20 补翻译，没电脑时在诊断页直接能看懂）——
+    private val PIXEL_HIT = Regex("""^pixel-hit (\S+) id=\S+ score=([\d.]+) at=\((-?\d+),(-?\d+)\)(?: tpl=(\d+))?$""")
+    private val PIXEL_VERIFY_OK = Regex("""^pixel-verify ok (\S+) id=\S+""")
+    private val PIXEL_VERIFY_STILL = Regex("""^pixel-verify still-final (\S+) id=\S+ score=([\d.]+) tries=(\d+)$""")
+    private val PIXEL_VERIFY_INC = Regex("""^pixel-verify inconclusive (\S+) id=\S+""")
+    private val PIXEL_MISS = Regex("""^pixel-miss (\S+) id=\S+ best=([\d.\-]+)""")
+    private val AUTO_CAPTURE = Regex("""^auto-capture (\S+)$""")
+    private val SHOT_RATELIMIT = Regex("""^capture-shot-ratelimit retry=(\d+)$""")
+    private val PIXEL_RULE_GEN = Regex("""^pixel-rule-gen app=(\S+) id=\S+ at=\((-?\d+),(-?\d+)\)""")
+    private val PIXEL_TPL_ADD = Regex("""^pixel-tpl-add app=(\S+) id=\S+ n=(\d+) at=\((-?\d+),(-?\d+)\)""")
+    private val RULE_GEN = Regex("""^rule-gen app=(\S+) id=(\S+) """)
+
     /**
      * 扫描器给出的拒绝理由 → 用户能懂的一句话。
      *
@@ -217,6 +229,69 @@ object Diagnosis {
             msg.startsWith("screenshot-decode-fail") || msg.startsWith("screenshot-result-fail")
         ) {
             return Event(time, Tone.WARN, Kind.CAPTURE, "", "截图失败", "系统没给到画面，稍后再试一次")
+        }
+        PIXEL_HIT.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            val tpl = r.groupValues[5].toIntOrNull()
+            val which = if (tpl != null && tpl > 1) " · 第 $tpl 个模板" else ""
+            return Event(
+                time, Tone.OK, Kind.SKIP, r.groupValues[1], "$app 像素规则命中",
+                "相似度 ${r.groupValues[2]}，点 (${r.groupValues[3]}, ${r.groupValues[4]})$which"
+            )
+        }
+        PIXEL_VERIFY_OK.find(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            // INFO 而不是 OK：真正的「跳过成功」已经由 pixel-hit 记过一次，再给 OK 会在概览里双重计数
+            return Event(time, Tone.INFO, Kind.SKIP, r.groupValues[1], "$app 像素规则生效", "点完之后再核验，图案已经消失")
+        }
+        PIXEL_VERIFY_STILL.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.WARN, Kind.SKIP, r.groupValues[1], "$app 像素规则点了没关掉",
+                "核验 ${r.groupValues[3]} 次图案还在（相似度 ${r.groupValues[2]}），可能点到空白处，或弹窗关不干净"
+            )
+        }
+        PIXEL_VERIFY_INC.find(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(time, Tone.INFO, Kind.SKIP, r.groupValues[1], "$app 像素规则点完了，但没截到核验图", "")
+        }
+        PIXEL_MISS.find(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.INFO, Kind.MISS, r.groupValues[1], "$app 像素规则没匹配到图案",
+                "最高相似度 ${r.groupValues[2]}，没到阈值"
+            )
+        }
+        AUTO_CAPTURE.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.INFO, Kind.CAPTURE, r.groupValues[1], "已为 $app 自动抓一张快照",
+                "开屏窗口打开后自动抓的"
+            )
+        }
+        SHOT_RATELIMIT.matchEntire(msg)?.let { r ->
+            return Event(
+                time, Tone.WARN, Kind.CAPTURE, "", "截图被系统限流，稍后自动重试",
+                "第 ${r.groupValues[1]} 次重试"
+            )
+        }
+        PIXEL_TPL_ADD.find(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.INFO, Kind.CAPTURE, r.groupValues[1], "$app 的像素规则加了第 ${r.groupValues[2]} 个模板",
+                "位置 (${r.groupValues[3]}, ${r.groupValues[4]})"
+            )
+        }
+        PIXEL_RULE_GEN.find(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.INFO, Kind.CAPTURE, r.groupValues[1], "$app 保存了一条像素规则",
+                "位置 (${r.groupValues[2]}, ${r.groupValues[3]})"
+            )
+        }
+        RULE_GEN.find(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(time, Tone.INFO, Kind.CAPTURE, r.groupValues[1], "$app 保存了一条规则", "id=${r.groupValues[2]}")
         }
         SERVICE_CONNECTED.matchEntire(msg)?.let { r ->
             return Event(time, Tone.OK, Kind.SERVICE, "", "无障碍服务已连接", "版本 ${r.groupValues[1]}")

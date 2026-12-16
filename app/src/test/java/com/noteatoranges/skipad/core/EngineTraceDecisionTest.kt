@@ -1,0 +1,52 @@
+package com.noteatoranges.skipad.core
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 结论日志（decision.log）的收录口径（0.18.20）。
+ *
+ * 没电脑时用户只能看 App 内诊断页 / 导出日志：哪些行进得了结论日志就决定了
+ * 「出了问题查不查得到」。这里把关键前缀钉死，防止以后改动把像素规则/规则生成/
+ * 自动抓取这些链路重新漏掉。
+ */
+class EngineTraceDecisionTest {
+
+    @Test
+    fun `像素规则链路的关键行进结论日志`() {
+        assertTrue(EngineTrace.isDecisionLine("pixel-hit com.taobao.taobao id=r1 score=1.00 at=(949,1677) tpl=2"))
+        assertTrue(EngineTrace.isDecisionLine("pixel-miss com.taobao.taobao id=r1 best=0.76 tpl=0/2"))
+        assertTrue(EngineTrace.isDecisionLine("pixel-verify ok com.taobao.taobao id=r1 tries=2"))
+        assertTrue(EngineTrace.isDecisionLine("pixel-verify still-final com.taobao.taobao id=r1 score=1.0 tries=2"))
+        // 中间过程行不进：still 只是第一次核验，最终结论由 still-final / ok 给
+        assertFalse(EngineTrace.isDecisionLine("pixel-verify still com.taobao.taobao id=r1 score=1.0 retry=1"))
+    }
+
+    @Test
+    fun `开屏命中与拒绝理由进结论日志`() {
+        assertTrue(EngineTrace.isDecisionLine("hot-open com.sina.weibo act=SplashActivity"))
+        assertTrue(EngineTrace.isDecisionLine("hot-hit com.sina.weibo 1903ms 规则=splash-close-symbol"))
+        assertTrue(EngineTrace.isDecisionLine("no-ad-evidence com.x 「关闭按钮」 规则=splash-close-text"))
+        assertTrue(EngineTrace.isDecisionLine("splash-text-in-app com.x 规则=splash-common-text 页面像主界面，不点"))
+    }
+
+    @Test
+    fun `规则生成与抓快照关键行进结论日志`() {
+        assertTrue(EngineTrace.isDecisionLine("rule-gen app=com.sina.weibo id=r9 vid=- text=跳过"))
+        assertTrue(EngineTrace.isDecisionLine("pixel-rule-gen app=com.taobao.taobao id=r1 at=(499,2000)"))
+        assertTrue(EngineTrace.isDecisionLine("pixel-tpl-add app=com.taobao.taobao id=r1 n=2 at=(949,1678)"))
+        assertTrue(EngineTrace.isDecisionLine("auto-capture com.taobao.taobao"))
+        assertTrue(EngineTrace.isDecisionLine("capture attempt=0 candidates=1 pkg=com.x otherPkg=com.x"))
+        assertTrue(EngineTrace.isDecisionLine("capture-shot-ratelimit retry=1"))
+    }
+
+    @Test
+    fun `高频噪音行不进结论日志`() {
+        assertFalse(EngineTrace.isDecisionLine("scan com.sina.weibo 8ms: no-match nodes=3"))
+        assertFalse(EngineTrace.isDecisionLine("wsc com.sina.weibo prev=com.miui.home fresh=true cls=x"))
+        assertFalse(EngineTrace.isDecisionLine("cooldown com.sina.weibo 367ms"))
+        assertFalse(EngineTrace.isDecisionLine("gate-cd k 300ms/4000ms"))
+        assertFalse(EngineTrace.isDecisionLine("match com.sina.weibo 5ms: HIT「跳过」 规则=splash-common-text"))
+    }
+}

@@ -16,6 +16,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import com.noteatoranges.skipad.R
+import com.noteatoranges.skipad.core.EngineTrace
 import com.noteatoranges.skipad.core.PixelMatcher
 import com.noteatoranges.skipad.core.SnapshotViewport
 import com.noteatoranges.skipad.db.PixelTemplate
@@ -458,8 +459,7 @@ class SnapshotDetailActivity : AppCompatActivity() {
                     Toast.LENGTH_SHORT,
                 ).show()
                 if (ok) {
-                    Log.i(
-                        "DaxiaojieEngine",
+                    traceRule(
                         "pixel-tpl-add app=${cand.app} id=${cand.id} n=$n at=($cx,$cy) ratio=${alt.xRatio},${alt.yRatio}",
                     )
                     getSharedPreferences("rules_ui", MODE_PRIVATE)
@@ -504,8 +504,7 @@ class SnapshotDetailActivity : AppCompatActivity() {
             maxCount = 2,
         )
         RuleStore.add(this, built)
-        Log.i(
-            "DaxiaojieEngine",
+        traceRule(
             "pixel-rule-gen app=${built.app} id=${built.id} at=($cx,$cy) " +
                 "ratio=${built.xRatio},${built.yRatio} half=$half activity=${built.activity ?: "-"}",
         )
@@ -567,8 +566,8 @@ class SnapshotDetailActivity : AppCompatActivity() {
             RuleStore.add(this, built)
             // 一行 D 级日志：正式包也能从 logcat 看到「到底建成了什么规则」。
             // 排查「规则保存了却不生效」时先看这一行：字段是空的还是写错了，一眼能分。
-            Log.i(
-                "DaxiaojieEngine",
+            // 0.18.20：同时写进 EngineTrace（落盘），没电脑时也能在 App 诊断/导出里看到。
+            traceRule(
                 "rule-gen app=${built.app} id=${built.id} vid=${built.viewId ?: "-"} " +
                     "text=${built.textContains ?: "-"} path=${built.nodePath ?: "-"} " +
                     "zone=${built.zoneL ?: "-"},${built.zoneT ?: "-"}," +
@@ -883,6 +882,15 @@ class SnapshotDetailActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         if (::nodeContainer.isInitialized) nodeContainer.removeAllViews()
+    }
+
+    /**
+     * 规则生成痕迹（0.18.20）：既打 logcat，也写进 EngineTrace 落盘。
+     * 没连电脑时用户只在 App 里，落盘了才能在诊断页 / 导出日志里看到「什么时候存了什么规则」。
+     */
+    private fun traceRule(msg: String) {
+        Log.i("DaxiaojieEngine", msg)
+        EngineTrace.add(msg)
     }
 
     private companion object {

@@ -2,6 +2,52 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.20 - 2026-12-16 · 日志完善：没电脑也能在 App 里查到关键结论
+
+### 需求
+
+- 用户：日志在 app 要完善好，出现问题有迹可循，电脑不能随时能抓到日志。
+
+### 改法
+
+- **结论日志收录前缀扩充**（`core/EngineTrace.kt`）——决定「没电脑时在 App 诊断页 / 导出日志里看不看得到」：
+  - 开屏：补 `hot-open` / `hot-hit`（原来只有 hot-close / hot-skip）；
+  - 命中但没点 / 被闸拦的原因：`match-only` / `no-ad-evidence` / `ad-evidence` / `action-fail` /
+    `splash-text-corner` / `splash-text-in-app`；
+  - 像素规则链路：`pixel-hit` / `pixel-miss` / `pixel-gate` / `pixel-action-fail` / `pixel-match-only` /
+    `pixel-verify ok` / `pixel-verify still-final` / `pixel-verify inconclusive` / `pixel-shot-fail` / `pixel-shot-skip`；
+  - 采集与规则：`auto-capture` / `capture attempt=` / `capture-shot-ratelimit` / `snapshot-fail` / `notif-fail` /
+    `takeScreenshot failed` / `rule-gen` / `pixel-rule-gen` / `pixel-tpl-add`；
+  - 中间过程（`pixel-verify still` 带 retry 的那条、`scan`、`wsc`、`cooldown`、`gate-cd` 等）仍不进结论日志；
+  - `DECISION_KEEP` 240 → 400、`DECISION_MAX_BYTES` 64KB → 96KB；新增 `EngineTrace.isDecisionLine(msg)` 供单测。
+- **规则生成日志落盘**（`ui/SnapshotDetailActivity.kt`）：`rule-gen` / `pixel-rule-gen` / `pixel-tpl-add` 原来只
+  `Log.i` 到 logcat，现在经 `traceRule()` 同时写 `EngineTrace`（进滚动日志 + 结论日志）。
+- **诊断页翻译补齐**（`core/Diagnosis.kt`）：像素规则命中（含「第 N 个模板」）、像素规则生效、像素规则点了没关掉
+  （still-final）、没截到核验图（inconclusive）、像素规则没匹配到图案、自动抓快照、截图被限流重试、
+  像素规则加模板、保存像素规则、保存规则。`pixel-verify ok` 用 INFO（避免概览「顺利跳过」与 pixel-hit 双重计数）。
+- 版本 0.18.20 / versionCode 192。
+
+### 新增单测（234 → 242 条）
+
+- `core/EngineTraceDecisionTest`（4）：像素链路 / 开屏命中与拒绝理由 / 规则生成与采集关键行进结论日志；高频噪音行不进。
+- `core/DiagnosisTest` +4：pixel-hit（含 tpl）、pixel-verify 三态、pixel-miss / auto-capture / 限流重试、规则生成三行。
+
+### 验证
+
+- 单测 **242 条 0 失败**；`lintRelease` No issues found；APK **3,210,292 B**（`dist\daxiaojie-0.18.20-release.apk`；0.18.19 已入回收站）。
+- 真机 `ac250e7d`（0.18.20/192 覆盖安装）：
+  - 探针 `-Mode splash -Scenes S1,S5` → 2/2 PASS；
+  - 在 App 内打开「为什么没跳过」诊断页（不连电脑）看到翻译后的条目：概览「最近一次跳过：SplashProbe 像素规则命中（19:08:43）」；
+    时间线「SplashProbe 像素规则命中 · 相似度 1.00，点 (949, 1677)」「SplashProbe 像素规则生效 · 点完之后再核验，图案已经消失」
+    「SplashProbe 像素规则没匹配到图案 · 最高相似度 0.0」「SplashProbe 保存了一条像素规则」——这些 pixel-* 行以前只进滚动日志，
+    很快被 scan 刷掉，现在进结论日志；
+  - 测后删除测试用像素规则，规则回到 2 条。
+
+### 踩坑
+
+- 结论日志的 `matchEntire` 正则必须把整行写全，否则带尾巴的行（`pixel-verify ok … tries=2`、`pixel-rule-gen … half=37`）
+  会匹配不上、诊断页静默丢掉——本轮新增翻译里有 6 条改成 `find`。
+
 ## 0.18.19 - 2026-12-16 · 第三梯队：服务拆分（采集子系统）/ 探针回归脚本进仓库 / 日志落盘核对 / 文档清尾
 
 ### 需求

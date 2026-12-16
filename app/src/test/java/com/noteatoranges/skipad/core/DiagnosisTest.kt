@@ -205,4 +205,79 @@ class DiagnosisTest {
         requireNotNull(service)
         assertEquals(Diagnosis.Tone.OK, service.tone)
     }
+
+    // —— 0.18.20：像素规则 / 采集 / 规则生成 的诊断翻译 ——
+
+    @Test
+    fun `pixel-hit 带模板序号能翻译成命中`() {
+        val e = one("10:20:30.123 pixel-hit com.taobao.taobao id=r1 score=1.00 at=(949,1677) tpl=2")
+        requireNotNull(e)
+        assertEquals(Diagnosis.Tone.OK, e.tone)
+        assertEquals(Diagnosis.Kind.SKIP, e.kind)
+        assertEquals("淘宝 像素规则命中", e.title)
+        assertTrue(e.detail.contains("相似度 1.00"))
+        assertTrue(e.detail.contains("第 2 个模板"))
+        // 主模板命中（无 tpl 后缀）不带模板序号
+        val main = one("10:20:30.123 pixel-hit com.taobao.taobao id=r1 score=0.98 at=(949,1677)")
+        requireNotNull(main)
+        assertTrue(!main.detail.contains("模板"))
+    }
+
+    @Test
+    fun `pixel-verify 三种结论分别翻译`() {
+        val ok = one("10:20:31.123 pixel-verify ok com.taobao.taobao id=r1 tries=2")
+        requireNotNull(ok)
+        // INFO 而不是 OK：跳过成功由 pixel-hit 记，避免概览双重计数
+        assertEquals(Diagnosis.Tone.INFO, ok.tone)
+        assertTrue(ok.title.contains("像素规则生效"))
+
+        val still = one("10:20:31.123 pixel-verify still-final com.taobao.taobao id=r1 score=0.92 tries=2")
+        requireNotNull(still)
+        assertEquals(Diagnosis.Tone.WARN, still.tone)
+        assertTrue(still.title.contains("点了没关掉"))
+        assertTrue(still.detail.contains("核验 2 次"))
+
+        val inc = one("10:20:31.123 pixel-verify inconclusive com.taobao.taobao id=r1 code=3")
+        requireNotNull(inc)
+        assertEquals(Diagnosis.Tone.INFO, inc.tone)
+        assertTrue(inc.title.contains("没截到核验图"))
+
+        // 过程行（still 带 retry）不进诊断：不是结论
+        assertNull(one("10:20:31.123 pixel-verify still com.taobao.taobao id=r1 score=0.92 retry=1"))
+    }
+
+    @Test
+    fun `像素未命中 自动抓取 限流重试 都有人话`() {
+        val miss = one("10:20:30.123 pixel-miss com.taobao.taobao id=r1 best=0.7638889 tpl=0/2")
+        requireNotNull(miss)
+        assertEquals(Diagnosis.Kind.MISS, miss.kind)
+        assertTrue(miss.title.contains("没匹配到图案"))
+        assertTrue(miss.detail.contains("0.7638889"))
+
+        val ac = one("10:20:30.123 auto-capture com.taobao.taobao")
+        requireNotNull(ac)
+        assertEquals(Diagnosis.Kind.CAPTURE, ac.kind)
+        assertTrue(ac.title.contains("自动抓一张快照"))
+
+        val rl = one("10:20:30.123 capture-shot-ratelimit retry=1")
+        requireNotNull(rl)
+        assertEquals(Diagnosis.Tone.WARN, rl.tone)
+        assertTrue(rl.title.contains("限流"))
+    }
+
+    @Test
+    fun `规则生成三行能翻译 并进结论日志`() {
+        val rg = one("10:20:30.123 pixel-rule-gen app=com.taobao.taobao id=r1 at=(499,2000) ratio=0.4,0.7 half=37 activity=-")
+        requireNotNull(rg)
+        assertEquals("淘宝 保存了一条像素规则", rg.title)
+        val add = one("10:20:30.123 pixel-tpl-add app=com.taobao.taobao id=r1 n=2 at=(949,1678) ratio=0.7,0.6")
+        requireNotNull(add)
+        assertTrue(add.title.contains("第 2 个模板"))
+        val node = one("10:20:30.123 rule-gen app=com.sina.weibo id=r9 vid=- text=跳过 path=- zone=-,-,-,- parent=- action=click")
+        requireNotNull(node)
+        assertEquals("微博 保存了一条规则", node.title)
+        assertTrue(EngineTrace.isDecisionLine("pixel-rule-gen app=com.taobao.taobao id=r1 at=(1,2)"))
+        assertTrue(EngineTrace.isDecisionLine("pixel-tpl-add app=com.taobao.taobao id=r1 n=2"))
+        assertTrue(EngineTrace.isDecisionLine("rule-gen app=com.sina.weibo id=r9"))
+    }
 }
