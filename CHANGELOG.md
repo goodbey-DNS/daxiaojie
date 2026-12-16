@@ -33,13 +33,25 @@
 - **参数依据**：真实截图 `tb-popup-now2.png` 自匹配 1.0（偏移 3px 0.85）；无弹窗探针截图（P1/SD1/B1/U1 等）
   在记录点附近最高只有 0.72，阈值 0.90 留了余量。
 
+### 追加修复（12:40–12:45 真机）：淘宝快照预览被离屏节点压成一条细线
+
+- 现象：用户 12:36 新抓的淘宝快照（310 节点）打开后截图只显示 130px 高的一条细线。
+- 根因：淘宝首页用 ViewPager 预布局相邻页（推荐 / 飞猪 / 穿搭…），无障碍树里混着大量离屏节点：
+  `l` 到 -1200、`r` 到 21664。`ScreenshotOverlayView.setContent` 旧逻辑
+  `srcW = maxOf(meta.screenW, nodeMaxR)` → 1200×2608 被算成 21664×2608，
+  `onMeasure` 按比例算出高度 1080×2608/21664 = 130px → 整张图被压扁。
+- 修复：`core/SnapshotViewport.sourceSize/onScreen`（纯函数 + 5 条单测）；
+  快照详情页用 `inJustDecodeBounds` 取截图真实像素传给 `setContent`，画布尺寸只认截图；
+  节点框 `withClip(图像显示区域)` 裁剪（图外的幽灵绿框一并消失）；「全部节点」列表过滤掉完全离屏的节点。
+- 真机验证：70e1e783 装 0.18.12 后打开 12:36 快照，预览 1080×1277 正常显示整屏（飞猪消费券弹窗 + 底部白色 X），
+  图外无幽灵框。
+
 ### 验证
 
-- 单测 279 → **296 条 0 失败**（PixelMatcherTest 13 条：亮度换算 / 签名 / 编解码 / 平移搜索 / 图案不在低于阈值 /
-  亮度偏移容差 / 越界与坏模板返回 null；RuleStoreMatchTest 新增 4 条：淘宝像素规则不在别的 App 生效 / 阶段过滤 /
-  页面过滤 / 缺字段不算）
-- `lintRelease`「No issues found」；APK **3,211,620 B**（`dist\daxiaojie-0.18.12-release.apk`）
-- 装机与真机验证：构建时设备已断开（`adb devices` 为空），待设备连上后装机，用淘宝弹窗快照长按 X 建规则实测
+- 单测 279 → **301 条 0 失败**（PixelMatcherTest 13 + SnapshotViewportTest 5 + RuleStoreMatchTest 像素作用域 4）；
+  `lintRelease`「No issues found」；APK **3,212,428 B**（`dist\daxiaojie-0.18.12-release.apk`）
+- 已装机 0.18.12 / 184（70e1e783，Android 17），快捷预览修复已真机确认
+- 像素规则真机命中待淘宝弹窗再现（长按快照上的 X 建规则后等弹窗出现）
 
 ## 0.18.11 - 2026-12-16 · 京东开屏广告浮层「跳过」被主界面闸拒 → 贴角例外
 

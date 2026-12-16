@@ -327,7 +327,7 @@
     | 0.18.8 | P2-22 轻量：`activeScan` 在事件扫描后 120ms 内跳过（`ACTIVE_SCAN_GAP_MS`）；`NodeFacts.children` 缓存子节点列表，`NodeScanner` BFS/兄弟枚举复用（单次扫描内第二次遍历不再重复 getChild） | 用户问 P2-22 重构收益；单次扫描共享快照的低风险等价实现 |
     | 0.18.9 | 规则作用域闭环：`SnapshotStore.Meta.splash` + `SkipAppRule.splashOnly`（开屏/页内/旧规则三态）+ `RuleStore.phaseMatches`，`nodeRulesAsScannerRules`/`pathRules` 按阶段过滤，`scanAndAct` 把 splash 纳入 userScannerKey | 用户三条不变量：开屏规则不碰页内、页内规则不碰开屏、规则只对采集 App 生效 |
     | 0.18.11 | 主界面闸贴角例外：`NodeGates.cornerSkipButton`（贴右 ≤2% 屏宽 + 顶边 ≤6% 屏高 + 宽 ≤40% + 高 ≤16%），主/同包其它窗口两处 `inAppPage` 分支均放行贴角跳过钮，日志 `splash-text-corner` | 京东开屏广告是 MainFrameActivity 里的全屏浮层（首页 RecyclerView 同树 114 节点）→ 被 `splash-text-in-app` 拒掉，连续几次都没跳过；快照实测「跳过」desc，bounds (937,0) 263×285 |
-    | 0.18.12 | 像素规则 `kind=pixel`（`core/PixelMatcher`）：模板=半边长 3% 屏宽的方块→12×12 亮度签名（Base64），在记录点 ±10%W/±8%H 内 2px 步长积分图搜索，单格容差 36、命中格占比 ≥0.90；`RuleStore.pixelRuleBelongs`（app 精确相等 + 阶段 + kind + 字段齐全）；快照详情页长按取点建规则；引擎 no-hit 时截图比对→命中过 gate→dispatchGesture，1s 后二次截图核验 | 淘宝「超级吃货卡」弹窗由 Surface/WebView 自绘：uiautomator dump 126 节点全是首页，弹窗文字与 X 零命中，添加规则选不中 X；用户要求像素通道只对指定 App 生效 |
+    | 0.18.12 | 像素规则 `kind=pixel`（`core/PixelMatcher`）：模板=半边长 3% 屏宽的方块→12×12 亮度签名（Base64），在记录点 ±10%W/±8%H 内 2px 步长积分图搜索，单格容差 36、命中格占比 ≥0.90；`RuleStore.pixelRuleBelongs`（app 精确相等 + 阶段 + kind + 字段齐全）；快照详情页长按取点建规则；引擎 no-hit 时截图比对→命中过 gate→dispatchGesture，1s 后二次截图核验；快照预览画布只认截图尺寸（`SnapshotViewport`：淘宝 ViewPager 离屏节点 r 到 21664，旧 `max(meta.screenW, nodeMaxR)` 把预览压成 130px 细线），节点框按图像区域裁剪、列表隐藏离屏节点 | 淘宝「超级吃货卡」弹窗由 Surface/WebView 自绘：uiautomator dump 126 节点全是首页，弹窗文字与 X 零命中，添加规则选不中 X；用户要求像素通道只对指定 App 生效；12:36 新抓快照（310 节点）预览变细线实测 |
 
     **危险词一票否决对开屏同样生效（0.18.4 后实测）**：迅雷 25.3.50.336 冷启动出现过一次
     旺脉 SDK 开屏广告（`com.wangmai.appsdkdex.WMPortraitActivity`，拼多多「2026开年抽好运」）：

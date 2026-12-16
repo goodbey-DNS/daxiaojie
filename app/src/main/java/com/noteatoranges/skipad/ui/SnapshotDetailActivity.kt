@@ -17,6 +17,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import com.noteatoranges.skipad.R
 import com.noteatoranges.skipad.core.PixelMatcher
+import com.noteatoranges.skipad.core.SnapshotViewport
 import com.noteatoranges.skipad.db.RuleStore
 import com.noteatoranges.skipad.db.SkipAppRule
 import com.noteatoranges.skipad.db.SnapshotStore
@@ -74,11 +75,25 @@ class SnapshotDetailActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.detail_title).text = AppLabels.get(this, meta.pkg).label
 
         val screen = SnapshotStore.loadScreen(dir)
-        val bmp = screen?.let { BitmapFactory.decodeFile(it.absolutePath, BitmapFactory.Options().apply { inSampleSize = 2 }) }
+        // 0.18.12：画布尺寸以截图的真实像素为准（inJustDecodeBounds 读全尺寸）。
+        // 不能拿节点最大边界去撑：淘宝首页 ViewPager 把相邻页放进无障碍树，
+        // 离屏节点 r 能到 21664 → 预览图被压成一条细线（真机实测）
+        var fullW = meta.screenW
+        var fullH = meta.screenH
+        val bmp = screen?.let { f ->
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(f.absolutePath, bounds)
+            if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                fullW = bounds.outWidth
+                fullH = bounds.outHeight
+            }
+            BitmapFactory.decodeFile(
+                f.absolutePath,
+                BitmapFactory.Options().apply { inSampleSize = 2 },
+            )
+        }
         nodes = SnapshotStore.loadNodes(dir)
-        // 缩放基准用抓取时的屏幕像素（meta），不能用解码位图尺寸：
-        // 位图按 inSampleSize=2 解码，只有一半大，拿它算会让控件框整体偏 2 倍
-        overlay.setContent(bmp, nodes, meta.screenW, meta.screenH)
+        overlay.setContent(bmp, nodes, fullW, fullH)
         overlay.onNodeTapped = { node -> selectNode(node) }
         // 0.18.12：长按截图任意位置建像素规则（自绘弹窗的 X 不在节点树里，只能按像素找）
         overlay.onLongTapped = { x, y -> onLongPressPixel(x, y) }
@@ -178,7 +193,12 @@ class SnapshotDetailActivity : AppCompatActivity() {
             return listOf("跳过", "跳過", "skip", "关闭", "關閉", "close", "×", "✕")
                 .any { t.contains(it) }
         }
-        val sorted = nodes.sortedWith(
+        // 离屏节点（ViewPager 相邻页）不进列表：淘宝首页 310 个节点里大半在屏幕外，
+        // 列表被「幽灵节点」占满，真正能点的反而被埋到下面
+        val visible = nodes.filter {
+            SnapshotViewport.onScreen(it.l, it.t, it.r, it.b, overlay.contentW, overlay.contentH)
+        }
+        val sorted = visible.sortedWith(
             compareByDescending<SnapshotStore.Node> { looksLikeSkip(it) }
                 .thenByDescending { it.clickable }
                 .thenBy { it.w * it.h }

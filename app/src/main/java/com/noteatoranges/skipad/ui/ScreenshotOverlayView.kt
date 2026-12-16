@@ -9,6 +9,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.View
+import androidx.core.graphics.withClip
 import com.noteatoranges.skipad.db.SnapshotStore
 
 /**
@@ -87,13 +88,17 @@ class ScreenshotOverlayView @JvmOverloads constructor(
         srcHeight: Int = 0,
     ) {
         this.bmp = bitmap
-        // 节点坐标就是屏幕像素，取它与 meta 的较大值：旧快照的 meta 里 screenH 记的是
-        // 「应用可用高度」（1220x2453，不含导航栏），比真实截图（1220x2712）矮，
-        // 单独用它会把框越往下压得越偏。
+        // 画布尺寸以截图为准；节点坐标不把画布撑大（0.18.12 修复：淘宝首页 ViewPager
+        // 的离屏节点 r 能到 21664，旧代码 maxOf(meta.screenW, nodeMaxR) 会把
+        // 1200×2608 算成 21664×2608，整张图被压成 130px 高的一条细线）。
+        // 超界节点不丢弃：点选仍按原坐标判覆盖，画框时超出部分由画布裁掉。
         val nodeMaxR = nodes.maxOfOrNull { it.r } ?: 0
         val nodeMaxB = nodes.maxOfOrNull { it.b } ?: 0
-        this.srcW = maxOf(srcWidth, nodeMaxR).takeIf { it > 0 } ?: bitmap?.width ?: 0
-        this.srcH = maxOf(srcHeight, nodeMaxB).takeIf { it > 0 } ?: bitmap?.height ?: 0
+        val shotW = if (srcWidth > 0) srcWidth else (bitmap?.width ?: 0)
+        val shotH = if (srcHeight > 0) srcHeight else (bitmap?.height ?: 0)
+        val (w, h) = com.noteatoranges.skipad.core.SnapshotViewport.sourceSize(shotW, shotH, nodeMaxR, nodeMaxB)
+        this.srcW = w
+        this.srcH = h
         this.nodes = nodes
         selected = null
         // 换一份快照时清掉上一次的长按十字标记，否则新图上会留一个旧落点
@@ -146,33 +151,37 @@ class ScreenshotOverlayView @JvmOverloads constructor(
         rf.set(drawLeft, drawTop, drawLeft + sw * s, drawTop + sh * s)
         canvas.drawBitmap(b, null, rf, viewPaint)
 
-        for (n in nodes) {
-            // 只画可点击节点与当前选中：淘宝这类页面节点上百个，全画出来就是一层黑网格，
-            // 页面内容全被盖住，反而没法判断该点哪个。
-            // 点选逻辑不受影响——点在空白处仍会选中「包含该点且面积最小」的节点
-            if (!n.clickable && n != selected) continue
-            rf.set(
-                drawLeft + n.l * s, drawTop + n.t * s,
-                drawLeft + n.r * s, drawTop + n.b * s,
-            )
-            canvas.drawRect(rf, if (n.clickable) clickStroke else strokePaint)
-        }
-        selected?.let {
-            rf.set(
-                drawLeft + it.l * s, drawTop + it.t * s,
-                drawLeft + it.r * s, drawTop + it.b * s,
-            )
-            canvas.drawRect(rf, selFill)
-            canvas.drawRect(rf, selStroke)
-        }
-        // 长按取点标记：十字星，让用户确认落点
-        if (pickX >= 0f) {
-            val px = drawLeft + pickX * s
-            val py = drawTop + pickY * s
-            val arm = 12f * resources.displayMetrics.density
-            canvas.drawCircle(px, py, 9f * resources.displayMetrics.density, selStroke)
-            canvas.drawLine(px - arm, py, px + arm, py, selStroke)
-            canvas.drawLine(px, py - arm, px, py + arm, selStroke)
+        // 节点框裁剪在图像显示区域内：ViewPager 相邻页的离屏节点（l 为负、r 超出屏宽）
+        // 缩放后仍会落在视图左侧/右侧，不裁的话图片外面会多出一排幽灵绿框（0.18.12 真机）
+        canvas.withClip(rf) {
+            for (n in nodes) {
+                // 只画可点击节点与当前选中：淘宝这类页面节点上百个，全画出来就是一层黑网格，
+                // 页面内容全被盖住，反而没法判断该点哪个。
+                // 点选逻辑不受影响——点在空白处仍会选中「包含该点且面积最小」的节点
+                if (!n.clickable && n != selected) continue
+                rf.set(
+                    drawLeft + n.l * s, drawTop + n.t * s,
+                    drawLeft + n.r * s, drawTop + n.b * s,
+                )
+                drawRect(rf, if (n.clickable) clickStroke else strokePaint)
+            }
+            selected?.let {
+                rf.set(
+                    drawLeft + it.l * s, drawTop + it.t * s,
+                    drawLeft + it.r * s, drawTop + it.b * s,
+                )
+                drawRect(rf, selFill)
+                drawRect(rf, selStroke)
+            }
+            // 长按取点标记：十字星，让用户确认落点
+            if (pickX >= 0f) {
+                val px = drawLeft + pickX * s
+                val py = drawTop + pickY * s
+                val arm = 12f * resources.displayMetrics.density
+                drawCircle(px, py, 9f * resources.displayMetrics.density, selStroke)
+                drawLine(px - arm, py, px + arm, py, selStroke)
+                drawLine(px, py - arm, px, py + arm, selStroke)
+            }
         }
     }
 
