@@ -521,14 +521,27 @@ object RuleStore {
     fun ruleBelongsToApp(rule: SkipAppRule, app: String, activity: String?): Boolean =
         rule.enabled && rule.app == app && activityMatches(rule.activity, activity)
 
+    /**
+     * 规则作用域总闸（0.18.16，用户硬要求：开屏↔页内绝不相互影响、采集规则只对采集 App 有效）。
+     *
+     * 一条规则能否在当前上下文执行，必须同时满足：
+     * 1. 启用（[ruleBelongsToApp] 内含）；
+     * 2. `rule.app == 当前前台 App`，精确相等，不做前缀/模糊匹配；
+     * 3. 页面匹配（规则绑了页面时只认那一页）；
+     * 4. `rule.splashOnly == 当前阶段`（开屏规则不进页内、页内规则不进开屏；旧规则 null 归页内）。
+     *
+     * node / path / pixel 三种规则的查询全部先过这一道闸，避免某条查询漏掉某一项。
+     */
+    fun ruleScopeAllows(rule: SkipAppRule, app: String, activity: String?, splash: Boolean): Boolean =
+        ruleBelongsToApp(rule, app, activity) && phaseMatches(rule.splashOnly, splash)
+
     /** 节点类规则转内置扫描规则（引擎复用 NodeScanner），已按包名、页面与阶段过滤。
      *  带结构路径的规则由服务单独按路径解析，不交给扫描器
      */
     fun nodeRulesAsScannerRules(context: Context, app: String, activity: String?, splash: Boolean): List<SkipRule> =
         read(context)
             .filter {
-                ruleBelongsToApp(it, app, activity) &&
-                    phaseMatches(it.splashOnly, splash) &&
+                ruleScopeAllows(it, app, activity, splash) &&
                     it.kind == "node" &&
                     it.nodePath.isNullOrBlank()
             }
@@ -583,8 +596,7 @@ object RuleStore {
      * 纯函数，JVM 单测直接钉「淘宝的像素规则不会在别的 App 生效」。
      */
     fun pixelRuleBelongs(rule: SkipAppRule, app: String, activity: String?, splash: Boolean): Boolean =
-        ruleBelongsToApp(rule, app, activity) &&
-            phaseMatches(rule.splashOnly, splash) &&
+        ruleScopeAllows(rule, app, activity, splash) &&
             rule.kind == KIND_PIXEL &&
             !rule.patch.isNullOrBlank() &&
             rule.xRatio != null && rule.yRatio != null
@@ -596,8 +608,7 @@ object RuleStore {
     /** 带结构路径的节点规则：服务按「窗口根 → 子索引」直接定位，不靠文字/ID */
     fun pathRules(context: Context, app: String, activity: String?, splash: Boolean): List<SkipAppRule> =
         read(context).filter {
-            ruleBelongsToApp(it, app, activity) &&
-                phaseMatches(it.splashOnly, splash) &&
+            ruleScopeAllows(it, app, activity, splash) &&
                 it.kind == "node" &&
                 !it.nodePath.isNullOrBlank()
         }

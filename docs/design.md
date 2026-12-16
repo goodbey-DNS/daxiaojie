@@ -337,6 +337,8 @@
     | 0.18.11 | 主界面闸贴角例外：`NodeGates.cornerSkipButton`（贴右 ≤2% 屏宽 + 顶边 ≤6% 屏高 + 宽 ≤40% + 高 ≤16%），主/同包其它窗口两处 `inAppPage` 分支均放行贴角跳过钮，日志 `splash-text-corner` | 京东开屏广告是 MainFrameActivity 里的全屏浮层（首页 RecyclerView 同树 114 节点）→ 被 `splash-text-in-app` 拒掉，连续几次都没跳过；快照实测「跳过」desc，bounds (937,0) 263×285 |
     | 0.18.12 | 像素规则 `kind=pixel`（`core/PixelMatcher`）：模板=半边长 3% 屏宽的方块→12×12 亮度签名（Base64），在记录点 ±10%W/±8%H 内 2px 步长积分图搜索，单格容差 36、命中格占比 ≥0.90；`RuleStore.pixelRuleBelongs`（app 精确相等 + 阶段 + kind + 字段齐全）；快照详情页长按取点建规则；引擎 no-hit 时截图比对→命中过 gate→dispatchGesture，1s 后二次截图核验；快照预览画布只认截图尺寸（`SnapshotViewport`：淘宝 ViewPager 离屏节点 r 到 21664，旧 `max(meta.screenW, nodeMaxR)` 把预览压成 130px 细线），节点框按图像区域裁剪、列表隐藏离屏节点 | 淘宝「超级吃货卡」弹窗由 Surface/WebView 自绘：uiautomator dump 126 节点全是首页，弹窗文字与 X 零命中，添加规则选不中 X；用户要求像素通道只对指定 App 生效；12:36 新抓快照（310 节点）预览变细线实测 |
 
+    | 0.18.16 | 作用域总闸 `RuleStore.ruleScopeAllows`（启用 + app 精确相等 + activity 匹配 + phaseMatches），node/path/pixel 三种查询统一走它；单测跨 App/跨阶段/相似包名/停用 | 用户强调：开屏与页内规则绝不相互影响；采集规则只对采集 App 有效 |
+    | 0.18.15 | 分层建规则 |
     | 0.18.14 | 删除页内自动通道：移除 `core/PageAdScanner`（findClose/findBannerClose/findUpdateCancel/findSelfDrawnClose 及探针）、引擎 `tryPageAdClose`/`schedulePageAdSweep`/`firePageAd`/`flattenForPageAd`/`probe*Miss`/`prunePageAdGateKeys` 及相关常量字段、`BuiltinRules.PAGE_AD_RULE`、`EnginePrefs.pageAdAutoClose`（`page_ad_auto_close`）、规则页开关与字符串、备份字段 `pageAdAutoClose`、两个测试文件 | 用户：自动通道删除，依赖手动获取快照执行，安全可靠；页内只认快照建的规则 |
     | 0.18.13 | 严格两阶段：`RuleStore.phaseMatches` 改为 `(splashOnly == true) == splash`（旧规则 null 归页内，取消两阶段放行）；开屏内置补 `splash-close-text`（关闭/關閉/close，strictText）与 `splash-close-symbol`（× ✕ ✖ ╳ ✗ ✘，maxTextLength=2，不剥首尾符号）；`isSplashTextRule` 纳入两条新规则、贴角例外只给跳过/倒计时（`cornerExceptionAllowed`）；规则页显示「开屏时生效 / 页内生效」 | 用户要简化逻辑：开屏规则独立屏蔽页内（识别跳过文字与 X + 关键字），页内规则独立屏蔽开屏（依赖手动抓快照） |
 

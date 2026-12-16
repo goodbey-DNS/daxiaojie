@@ -203,6 +203,31 @@ class RuleStoreMatchTest {
     }
 
     @Test
+    fun `作用域总闸 跨App 跨阶段 一律不放行`() {
+        // 0.18.16：node/path/pixel 三种查询共用这一道闸
+        val splashRule = ruleOf("com.taobao.taobao").copy(splashOnly = true)
+        val pageRule = ruleOf("com.taobao.taobao").copy(splashOnly = false)
+        val legacy = ruleOf("com.taobao.taobao") // 没阶段字段的旧规则 → 页内
+        assertTrue(RuleStore.ruleScopeAllows(splashRule, "com.taobao.taobao", "x.Any", true))
+        assertTrue(RuleStore.ruleScopeAllows(pageRule, "com.taobao.taobao", "x.Any", false))
+        // 开屏规则不进页内、页内规则不进开屏
+        assertFalse(RuleStore.ruleScopeAllows(splashRule, "com.taobao.taobao", "x.Any", false))
+        assertFalse(RuleStore.ruleScopeAllows(pageRule, "com.taobao.taobao", "x.Any", true))
+        // 旧规则只在页内
+        assertFalse(RuleStore.ruleScopeAllows(legacy, "com.taobao.taobao", "x.Any", true))
+        assertTrue(RuleStore.ruleScopeAllows(legacy, "com.taobao.taobao", "x.Any", false))
+        // 别的 App 任何阶段都不行（含前缀/后缀相似包名）
+        for (other in listOf("com.jingdong.app.mall", "com.taobao.taobao.lite", "com.taobao")) {
+            assertFalse(RuleStore.ruleScopeAllows(splashRule, other, "x.Any", true))
+            assertFalse(RuleStore.ruleScopeAllows(pageRule, other, "x.Any", false))
+            assertFalse(RuleStore.ruleScopeAllows(legacy, other, "x.Any", false))
+        }
+        // 停用的规则自己在采集 App 也不放行
+        val off = pageRule.copy(enabled = false)
+        assertFalse(RuleStore.ruleScopeAllows(off, "com.taobao.taobao", "x.Any", false))
+    }
+
+    @Test
     fun `页内像素规则在开屏阶段被屏蔽 旧像素规则按页内处理`() {
         val r = pixelRule("com.taobao.taobao", splashOnly = false)
         assertFalse(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", "x.Welcome", true))

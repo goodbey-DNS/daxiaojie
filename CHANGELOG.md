@@ -2,6 +2,29 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.16 - 2026-12-16 · 作用域总闸收口：规则只对采集 App 生效 + 开屏/页内绝不互通
+
+### 需求（用户强调的硬约束）
+
+- 开屏和页内的规则绝对不能相互有影响；采集的规则必须只在采集的那个 App 内有效。
+
+### 改法（`db/RuleStore.kt`）
+
+- 新增 `RuleStore.ruleScopeAllows(rule, app, activity, splash)`：启用 + `rule.app == app`
+  精确相等 + 页面匹配 + `phaseMatches(splashOnly, splash)`，四条件同时成立才放行。
+- `nodeRulesAsScannerRules`（节点规则）、`pathRules`（结构路径规则）、
+  `pixelRuleBelongs`（像素规则）三处过滤统一改走 `ruleScopeAllows`，消除三条查询
+  各自写过滤、漏一项的风险；行为不变（此前三者已分别带 app + 阶段条件）。
+- 规则创建侧复核：`SnapshotDetailActivity.rule()` 与像素规则 `savePixelRule` 都固定
+  `app = meta.pkg`、`splashOnly = meta.splash`（旧快照 meta.splash 为 null → 按页内）。
+- 新增单测「作用域总闸 跨App 跨阶段 一律不放行」：覆盖开屏/页内互斥、旧规则归页内、
+  相似包名（前缀/后缀）不命中、停用规则不命中。
+
+### 验证
+
+- 单测 211 → **212 条 0 失败**；lintRelease「No issues found」；APK 3,191,628 B
+  （`dist\daxiaojie-0.18.16-release.apk`）；设备未连接，未装机。
+
 ## 0.18.15 - 2026-12-16 · 分层建规则：有节点优先节点规则，无节点才像素规则
 
 ### 需求
