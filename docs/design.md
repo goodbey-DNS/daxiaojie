@@ -300,7 +300,11 @@
     `WRITE_SECURE_SETTINGS` 才复现得出来；（b）`pm disable` 对发布版应用报
     `Shell cannot change component state`，停不掉这个 Job。
 
-36. **页内广告弹窗用几何+上下文判定，不并进内置词表（0.17.89）**：
+36. **页内广告弹窗用几何+上下文判定，不并进内置词表（0.17.89）** ——
+    **【已删除，仅作历史记录】`core/PageAdScanner` 整条页内自动几何通道已在 0.18.14 删除**
+    （连同 `findClose`/`findBannerClose`/`findUpdateCancel`/`findSelfDrawnClose` 与探针）；
+    当前版本页内弹窗**只认手动快照建的规则**（节点/路径/像素），无用户规则时不动作。
+    下面与后续演进表（0.17.90–0.18.5）描述的行为在当前版本都不存在，留档只为看懂旧日志与旧版行为：
     App 内的广告弹窗大多没有文字，只有一个 X。把「关闭」加进内置词会误伤一切业务弹窗
     （「设置已保存」「今日推荐」全都叫关闭），所以另起一条通道 `core/PageAdScanner`：
     容器 ≥ 22% 屏 + 角部小 X（2.5%~16% 短边）+ 容器内有广告迹象（广告词 / SDK 前缀 /
@@ -337,6 +341,7 @@
     | 0.18.11 | 主界面闸贴角例外：`NodeGates.cornerSkipButton`（贴右 ≤2% 屏宽 + 顶边 ≤6% 屏高 + 宽 ≤40% + 高 ≤16%），主/同包其它窗口两处 `inAppPage` 分支均放行贴角跳过钮，日志 `splash-text-corner` | 京东开屏广告是 MainFrameActivity 里的全屏浮层（首页 RecyclerView 同树 114 节点）→ 被 `splash-text-in-app` 拒掉，连续几次都没跳过；快照实测「跳过」desc，bounds (937,0) 263×285 |
     | 0.18.12 | 像素规则 `kind=pixel`（`core/PixelMatcher`）：模板=半边长 3% 屏宽的方块→12×12 亮度签名（Base64），在记录点 ±10%W/±8%H 内 2px 步长积分图搜索，单格容差 36、命中格占比 ≥0.90；`RuleStore.pixelRuleBelongs`（app 精确相等 + 阶段 + kind + 字段齐全）；快照详情页长按取点建规则；引擎 no-hit 时截图比对→命中过 gate→dispatchGesture，1s 后二次截图核验；快照预览画布只认截图尺寸（`SnapshotViewport`：淘宝 ViewPager 离屏节点 r 到 21664，旧 `max(meta.screenW, nodeMaxR)` 把预览压成 130px 细线），节点框按图像区域裁剪、列表隐藏离屏节点 | 淘宝「超级吃货卡」弹窗由 Surface/WebView 自绘：uiautomator dump 126 节点全是首页，弹窗文字与 X 零命中，添加规则选不中 X；用户要求像素通道只对指定 App 生效；12:36 新抓快照（310 节点）预览变细线实测 |
 
+    | 0.18.19 | 工程重构（不改判据）：快照采集子系统（广播 / 通知 / 候选窗口 / 控件树拍平 / 截图+限流重试 / 落盘）从服务拆到 `capture/SnapshotCapture.kt`，服务 3235→2754 行（扫描/点击/核验仍在服务，后续可再拆）；探针回归固化 `tools/regression/probe-regression.ps1`（期望矩阵 + PASS/FAIL）；design.md 第 36 条标注 PageAdScanner 自 0.18.14 已删除；EngineTrace 落盘环形日志 + 导出 0.17.29 已有，核对入档 | 3000 行服务类改一处要通读全文；探针矩阵只在一次性脚本里；文档还留着看似有效的老通道描述 |
     | 0.18.18 | 像素规则第二梯队：多模板（`SkipAppRule.altTemplates` + `RuleStore.pixelSlots`/`appendPixelTemplate`，一条规则最多 3 个模板、任一过阈值即命中、阈值仍 0.90；快照建规则时同 App 已有像素规则弹「追加为模板 / 另建一条」）；核验时序 `core/PixelVerify`（点击后 1s 拍第一张，still 再隔 0.8s 复核一次，核验截图频控用 CaptureRetry 补拍一次，日志 `pixel-verify still`/`still-final`/`ok`/`inconclusive`）；`core/PixelTuning` + 规则页「像素规则高级设置」行（搜索 ±X/±Y、阈值 0.85–1.00 可调，默认 ±10%/±8%/0.90） | 多模板：同一 X 不同形态/位置不用建多条规则（共用冷却与次数上限）；核验时序：关闭动画慢时单次核验会误记 still；高级设置：默认保守，只给折腾的人留口子 |
     | 0.18.17 | 规则健康与引导四件：`core/RuleHealth`（7 天起显示记账行、满 30 天警示色 + 「长期未命中，App 可能改版了，可重抓快照」）抽纯函数并在组头加「N 条长期未命中」徽标；`core/CaptureRetry` 截图限流（errorCode=3）自动 700ms 重试一次 + 最终失败专属提示；`RuleStore.legacyPhaseRules` + 规则页一次性迁移对话框（列出 splashOnly==null 的旧 node/pixel 规则，提示重抓开屏快照）；规则页空态改三步建规则引导 | 旁观者视角补短板：规则死了没人知道、旧规则 0.18.13 静默失效、自动通道删除后新用户不知从哪下手、截图频控静默失败 |
     | 0.18.16 | 作用域总闸 `RuleStore.ruleScopeAllows`（启用 + app 精确相等 + activity 匹配 + phaseMatches），node/path/pixel 三种查询统一走它；单测跨 App/跨阶段/相似包名/停用 | 用户强调：开屏与页内规则绝不相互影响；采集规则只对采集 App 有效 |

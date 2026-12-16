@@ -2,6 +2,50 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.19 - 2026-12-16 · 第三梯队：服务拆分（采集子系统）/ 探针回归脚本进仓库 / 日志落盘核对 / 文档清尾
+
+### 需求
+
+- 用户「第三梯队 执行」：⑧ `SkipAccessibilityService` 拆分（纯重构、行为不变）；⑨ 探针套件脚本化进测试；
+  ⑩ 引擎日志环形缓冲落盘 + 诊断页导出（核对补缺）；⑪ design.md 里 PageAdScanner 历史段落标注「已删除」。
+
+### 改法
+
+- **服务拆分（拆出快照采集子系统）**：新 `capture/SnapshotCapture.kt`（538 行，`class SnapshotCapture(private val svc: SkipAccessibilityService)`）：
+  收走原 `snapshotAction`（随机 action）/`snapshotReceiver`/`snapshotRegistered`、`postWorkNotification()`→`postNotification()`、
+  `takeSnapshot()`、`captureCandidates()`、`dumpSnapFailure()`、`captureScreenshotOnly()`、`captureNow()`/`captureNowUnsafe()`、
+  `retryShotIfRateLimited()`、`shotFailText()`、`TakeScreenshotCallback`；
+  对外入口：`register()`（onServiceConnected）、`postNotification()`（onServiceConnected）、`unregister()`（onDestroy）、
+  `takeSnapshot()`（悬浮钮广播 / 开屏自动抓取）、`action`（bubbleClicked 发广播用）。
+  `SkipAccessibilityService.kt` 3235 → 2754 行；为让兄弟包能用，`lastFgPkg`、`lastActivityClass`、`mainHandler`、`mainExecutor`、
+  `isSplashNow()`、`traceD/I/W()`、`bubbleToast()`、`realScreenPx()` 由 private 改 internal（无第二份状态，行为不变）；
+  顺手清掉 8 个搬迁后不再使用的 import。扫描 / 点击 / 核验 / 像素仍在服务里，后续可继续拆。
+- **探针回归脚本进仓库**：新 `tools/regression/probe-regression.ps1`（前身 `.temp\x1816probe.ps1`）：
+  `-Mode splash|page|all`、`-Scenes`、`-Serial`、`-ProbePkg`；内置期望矩阵（splash：S1/S2/S3/S4/S6/C1/C2/D1/D3/D4/P7/J1=CLICKED，
+  S5/D2/N3=STAY；page：D1–D4/P1/P3/P5/P7/SD1/U1/B1/N1/N2/N3 全 STAY）；逐场景 force-stop 探针 → 起场景 → 7s 后看焦点
+  → 打印 `[PASS]/[FAIL]` 并汇总 `pass/fail/other`，有 FAIL 退出码 1。脚本注释写明「装包/服务重连后 20 秒预热窗内不发热窗口，会误报 STAY」。
+- **日志落盘（核对，无代码改动）**：`core/EngineTrace` 0.17.29 起已是落盘环形日志（`files/engine/` 3×300 行滚动 + `decision.log` 240 行 +
+  `connect.log` 60 行，`exportText()`），`MaintenanceActivity` 有「导出日志」；本轮核对后写进交接文档，不重复造。
+- **文档清尾**：`docs/design.md` 第 36 条（PageAdScanner 几何通道）标题加粗注明「【已删除，仅作历史记录】`core/PageAdScanner`
+  已在 0.18.14 整体删除；当前页内只认手动快照规则，下面与 0.17.90–0.18.5 演进表描述的行为在当前版本不存在」。
+- 版本 0.18.19 / versionCode 191。
+
+### 验证
+
+- 单测 **234 条 0 失败**（无新增单测：本轮是搬家 + 脚本 + 文档）；`lintRelease` No issues found；APK **3,208,792 B**
+  （`dist\daxiaojie-0.18.19-release.apk`；0.18.18 包已入回收站）。
+- 真机 `ac250e7d`（0.18.19/191 覆盖安装）：
+  - 探针脚本实跑：`probe-regression.ps1 -Mode splash -Scenes S1,S5,D1,P7` → S1 STAY（装包后 20 秒预热窗内，日志无 hot-open、wsc fresh=false），
+    S5/D1/P7 PASS；预热后重跑 `S1,D1` → 两场景 CLICKED，脚本汇总 `pass=2 fail=0`。
+  - 采集子系统（拆分后）真机闭环：规则页「选择 APP」选 SplashProbe 布置自动抓取 → HOME → 冷启动探针 S5（必不命中场景）→
+    logcat：`auto-capture com.test.splashprobe` → `capture attempt=0 candidates=1 pkg=com.test.splashprobe` →
+    `capture nodes=3 pkg=com.test.splashprobe windows=1` → `snapshot saved … nodes=3 1220x2712` ✓。
+
+### 踩坑
+
+- 覆盖安装后引擎约 20 秒预热窗（`SERVICE_WARMUP_MS`）里 `freshSwitch=false`，不热窗口：这期间跑探针第一个场景会误报 STAY，不是回归。
+- 探针脚本自己 `svc power stayon false` 收尾，下一次跑先 `KEYCODE_WAKEUP`。
+
 ## 0.18.18 - 2026-12-16 · 第二梯队：像素规则多模板 / 核验时序复核 / 搜索窗与阈值高级设置
 
 ### 需求
