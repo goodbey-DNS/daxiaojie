@@ -84,6 +84,10 @@
     <string name="legacy_phase_title">有 %1$d 条旧规则现在只在页内生效</string>
     <string name="legacy_phase_body">这些规则建于 0.18.9 之前，没记录当时是在开屏还是页内抓的，现在统一按「页内生效」处理。\n\n%1$s\n\n页内弹窗的规则不受影响；如果其中有为开屏广告建的规则，请重新抓一张开屏快照再建一次。</string>
     <string name="legacy_phase_ok">知道了</string>
+    <!-- 像素规则高级设置（0.18.18，默认保守 ±10%/±8%、阈值 90%） -->
+    <string name="pixel_tuning_title">像素规则高级设置</string>
+    <string name="pixel_tuning_summary">像素规则高级设置：搜索 ±%1$s%% 宽 / ±%2$s%% 高 · 阈值 %3$s%%</string>
+    <string name="pixel_tuning_summary_default">像素规则高级设置：搜索 ±%1$s%% 宽 / ±%2$s%% 高 · 阈值 %3$s%%（默认）</string>
 
     <string name="section_ka_settings">服务保活</string>
 

@@ -240,6 +240,37 @@ class RuleStoreMatchTest {
     }
 
     @Test
+    fun `像素规则模板列表 主模板在前 附加模板截到 2 个`() {
+        val base = pixelRule("com.taobao.taobao").copy(patch = "P0")
+        // 没附加模板：只有主模板
+        org.junit.Assert.assertEquals(listOf("P0"), RuleStore.pixelSlots(base).map { it.patch })
+        // 追加 4 个：最多保留 主 + 2 个
+        val withAlts = base.copy(
+            altTemplates = listOf(
+                PixelTemplate(0.5f, 0.78f, "P1", 0.03f),
+                PixelTemplate(0.5f, 0.78f, "P2", 0.03f),
+                PixelTemplate(0.5f, 0.78f, "P3", 0.03f),
+                PixelTemplate(0.5f, 0.78f, "P4", 0.03f),
+            ),
+        )
+        val slots = RuleStore.pixelSlots(withAlts)
+        org.junit.Assert.assertEquals(listOf("P0", "P1", "P2"), slots.map { it.patch })
+        org.junit.Assert.assertEquals(RuleStore.MAX_PIXEL_TEMPLATES, slots.size)
+        // 空签名的附加模板被跳过
+        val hole = base.copy(
+            altTemplates = listOf(
+                PixelTemplate(0.5f, 0.78f, " ", 0.03f),
+                PixelTemplate(0.5f, 0.78f, "P2", 0.03f),
+            ),
+        )
+        org.junit.Assert.assertEquals(listOf("P0", "P2"), RuleStore.pixelSlots(hole).map { it.patch })
+        // 不是像素规则 / 主模板缺字段 → 空
+        org.junit.Assert.assertTrue(RuleStore.pixelSlots(base.copy(kind = "node")).isEmpty())
+        org.junit.Assert.assertTrue(RuleStore.pixelSlots(base.copy(patch = null)).isEmpty())
+        org.junit.Assert.assertTrue(RuleStore.pixelSlots(base.copy(xRatio = null)).isEmpty())
+    }
+
+    @Test
     fun `页内像素规则在开屏阶段被屏蔽 旧像素规则按页内处理`() {
         val r = pixelRule("com.taobao.taobao", splashOnly = false)
         assertFalse(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", "x.Welcome", true))

@@ -2,6 +2,60 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.18 - 2026-12-16 · 第二梯队：像素规则多模板 / 核验时序复核 / 搜索窗与阈值高级设置
+
+### 需求
+
+- 用户选定「继续第二梯队」：① 一条像素规则可挂 2–3 个模板（阈值保持 0.90）；
+  ② pixel-verify 时序复核；③ 搜索窗 / 阈值高级可调（默认保守）。
+
+### 改法
+
+- **多模板**（`db/RuleStore.kt` / `SkipAccessibilityService.kt` / `ui/SnapshotDetailActivity.kt`）：
+  - 新增 `data class PixelTemplate(xRatio, yRatio, patch, patchRatio)`；`SkipAppRule.altTemplates: List<PixelTemplate> = emptyList()`，
+    JSON 字段 `altTemplates`（`parseAlts` 单条坏条目丢弃、最多 2 个；`write` 同样截断）；
+    `RuleStore.MAX_PIXEL_TEMPLATES = 3`。
+  - 纯函数 `RuleStore.pixelSlots(rule)`：主模板在前 + 附加模板，最多 3 个；主模板缺字段 / 非像素规则 → 空。
+  - `RuleStore.appendPixelTemplate(context, ruleId, tpl)`：只对已有像素规则生效；模板已满 / 同图案同位置重复 → false。
+  - `handlePixelShot`：每条规则按 `pixelSlots` 逐个模板比对，任一模板 ≥ 阈值即命中；`pixel-hit` 日志第 2 个起带 `tpl=N`，
+    命中记账证据带「模板 N」；miss 日志 `best=… tpl=0/<slots>`。
+  - `SnapshotDetailActivity.savePixelRule`：同 App 同阶段已有未满 3 模板的像素规则时弹「追加到已有的像素规则？」
+    （追加为模板 / 另建一条 / 取消）；原建规则逻辑抽成 `createPixelRule`。规则页像素规则行显示「共 N 个模板」。
+- **核验时序**（新 `core/PixelVerify.kt`）：
+  - `FIRST_DELAY_MS=1000`、`RETRY_DELAY_MS=800`、`MAX_ATTEMPTS=2`、`SHOT_RETRY_DELAY_MS=700`；
+    `nextDelayMs(attempt, still)`：图案还在（still）且还有次数 → 再隔 0.8s 核验一次，否则结束。
+  - 服务层 `schedulePixelVerify` 拆成 `schedulePixelVerify` + `runPixelVerify`；核验的是命中的那个模板（`slot` 下标），
+    不是主模板；核验截图撞频控用 `CaptureRetry.shouldRetry` 补拍一次；日志 `pixel-verify still`（带 retry）/
+    `pixel-verify still-final` / `pixel-verify ok … tries=N` / `pixel-verify inconclusive`。只落痕、不重试点。
+- **高级设置**（新 `core/PixelTuning.kt` + `EnginePrefs.pixelTuning/setPixelTuning`）：
+  - 默认值直接引用 `PixelMatcher` 常量（±10%/±8%、0.90）；区间：搜索 X 0.04–0.18、Y 0.04–0.14、阈值 0.85–1.00；
+    `clamp` 夹回，NaN / ≤0 回默认。
+  - `handlePixelShot` 与核验都读 `EnginePrefs.pixelTuning`；规则页新增可点行「像素规则高级设置：搜索 ±X% 宽 / ±Y% 高 · 阈值 Z%」，
+    对话框可改三项 / 恢复默认，超范围夹回并提示。
+- 版本 0.18.18 / versionCode 190。
+
+### 新增单测（225 → 234 条）
+
+- `core/PixelTuningTest`（4）：默认值来源、阈值/搜索窗夹取、区间内保留、脏值回默认。
+- `core/PixelVerifyTest`（4）：still 再核验、最后一次不续、消失即结束、延迟常量。
+- `db/RuleStoreMatchTest` +1：`pixelSlots` 主模板在前 / 截到 3 个 / 空签名跳过 / 非像素规则与缺字段为空。
+
+### 验证
+
+- 单测 **234 条 0 失败**；`lintRelease` No issues found；APK **3,207,700 B**
+  （`dist\daxiaojie-0.18.18-release.apk`；0.18.17 包已入回收站）。
+- 真机 `ac250e7d`（0.18.18/190 覆盖安装）：
+  - 规则页出现「像素规则高级设置：搜索 ±10% 宽 / ±8% 高 · 阈值 90%（默认）」；
+  - 点开对话框，把阈值改 50 → 保存 → 行文案变「阈值 85%」（夹回下限）；再点「恢复默认」→ 回「阈值 90%（默认）」；
+  - 备份注入一条带 2 个附加模板的像素规则恢复 → 规则行显示「屏幕 77%、61% 处的图案 / 共 3 个模板 / 动作：点一下」→
+    再恢复原备份回到 2 条规则；设备 backup 目录已清空（测前为空）。
+- 未在真机验证：多模板命中（tpl=2）与核验二次 still / 频控补拍路径（需页内自绘弹窗快照 + 长按建规则全流程，本轮未重跑；靠单测 + 代码走查）。
+
+### 踩坑
+
+- 对话框按钮位置会随文案行数变（「恢复完成」本次多了「这份备份来自 0.18.17」一行，按钮下移）→ 点击坐标以当次 uiautomator dump 为准。
+- 对话框里有 EditText 时键盘会顶起对话框，点按钮前先 BACK 收键盘。
+
 ## 0.18.17 - 2026-12-16 · 旁观者视角四件：规则健康 / 截图限流重试 / 旧规则迁移提示 / 空态引导
 
 ### 需求

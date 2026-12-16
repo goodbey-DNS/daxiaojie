@@ -2,6 +2,7 @@ package com.noteatoranges.skipad.util
 
 import android.content.Context
 import androidx.core.content.edit
+import com.noteatoranges.skipad.core.PixelTuning
 
 /**
  * 引擎开关。
@@ -143,5 +144,30 @@ object EnginePrefs {
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
             .edit { putStringSet(KEY_PENDING_CAPTURE, s) }
         return true
+    }
+
+    // ———————— 像素规则高级设置（0.18.18，默认保守） ————————
+
+    private const val KEY_PIXEL_SEARCH_X = "pixel_search_x"
+    private const val KEY_PIXEL_SEARCH_Y = "pixel_search_y"
+    private const val KEY_PIXEL_THRESHOLD = "pixel_threshold"
+
+    /** 当前像素规则参数；读出来也过一遍 [PixelTuning.clamp]，存了脏值也不会突破安全区间 */
+    fun pixelTuning(context: Context): PixelTuning.Tuning {
+        val p = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        return PixelTuning.clamp(
+            p.getFloat(KEY_PIXEL_SEARCH_X, PixelTuning.DEFAULT_SEARCH_X),
+            p.getFloat(KEY_PIXEL_SEARCH_Y, PixelTuning.DEFAULT_SEARCH_Y),
+            p.getFloat(KEY_PIXEL_THRESHOLD, PixelTuning.DEFAULT_THRESHOLD),
+        )
+    }
+
+    fun setPixelTuning(context: Context, searchX: Float, searchY: Float, threshold: Float) {
+        val t = PixelTuning.clamp(searchX, searchY, threshold)
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit {
+            putFloat(KEY_PIXEL_SEARCH_X, t.searchX)
+            putFloat(KEY_PIXEL_SEARCH_Y, t.searchY)
+            putFloat(KEY_PIXEL_THRESHOLD, t.threshold)
+        }
     }
 }

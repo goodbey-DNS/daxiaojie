@@ -31,6 +31,8 @@ import com.noteatoranges.skipad.core.NodeGates
 import com.noteatoranges.skipad.core.NodeScanner
 import com.noteatoranges.skipad.core.PendingIdentity
 import com.noteatoranges.skipad.core.PixelMatcher
+import com.noteatoranges.skipad.core.PixelTuning
+import com.noteatoranges.skipad.core.PixelVerify
 import com.noteatoranges.skipad.core.PlainActTracker
 import com.noteatoranges.skipad.core.RetryDecision
 import com.noteatoranges.skipad.core.RetryWindow
@@ -1538,25 +1540,44 @@ class SkipAccessibilityService : AccessibilityService() {
         // 规则在排队到截图回调之间可能被改过（开关 / 删除 / 换页），重新取一次
         val rules = RuleStore.pixelRules(this, pkg, lastActivityClass[pkg].orEmpty(), splash)
         if (rules.isEmpty()) return
+        // 0.18.18：搜索窗与阈值走高级设置（默认仍是 ±10%/±8%、阈值 0.90）
+        val tuning = EnginePrefs.pixelTuning(this)
+        val threshold = tuning.threshold
         for (rule in rules) {
-            val tpl = PixelMatcher.decode(rule.patch) ?: continue
-            val probe = probePixelRule(bitmap, rule, tpl)
+            // 多模板（0.18.18）：主模板在前、附加模板依次比对，任一模板达到阈值即算命中
+            val slots = RuleStore.pixelSlots(rule)
+            var hitProbe: PixelProbe? = null
+            var hitSlot = -1
+            var bestScore = -1f
+            for ((i, slot) in slots.withIndex()) {
+                val tpl = PixelMatcher.decode(slot.patch) ?: continue
+                val p = probePixelAt(bitmap, slot.xRatio, slot.yRatio, slot.patchRatio, tpl, tuning)
+                val s = p?.score ?: -1f
+                if (s > bestScore) bestScore = s
+                if (p != null && s >= threshold) {
+                    hitProbe = p
+                    hitSlot = i
+                    break
+                }
+            }
+            val probe = hitProbe
             val gk = "$pkg|pixel:${rule.id}"
-            if (probe == null || probe.score < PixelMatcher.MATCH_THRESHOLD) {
+            if (probe == null) {
                 ruleGate.resetCounts(gk)
                 if (now - (lastPixelMissAt[pkg] ?: 0L) >= PIXEL_MISS_TRACE_GAP_MS) {
                     lastPixelMissAt[pkg] = now
-                    traceV("pixel-miss $pkg id=${rule.id} best=${probe?.score ?: -1f}")
+                    traceV("pixel-miss $pkg id=${rule.id} best=$bestScore tpl=0/${slots.size}")
                 }
                 continue
             }
             val scoreText = "%.2f".format(probe.score)
+            val tplTag = if (hitSlot > 0) " tpl=${hitSlot + 1}" else ""
             if (!gate(gk, rule.cooldownMs, rule.maxCount, now)) {
-                traceV("pixel-gate $pkg id=${rule.id} score=$scoreText")
+                traceV("pixel-gate $pkg id=${rule.id} score=$scoreText$tplTag")
                 continue
             }
             if (rule.action == SkipRule.ACTION_NONE) {
-                traceD("pixel-match-only $pkg id=${rule.id} score=$scoreText at=(${probe.x},${probe.y})")
+                traceD("pixel-match-only $pkg id=${rule.id} score=$scoreText at=(${probe.x},${probe.y})$tplTag")
                 continue
             }
             val fired = if (rule.action == SkipRule.ACTION_BACK) {
@@ -1571,11 +1592,12 @@ class SkipAccessibilityService : AccessibilityService() {
             commitGate(gk, now)
             lastSkipPkg = pkg
             lastSkipAt = now
-            val evidence = "像素 score=$scoreText @(${probe.x},${probe.y})"
+            val evidence = "像素 score=$scoreText @(${probe.x},${probe.y})" +
+                if (hitSlot > 0) " 模板${hitSlot + 1}" else ""
             RuleStore.noteHit(rule.id, evidence)
             scheduleHitFlush()
             runCatching { StatsStore.logEvent(this, "像素规则已点 $pkg（$evidence）") }
-            traceD("pixel-hit $pkg id=${rule.id} score=$scoreText at=(${probe.x},${probe.y})")
+            traceD("pixel-hit $pkg id=${rule.id} score=$scoreText at=(${probe.x},${probe.y})$tplTag")
             if (splash) {
                 // 开屏阶段命中：和节点规则一样立即关窗、记续窗凭据
                 splashClosedAt[pkg] = now
@@ -1585,7 +1607,7 @@ class SkipAccessibilityService : AccessibilityService() {
                 lastHitAct[pkg] = lastActivityClass[pkg].orEmpty()
                 if (hotPkg == pkg) exitHotWindow(now)
             }
-            schedulePixelVerify(pkg, rule.id)
+            schedulePixelVerify(pkg, rule.id, hitSlot)
             return
         }
     }
@@ -1598,16 +1620,21 @@ class SkipAccessibilityService : AccessibilityService() {
      * 只取搜索窗口那一小块像素（Bitmap.getPixels 带区域参数），不拷整屏 12MB。
      * 返回的是屏幕像素坐标（截图与屏幕同尺寸）。
      */
-    private fun probePixelRule(bitmap: Bitmap, rule: SkipAppRule, tpl: IntArray): PixelProbe? {
+    private fun probePixelAt(
+        bitmap: Bitmap,
+        xr: Float,
+        yr: Float,
+        patchRatio: Float?,
+        tpl: IntArray,
+        tuning: PixelTuning.Tuning,
+    ): PixelProbe? {
         val w = bitmap.width
         val h = bitmap.height
-        val xr = rule.xRatio ?: return null
-        val yr = rule.yRatio ?: return null
-        val half = ((rule.patchRatio ?: PixelMatcher.PATCH_HALF_RATIO) * w).roundToInt().coerceAtLeast(6)
+        val half = ((patchRatio ?: PixelMatcher.PATCH_HALF_RATIO) * w).roundToInt().coerceAtLeast(6)
         val expCx = (xr * w).roundToInt()
         val expCy = (yr * h).roundToInt()
-        val rx = (PixelMatcher.SEARCH_X_RATIO * w).roundToInt()
-        val ry = (PixelMatcher.SEARCH_Y_RATIO * h).roundToInt()
+        val rx = (tuning.searchX * w).roundToInt()
+        val ry = (tuning.searchY * h).roundToInt()
         val pad = 2
         val x0 = (expCx - rx - half - pad).coerceAtLeast(0)
         val y0 = (expCy - ry - half - pad).coerceAtLeast(0)
@@ -1623,57 +1650,90 @@ class SkipAccessibilityService : AccessibilityService() {
         return PixelProbe(hit.score, x0 + hit.cx, y0 + hit.cy)
     }
 
-    /** 点击 1 秒后再截一张图，确认图案真的消失了（只记账，不重试） */
-    private fun schedulePixelVerify(pkg: String, ruleId: String) {
-        mainHandler.postDelayed({
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return@postDelayed
-            if (pixelShotInFlight) return@postDelayed
-            val now = SystemClock.elapsedRealtime()
-            if (foregroundPackage() != pkg) {
-                traceD("pixel-verify ok $pkg id=$ruleId 已切走")
-                return@postDelayed
-            }
-            val act = lastActivityClass[pkg].orEmpty()
-            val rule = RuleStore.pixelRules(this, pkg, act, isSplashNow(pkg, now)).firstOrNull { it.id == ruleId }
-            val tpl = PixelMatcher.decode(rule?.patch)
-            if (rule == null || tpl == null) {
-                traceD("pixel-verify ok $pkg id=$ruleId 目标已消失")
-                return@postDelayed
-            }
-            pixelShotInFlight = true
-            val token = ++pixelShotSeq
-            takeScreenshot(
-                android.view.Display.DEFAULT_DISPLAY,
-                mainExecutor,
-                object : QuietScreenshotCallback() {
-                    override fun onFail(errorCode: Int) {
-                        if (token == pixelShotSeq) pixelShotInFlight = false
-                    }
+    /**
+     * 点击后核验：默认 1s 后拍第一张；图案还在时隔 0.8s 再核验一次（0.18.18，
+     * 页面关闭动画慢时第一张可能是旧帧）。核验只落痕、不重试点。
+     */
+    private fun schedulePixelVerify(pkg: String, ruleId: String, slot: Int, attempt: Int = 0) {
+        mainHandler.postDelayed(
+            { runPixelVerify(pkg, ruleId, slot, attempt, 0) },
+            PixelVerify.delayFor(attempt),
+        )
+    }
 
-                    override fun onShot(bitmap: Bitmap?) {
-                        if (token != pixelShotSeq) {
-                            bitmap?.recycle()
-                            return
-                        }
-                        pixelShotInFlight = false
-                        if (bitmap == null) return
-                        try {
-                            val probe = probePixelRule(bitmap, rule, tpl)
-                            val still = probe != null && probe.score >= PixelMatcher.MATCH_THRESHOLD
-                            if (still) {
-                                traceD("pixel-verify still $pkg id=$ruleId score=${probe!!.score}")
-                            } else {
-                                traceD("pixel-verify ok $pkg id=$ruleId")
-                            }
-                        } catch (t: Throwable) {
-                            traceW("pixel-verify-fail $pkg", t)
-                        } finally {
-                            bitmap.recycle()
-                        }
+    private fun runPixelVerify(pkg: String, ruleId: String, slot: Int, attempt: Int, shotRetry: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        if (pixelShotInFlight) {
+            traceD("pixel-verify skip $pkg id=$ruleId 截图占用中")
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (foregroundPackage() != pkg) {
+            traceD("pixel-verify ok $pkg id=$ruleId 已切走")
+            return
+        }
+        val act = lastActivityClass[pkg].orEmpty()
+        val rule = RuleStore.pixelRules(this, pkg, act, isSplashNow(pkg, now)).firstOrNull { it.id == ruleId }
+        // 核验的是命中的那个模板（多模板下不能拿主模板去核验）
+        val slotT = rule?.let { RuleStore.pixelSlots(it).getOrNull(slot) }
+        val tpl = PixelMatcher.decode(slotT?.patch)
+        if (slotT == null || tpl == null) {
+            traceD("pixel-verify ok $pkg id=$ruleId 目标已消失")
+            return
+        }
+        val tuning = EnginePrefs.pixelTuning(this)
+        pixelShotInFlight = true
+        val token = ++pixelShotSeq
+        takeScreenshot(
+            android.view.Display.DEFAULT_DISPLAY,
+            mainExecutor,
+            object : QuietScreenshotCallback() {
+                override fun onFail(errorCode: Int) {
+                    if (token == pixelShotSeq) pixelShotInFlight = false
+                    // 频控等一会儿补拍一次；其它失败记无法核验（不影响记账）
+                    if (CaptureRetry.shouldRetry(errorCode, shotRetry)) {
+                        mainHandler.postDelayed(
+                            { runPixelVerify(pkg, ruleId, slot, attempt, shotRetry + 1) },
+                            PixelVerify.SHOT_RETRY_DELAY_MS,
+                        )
+                    } else {
+                        traceD("pixel-verify inconclusive $pkg id=$ruleId code=$errorCode")
                     }
-                },
-            )
-        }, PIXEL_VERIFY_DELAY_MS)
+                }
+
+                override fun onShot(bitmap: Bitmap?) {
+                    if (token != pixelShotSeq) {
+                        bitmap?.recycle()
+                        return
+                    }
+                    pixelShotInFlight = false
+                    if (bitmap == null) return
+                    try {
+                        val probe = probePixelAt(
+                            bitmap, slotT.xRatio, slotT.yRatio, slotT.patchRatio, tpl, tuning,
+                        )
+                        if (probe != null && probe.score >= tuning.threshold) {
+                            val next = PixelVerify.nextDelayMs(attempt, true)
+                            if (next != null) {
+                                traceD("pixel-verify still $pkg id=$ruleId score=${probe.score} retry=${attempt + 1}")
+                                mainHandler.postDelayed(
+                                    { runPixelVerify(pkg, ruleId, slot, attempt + 1, 0) },
+                                    next,
+                                )
+                            } else {
+                                traceD("pixel-verify still-final $pkg id=$ruleId score=${probe.score} tries=${attempt + 1}")
+                            }
+                        } else {
+                            traceD("pixel-verify ok $pkg id=$ruleId tries=${attempt + 1}")
+                        }
+                    } catch (t: Throwable) {
+                        traceW("pixel-verify-fail $pkg", t)
+                    } finally {
+                        bitmap.recycle()
+                    }
+                }
+            },
+        )
     }
 
     /** 改系统事件合并窗口；服务未连接或系统拒绝时静默跳过 */
@@ -2988,9 +3048,8 @@ class SkipAccessibilityService : AccessibilityService() {
     const val PIXEL_CHECK_DELAY_MS = 700L
     const val PIXEL_CHECK_GAP_MS = 1200L
     const val PIXEL_BUDGET_WINDOW_MS = 30_000L
-    const val PIXEL_BUDGET_MAX = 8
-    const val PIXEL_VERIFY_DELAY_MS = 1000L
-    const val PIXEL_MISS_TRACE_GAP_MS = 10_000L
+        const val PIXEL_BUDGET_MAX = 8
+        const val PIXEL_MISS_TRACE_GAP_MS = 10_000L
 
         /**
          * 同包续窗的有效期：点击成功后多久之内，还能因为「同包换页」再开一次窗。

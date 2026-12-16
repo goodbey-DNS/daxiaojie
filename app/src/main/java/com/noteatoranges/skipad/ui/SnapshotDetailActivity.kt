@@ -18,6 +18,7 @@ import androidx.appcompat.app.AppCompatActivity
 import com.noteatoranges.skipad.R
 import com.noteatoranges.skipad.core.PixelMatcher
 import com.noteatoranges.skipad.core.SnapshotViewport
+import com.noteatoranges.skipad.db.PixelTemplate
 import com.noteatoranges.skipad.db.RuleStore
 import com.noteatoranges.skipad.db.SkipAppRule
 import com.noteatoranges.skipad.db.SnapshotStore
@@ -408,6 +409,7 @@ class SnapshotDetailActivity : AppCompatActivity() {
             Toast.makeText(this, "截图读不出来", Toast.LENGTH_SHORT).show()
             return
         }
+        val sig: IntArray
         try {
             val bw = bmp.width
             val bh = bmp.height
@@ -425,37 +427,91 @@ class SnapshotDetailActivity : AppCompatActivity() {
             val pixels = IntArray(side * side)
             bmp.getPixels(pixels, 0, side, x0, y0, side, side)
             val lum = PixelMatcher.luminanceOf(pixels)
-            val sig = PixelMatcher.signature(lum, side, side, bhalf, bhalf, bhalf)
-            val built = SkipAppRule(
-                id = UUID.randomUUID().toString(),
-                app = meta.pkg,
-                appLabel = AppLabels.get(this, meta.pkg).label,
-                kind = RuleStore.KIND_PIXEL,
-                xRatio = cx.toFloat() / sw,
-                yRatio = cy.toFloat() / sh,
-                patch = PixelMatcher.encode(sig),
-                patchRatio = half.toFloat() / sw,
-                delayMs = 900L,
-                createdAt = System.currentTimeMillis(),
-                // 像素规则按 App 生效（用户 2026-12-16 明确要求）：不限页面，
-                // 靠「只记记录点附近搜索 + 图案阈值 0.90」把误点面控住；阶段仍沿用快照的 splash
-                activity = null,
-                splashOnly = meta.splash,
-                cooldownMs = 2500L,
-                maxCount = 2,
-            )
-            RuleStore.add(this, built)
-            Log.i(
-                "DaxiaojieEngine",
-                "pixel-rule-gen app=${built.app} id=${built.id} at=($cx,$cy) " +
-                    "ratio=${built.xRatio},${built.yRatio} half=$half activity=${built.activity ?: "-"}",
-            )
-            Toast.makeText(this, R.string.rule_saved, Toast.LENGTH_SHORT).show()
-            getSharedPreferences("rules_ui", MODE_PRIVATE)
-                .edit { putString(RulesActivity.PREF_EXPAND_PKG, meta.pkg) }
+            sig = PixelMatcher.signature(lum, side, side, bhalf, bhalf, bhalf)
         } finally {
             bmp.recycle()
         }
+        val alt = PixelTemplate(
+            cx.toFloat() / sw, cy.toFloat() / sh, PixelMatcher.encode(sig), half.toFloat() / sw,
+        )
+        // 0.18.18 多模板：同 App 同阶段已有一条未满 3 个模板的像素规则 → 问一句「追加还是另建」
+        val cand = findAppendCandidate(alt)
+        if (cand == null) {
+            createPixelRule(cx, cy, half, alt)
+            return
+        }
+        val label = AppLabels.get(this, meta.pkg).label
+        val n = RuleStore.pixelSlots(cand).size + 1
+        AlertDialog.Builder(this)
+            .setTitle("追加到已有的像素规则？")
+            .setMessage(
+                "「$label」已经有一条像素规则（${RuleStore.pixelSlots(cand).size} 个模板）。\n\n" +
+                    "把这次的图案加为它的第 $n 个模板：同一弹窗的另一种样子也能认，" +
+                    "共用这条规则的冷却与次数上限，匹配阈值不变。\n" +
+                    "如果这是另一个弹窗的关闭钮，选「另建一条」。"
+            )
+            .setPositiveButton("追加为模板") { _, _ ->
+                val ok = RuleStore.appendPixelTemplate(this, cand.id, alt)
+                Toast.makeText(
+                    this,
+                    if (ok) "已追加为第 $n 个模板" else "追加失败：规则已满或刚被删除",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                if (ok) {
+                    Log.i(
+                        "DaxiaojieEngine",
+                        "pixel-tpl-add app=${cand.app} id=${cand.id} n=$n at=($cx,$cy) ratio=${alt.xRatio},${alt.yRatio}",
+                    )
+                    getSharedPreferences("rules_ui", MODE_PRIVATE)
+                        .edit { putString(RulesActivity.PREF_EXPAND_PKG, meta.pkg) }
+                }
+            }
+            .setNeutralButton("另建一条") { _, _ -> createPixelRule(cx, cy, half, alt) }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /**
+     * 能追加模板的已有规则（0.18.18）：同 App、同阶段、启用中、不限页面、还没满 3 个模板，
+     * 且不是同一个图案（同一图案重复追加没意义）。
+     */
+    private fun findAppendCandidate(alt: PixelTemplate): SkipAppRule? =
+        RuleStore.all(this).firstOrNull { r ->
+            r.kind == RuleStore.KIND_PIXEL && r.enabled && r.app == meta.pkg &&
+                r.splashOnly == meta.splash && r.activity == null &&
+                RuleStore.pixelSlots(r).size < RuleStore.MAX_PIXEL_TEMPLATES &&
+                RuleStore.pixelSlots(r).none { it.patch == alt.patch }
+        }
+
+    /** 用算好的模板建一条新的像素规则（原 0.18.12 逻辑） */
+    private fun createPixelRule(cx: Int, cy: Int, half: Int, alt: PixelTemplate) {
+        val built = SkipAppRule(
+            id = UUID.randomUUID().toString(),
+            app = meta.pkg,
+            appLabel = AppLabels.get(this, meta.pkg).label,
+            kind = RuleStore.KIND_PIXEL,
+            xRatio = alt.xRatio,
+            yRatio = alt.yRatio,
+            patch = alt.patch,
+            patchRatio = alt.patchRatio,
+            delayMs = 900L,
+            createdAt = System.currentTimeMillis(),
+            // 像素规则按 App 生效（用户 2026-12-16 明确要求）：不限页面，
+            // 靠「只记记录点附近搜索 + 图案阈值 0.90」把误点面控住；阶段仍沿用快照的 splash
+            activity = null,
+            splashOnly = meta.splash,
+            cooldownMs = 2500L,
+            maxCount = 2,
+        )
+        RuleStore.add(this, built)
+        Log.i(
+            "DaxiaojieEngine",
+            "pixel-rule-gen app=${built.app} id=${built.id} at=($cx,$cy) " +
+                "ratio=${built.xRatio},${built.yRatio} half=$half activity=${built.activity ?: "-"}",
+        )
+        Toast.makeText(this, R.string.rule_saved, Toast.LENGTH_SHORT).show()
+        getSharedPreferences("rules_ui", MODE_PRIVATE)
+            .edit { putString(RulesActivity.PREF_EXPAND_PKG, meta.pkg) }
     }
 
     /** '3 秒后跳过' → '跳过'；'跳过广告 5' → '跳过广告'；不含核心词才退化成去数字 */

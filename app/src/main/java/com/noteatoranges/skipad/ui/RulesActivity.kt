@@ -16,6 +16,7 @@ import androidx.appcompat.widget.SwitchCompat
 import androidx.appcompat.app.AppCompatActivity
 import com.noteatoranges.skipad.R
 import com.noteatoranges.skipad.SkipAccessibilityService
+import com.noteatoranges.skipad.core.PixelTuning
 import com.noteatoranges.skipad.core.RuleHealth
 import com.noteatoranges.skipad.db.KeywordRule
 import com.noteatoranges.skipad.db.KeywordStore
@@ -45,6 +46,7 @@ class RulesActivity : AppCompatActivity() {
 
     private lateinit var ruleContainer: LinearLayout
     private lateinit var rulesEmpty: TextView
+    private lateinit var pixelTuning: TextView
     private lateinit var snapContainer: LinearLayout
     private lateinit var snapsEmpty: TextView
     private lateinit var kwContainer: LinearLayout
@@ -59,6 +61,8 @@ class RulesActivity : AppCompatActivity() {
 
         ruleContainer = findViewById(R.id.rule_container)
         rulesEmpty = findViewById(R.id.rules_empty)
+        pixelTuning = findViewById(R.id.pixel_tuning)
+        pixelTuning.setOnClickListener { showPixelTuningDialog() }
         snapContainer = findViewById(R.id.snap_container)
         snapsEmpty = findViewById(R.id.snaps_empty)
         kwContainer = findViewById(R.id.kw_container)
@@ -116,6 +120,7 @@ class RulesActivity : AppCompatActivity() {
         renderRules()
         renderKeywords()
         renderSnapshots()
+        renderPixelTuning()
         maybeShowLegacyPhaseNotice()
     }
 
@@ -486,6 +491,8 @@ class RulesActivity : AppCompatActivity() {
                         val y = r.yRatio ?: 0f
                         "屏幕 ${(x * 100).toInt()}%、${(y * 100).toInt()}% 处的图案"
                     },
+                    // 多模板（0.18.18）：主模板之外还挂了几种样子
+                    RuleStore.pixelSlots(r).size.takeIf { it > 1 }?.let { "共 $it 个模板" },
                     "动作：${r.actionLabel}",
                 ).joinToString(" / ")
                 else -> "按屏幕坐标的规则已停用，建议删除"
@@ -704,4 +711,81 @@ class RulesActivity : AppCompatActivity() {
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
+
+    // —————————— 像素规则高级设置（0.18.18，默认保守） ——————————
+
+    /** 百分比文案：整数不带小数（10%），带小数保留一位（12.5%） */
+    private fun pctText(v: Float): String {
+        val p = v * 100f
+        val r = kotlin.math.round(p)
+        return if (kotlin.math.abs(p - r) < 0.05f) r.toInt().toString() else "%.1f".format(p)
+    }
+
+    private fun renderPixelTuning() {
+        val t = EnginePrefs.pixelTuning(this)
+        pixelTuning.text = getString(
+            if (PixelTuning.isDefault(t)) R.string.pixel_tuning_summary_default else R.string.pixel_tuning_summary,
+            pctText(t.searchX), pctText(t.searchY), pctText(t.threshold),
+        )
+    }
+
+    private fun showPixelTuningDialog() {
+        val t = EnginePrefs.pixelTuning(this)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        val inX = tuningInput("横向搜索范围 %（4–18，默认 10）", pctText(t.searchX))
+        val inY = tuningInput("纵向搜索范围 %（4–14，默认 8）", pctText(t.searchY))
+        val inT = tuningInput("匹配阈值 %（85–100，默认 90）", pctText(t.threshold))
+        box.addView(inX)
+        box.addView(inY)
+        box.addView(inT)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.pixel_tuning_title)
+            .setMessage(
+                "默认值按淘宝样本调好（±10% / ±8%，阈值 90%），一般不用改。\n" +
+                    "阈值越低越容易命中、也越容易误点，最低 85%；搜索范围最大 ±18% 宽 / ±14% 高，超出的值会按上下限夹回。"
+            )
+            .setView(box)
+            .setPositiveButton("保存") { _, _ ->
+                val x = inX.text.toString().trim().toFloatOrNull()
+                val y = inY.text.toString().trim().toFloatOrNull()
+                val th = inT.text.toString().trim().toFloatOrNull()
+                if (x == null || y == null || th == null) {
+                    Toast.makeText(this, "请输入数字（百分比，如 10）", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val raw = PixelTuning.Tuning(x / 100f, y / 100f, th / 100f)
+                val clamped = PixelTuning.clamp(raw.searchX, raw.searchY, raw.threshold)
+                val adjusted = kotlin.math.abs(clamped.searchX - raw.searchX) > 1e-4f ||
+                    kotlin.math.abs(clamped.searchY - raw.searchY) > 1e-4f ||
+                    kotlin.math.abs(clamped.threshold - raw.threshold) > 1e-4f
+                EnginePrefs.setPixelTuning(this, clamped.searchX, clamped.searchY, clamped.threshold)
+                renderPixelTuning()
+                Toast.makeText(
+                    this,
+                    if (adjusted) "已保存（超出安全范围的值已按上下限夹回）" else "已保存，下次像素检查生效",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+            .setNeutralButton("恢复默认") { _, _ ->
+                EnginePrefs.setPixelTuning(
+                    this, PixelTuning.DEFAULT_SEARCH_X, PixelTuning.DEFAULT_SEARCH_Y, PixelTuning.DEFAULT_THRESHOLD,
+                )
+                renderPixelTuning()
+                Toast.makeText(this, "已恢复默认", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(R.string.action_cancel, null)
+            .show()
+    }
+
+    private fun tuningInput(hintText: String, value: String): android.widget.EditText =
+        android.widget.EditText(this).apply {
+            hint = hintText
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setText(value)
+            setSelection(text.length)
+            setSingleLine(true)
+        }
 }

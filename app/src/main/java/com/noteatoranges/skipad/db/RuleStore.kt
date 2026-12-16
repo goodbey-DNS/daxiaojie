@@ -122,6 +122,12 @@ data class SkipAppRule(
     val lastHitAt: Long = 0L,
     val hitCount: Int = 0,
     val lastEvidence: String? = null,
+    /**
+     * 像素规则的附加模板（0.18.18 多模板）：主模板沿用上面的 xRatio/yRatio/patch/patchRatio，
+     * 这里放同一条规则的第 2、第 3 个图案（同一 X 的另一种形态 / 另一处位置）。
+     * 最多 [RuleStore.MAX_PIXEL_TEMPLATES] - 1 个，多出来的解析时丢弃。
+     */
+    val altTemplates: List<PixelTemplate> = emptyList(),
 ) {
     val hasAnchor: Boolean get() = !anchorVid.isNullOrBlank() || !anchorText.isNullOrBlank()
     val hasPath: Boolean get() = !nodePath.isNullOrBlank()
@@ -140,6 +146,14 @@ data class SkipAppRule(
             else -> "点一下"
         }
 }
+
+/** 像素规则的一个附加模板（0.18.18）：位置/尺寸存屏幕比例，换分辨率不偏 */
+data class PixelTemplate(
+    val xRatio: Float,
+    val yRatio: Float,
+    val patch: String,
+    val patchRatio: Float? = null,
+)
 
 object RuleStore {
 
@@ -199,7 +213,26 @@ object RuleStore {
             lastHitAt = j.optLong("lastHitAt", 0L),
             hitCount = j.optInt("hitCount", 0),
             lastEvidence = j.optString("lastEvidence").takeIf { it.isNotEmpty() },
+            altTemplates = parseAlts(j.optJSONArray("altTemplates")),
         )
+    }
+
+    /** 附加模板解析（0.18.18）：缺字段/非数字/空签名的条目单条丢弃，不连带整条规则 */
+    private fun parseAlts(arr: JSONArray?): List<PixelTemplate> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<PixelTemplate>(MAX_PIXEL_TEMPLATES - 1)
+        for (i in 0 until arr.length()) {
+            if (out.size >= MAX_PIXEL_TEMPLATES - 1) break
+            val o = runCatching { arr.getJSONObject(i) }.getOrNull() ?: continue
+            val patch = o.optString("patch").takeIf { it.isNotBlank() } ?: continue
+            if (!o.has("xRatio") || !o.has("yRatio")) continue
+            val x = o.optDouble("xRatio", Double.NaN).toFloat()
+            val y = o.optDouble("yRatio", Double.NaN).toFloat()
+            if (x.isNaN() || y.isNaN()) continue
+            val ratio = if (o.has("patchRatio")) o.optDouble("patchRatio").toFloat() else null
+            out.add(PixelTemplate(x, y, patch, ratio))
+        }
+        return out
     }
 
     /** 逐条解析整份数组，坏条目跳过并计数，绝不因一条坏全盘归零 */
@@ -308,6 +341,18 @@ object RuleStore {
                 if (r.lastHitAt > 0L) put("lastHitAt", r.lastHitAt)
                 if (r.hitCount > 0) put("hitCount", r.hitCount)
                 r.lastEvidence?.let { put("lastEvidence", it) }
+                if (r.altTemplates.isNotEmpty()) {
+                    put("altTemplates", JSONArray().apply {
+                        r.altTemplates.take(MAX_PIXEL_TEMPLATES - 1).forEach { t ->
+                            put(JSONObject().apply {
+                                put("xRatio", t.xRatio.toDouble())
+                                put("yRatio", t.yRatio.toDouble())
+                                put("patch", t.patch)
+                                t.patchRatio?.let { put("patchRatio", it.toDouble()) }
+                            })
+                        }
+                    })
+                }
             })
         }
         // 原子写：先落临时文件再改名。直接 writeText 若中途被杀，会留下半截 JSON，
@@ -599,6 +644,53 @@ object RuleStore {
 
     /** 像素规则（0.18.12）：kind=pixel，模板签名与落点比例齐全才算数 */
     const val KIND_PIXEL = "pixel"
+
+    /** 一条像素规则最多挂几个模板：主模板 + 2 个附加（0.18.18 多模板，阈值不变） */
+    const val MAX_PIXEL_TEMPLATES = 3
+
+    /**
+     * 把一条像素规则展开成模板列表（0.18.18）：主模板在前，附加模板在后，最多 [MAX_PIXEL_TEMPLATES] 个。
+     *
+     * 纯函数，JVM 单测钉死「主模板缺字段/不是像素规则 → 空；附加模板截到 2 个」。
+     */
+    fun pixelSlots(rule: SkipAppRule): List<PixelTemplate> {
+        if (rule.kind != KIND_PIXEL) return emptyList()
+        val x = rule.xRatio ?: return emptyList()
+        val y = rule.yRatio ?: return emptyList()
+        val p = rule.patch?.takeIf { it.isNotBlank() } ?: return emptyList()
+        val out = ArrayList<PixelTemplate>(MAX_PIXEL_TEMPLATES)
+        out.add(PixelTemplate(x, y, p, rule.patchRatio))
+        for (t in rule.altTemplates) {
+            if (out.size >= MAX_PIXEL_TEMPLATES) break
+            if (t.patch.isBlank()) continue
+            out.add(t)
+        }
+        return out
+    }
+
+    /**
+     * 给已有像素规则追加一个附加模板（0.18.18）。
+     * 返回 false = 规则不在 / 不是像素规则 / 模板已满 / 同图案同位置已有。
+     */
+    @Synchronized
+    fun appendPixelTemplate(context: Context, ruleId: String, tpl: PixelTemplate): Boolean {
+        val rules = read(context)
+        val idx = rules.indexOfFirst { it.id == ruleId }
+        if (idx < 0) return false
+        val r = rules[idx]
+        if (r.kind != KIND_PIXEL) return false
+        val slots = pixelSlots(r)
+        if (slots.size >= MAX_PIXEL_TEMPLATES) return false
+        if (slots.any {
+                it.patch == tpl.patch &&
+                    kotlin.math.abs(it.xRatio - tpl.xRatio) < 0.02f &&
+                    kotlin.math.abs(it.yRatio - tpl.yRatio) < 0.02f
+            }
+        ) return false
+        rules[idx] = r.copy(altTemplates = r.altTemplates + tpl)
+        write(context, rules)
+        return true
+    }
 
     /**
      * 像素规则只对规则里的 app 生效（0.18.12，用户明确要求），并按页面与阶段过滤。
