@@ -159,6 +159,20 @@ object RuleStore {
 
     private const val FILE = "rules.json"
 
+    /**
+     * 导入侧的字段长度闸（0.18.21 审查 P2-9）：UI 与快照生成的字段天然到不了
+     * 这个量级，超长的只能来自外部手改/恶意备份。取 200：控件文本在文本长度闸
+     * （默认 24 字）之外本就点不动，200 只挡「拿超长字符串拖垮序列化与匹配」
+     * 的注入，不误伤任何正常生成的规则。
+     */
+    const val MAX_FIELD_LEN = 200
+
+    /** 像素模板签名的长度闸：12×12 亮度 Base64 ≈192 字符，600 是数倍余量 */
+    const val MAX_PATCH_LEN = 600
+
+    /** 规则总量闸：超出按坏条目丢弃（见 [parseAll]） */
+    const val MAX_RULES = 500
+
     private fun file(context: Context): File = File(context.filesDir, FILE)
 
     /**
@@ -169,10 +183,28 @@ object RuleStore {
      * 一下开关（setEnabled 会 write(read().filter{})）就把空列表写回磁盘，原数据真丢。
      * 现在逐条兜：缺 app 或 kind 的丢（不知道该作用于哪个 App，留着反而会变成全局规则），
      * 缺 id 的现场补一个由位置+创建时间构成的稳定 id（同一份文件反复读结果一致）。
+     *
+     * 0.18.21（审查 P2-9）：导入侧补字段长度闸。UI/快照生成的字段都有自然上限
+     * （控件文本受文本长度闸约束、模板签名是定长 Base64），而 [parseForImport]
+     * 收的是**外部文件**：手改/恶意备份可以在 8MB 单条目上限内塞超长
+     * textContains / viewId / nodePath——落盘后每次 write 全量序列化变慢、
+     * 服务热路径缓存持大对象、超长文本匹配拖扫描。超长一律当坏条目丢弃
+     * （不是截断：截断会改变匹配语义，丢弃进 skipped 计数，用户可见）。
      */
     private fun parseOne(j: JSONObject, fallbackId: String): SkipAppRule? {
         val app = j.optString("app").takeIf { it.isNotBlank() } ?: return null
         val kind = j.optString("kind").takeIf { it.isNotBlank() } ?: return null
+        // 字段长度闸：超出 [MAX_FIELD_LEN] 的字符串字段判为异常条目
+        val strFields = listOf(
+            "app", "appLabel", "kind", "viewId", "textContains", "activity",
+            "anchorVid", "anchorText", "nodePath", "nodeCls", "parentCls",
+            "lastEvidence",
+        )
+        for (k in strFields) {
+            if (j.optString(k).length > MAX_FIELD_LEN) return null
+        }
+        // 模板签名是 12×12 亮度字节的 Base64（≈192 字符），600 已是数倍余量
+        if (j.optString("patch").length > MAX_PATCH_LEN) return null
         return SkipAppRule(
             id = j.optString("id").takeIf { it.isNotBlank() } ?: fallbackId,
             app = app,
@@ -244,6 +276,14 @@ object RuleStore {
             if (j == null) { skipped++; continue }
             val rule = parseOne(j, "legacy-$i-${j.optLong("createdAt", 0L)}")
             if (rule == null) skipped++ else out.add(rule)
+        }
+        // 0.18.21（审查 P2-9）：总量闸。正常使用几十条到头（快照 prune 只留 30 份，
+        // 手输词另在 KeywordStore 管）；外部导入塞几百上千条会把热路径 read 缓存
+        // 和全量序列化一起拖死。超出的按坏条目计数（skipped 用户可见），
+        // 保留前 500 条——顺序即文件原序，用户自建的排前面（备份导出按 createdAt 降序）。
+        if (out.size > MAX_RULES) {
+            skipped += out.size - MAX_RULES
+            while (out.size > MAX_RULES) out.removeAt(out.size - 1)
         }
         return out to skipped
     }
@@ -431,26 +471,8 @@ object RuleStore {
         write(context, rules)
     }
 
-    /**
-     * 两条规则是不是「同一个匹配条件」。
-     *
-     * 以前只比 app/kind/viewId/textContains/activity，而坐标规则和层级规则这几个字段
-     * 都是空的，于是在同一页建第二条时会被当成重复，把前一条覆盖掉——用户在同一页
-     * 给两个按钮建规则，最后只剩后建的那一个。锚点、偏移、路径、落点都要参与比较。
-     */
-    private fun sameMatcher(a: SkipAppRule, b: SkipAppRule): Boolean =
-        a.app == b.app && a.kind == b.kind && a.activity == b.activity &&
-            a.viewId == b.viewId && a.textContains == b.textContains &&
-            a.nodePath == b.nodePath &&
-            // 父容器也是匹配条件的一部分：同词同页但锁的容器不同，是两条规则
-            a.parentCls == b.parentCls &&
-            a.patch == b.patch &&
-            a.anchorVid == b.anchorVid && a.anchorText == b.anchorText &&
-            a.dxDp == b.dxDp && a.dyDp == b.dyDp &&
-            a.dpX == b.dpX && a.dpY == b.dpY &&
-            a.zoneL == b.zoneL && a.zoneT == b.zoneT &&
-            a.zoneR == b.zoneR && a.zoneB == b.zoneB &&
-            a.xRatio == b.xRatio && a.yRatio == b.yRatio
+    /** 两条规则是不是「同一个匹配条件」：见顶层 [sameMatcherOf]（0.18.21 抽出为可单测） */
+    private fun sameMatcher(a: SkipAppRule, b: SkipAppRule): Boolean = sameMatcherOf(a, b)
 
     @Synchronized
     fun remove(context: Context, id: String) {
@@ -737,3 +759,37 @@ object RuleStore {
         return ver
     }
 }
+
+/**
+ * 两条规则是不是「同一个匹配条件」（[RuleStore.add] 去重用）。
+ *
+ * 以前只比 app/kind/viewId/textContains/activity，而坐标规则和层级规则这几个字段
+ * 都是空的，于是在同一页建第二条时会被当成重复，把前一条覆盖掉——用户在同一页
+ * 给两个按钮建规则，最后只剩后建的那一个。锚点、偏移、路径、落点都要参与比较。
+ *
+ * 0.18.21（审查 P0）：补齐 [SkipAppRule.splashOnly] / [nodeCls] / [nodeWinId]——
+ * 阶段是现行模型里匹配条件的一部分（[RuleStore.ruleScopeAllows] 把
+ * [RuleStore.phaseMatches] 当执行闸门）：开屏采的「跳过」和页内采的「跳过」
+ * 是两条不同规则、分别服务两个阶段，漏比会把另一阶段那条静默删掉
+ * （开屏从此漏跳，规则页无提示）。路径规则的窗口号与记录类名同理：
+ * App 改版后重抓重建，不该把旧变体的校验特征抹掉。
+ * 判错方向与红线一致：多比一个字段 = 宁可不合并（漏跳），绝不因少比而误删。
+ *
+ * 抽成顶层函数与 NodeScanner.textLenLimit 同理：能脱离 Android 运行时做单测——
+ * 「跨阶段重建不删另一阶段」这层此前**没有测试**，而 add() 需要 Context。
+ */
+internal fun sameMatcherOf(a: SkipAppRule, b: SkipAppRule): Boolean =
+    a.app == b.app && a.kind == b.kind && a.activity == b.activity &&
+        a.splashOnly == b.splashOnly &&
+        a.viewId == b.viewId && a.textContains == b.textContains &&
+        a.nodePath == b.nodePath &&
+        a.nodeCls == b.nodeCls && a.nodeWinId == b.nodeWinId &&
+        // 父容器也是匹配条件的一部分：同词同页但锁的容器不同，是两条规则
+        a.parentCls == b.parentCls &&
+        a.patch == b.patch &&
+        a.anchorVid == b.anchorVid && a.anchorText == b.anchorText &&
+        a.dxDp == b.dxDp && a.dyDp == b.dyDp &&
+        a.dpX == b.dpX && a.dpY == b.dpY &&
+        a.zoneL == b.zoneL && a.zoneT == b.zoneT &&
+        a.zoneR == b.zoneR && a.zoneB == b.zoneB &&
+        a.xRatio == b.xRatio && a.yRatio == b.yRatio

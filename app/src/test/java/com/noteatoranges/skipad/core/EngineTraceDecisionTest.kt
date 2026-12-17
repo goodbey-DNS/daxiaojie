@@ -32,6 +32,14 @@ class EngineTraceDecisionTest {
     }
 
     @Test
+    fun `兜底开窗与自证闸压掉的行进结论日志`() {
+        // 0.18.21：画中画/分屏把 lastShownPkg 带偏时，兜底被自证闸压掉——
+        // 「开屏为什么没跳」的第一现场就是这一行，不进结论日志就查不到
+        assertTrue(EngineTrace.isDecisionLine("wcc-switch com.sina.weibo prev=com.video.pip"))
+        assertTrue(EngineTrace.isDecisionLine("wcc-switch com.sina.weibo self=820ms 自证在场，判为滞后不切窗"))
+    }
+
+    @Test
     fun `规则生成与抓快照关键行进结论日志`() {
         assertTrue(EngineTrace.isDecisionLine("rule-gen app=com.sina.weibo id=r9 vid=- text=跳过"))
         assertTrue(EngineTrace.isDecisionLine("pixel-rule-gen app=com.taobao.taobao id=r1 at=(499,2000)"))

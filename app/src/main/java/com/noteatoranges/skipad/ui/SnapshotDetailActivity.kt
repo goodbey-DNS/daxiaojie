@@ -24,6 +24,7 @@ import com.noteatoranges.skipad.db.RuleStore
 import com.noteatoranges.skipad.db.SkipAppRule
 import com.noteatoranges.skipad.db.SnapshotStore
 import com.noteatoranges.skipad.util.AppLabels
+import com.noteatoranges.skipad.util.Io
 import com.noteatoranges.skipad.util.Ui
 import java.io.File
 import java.util.UUID
@@ -76,44 +77,57 @@ class SnapshotDetailActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.back_button).setOnClickListener { finish() }
         findViewById<TextView>(R.id.detail_title).text = AppLabels.get(this, meta.pkg).label
 
-        val screen = SnapshotStore.loadScreen(dir)
-        // 0.18.12：画布尺寸以截图的真实像素为准（inJustDecodeBounds 读全尺寸）。
-        // 不能拿节点最大边界去撑：淘宝首页 ViewPager 把相邻页放进无障碍树，
-        // 离屏节点 r 能到 21664 → 预览图被压成一条细线（真机实测）
-        var fullW = meta.screenW
-        var fullH = meta.screenH
-        val bmp = screen?.let { f ->
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(f.absolutePath, bounds)
-            if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-                fullW = bounds.outWidth
-                fullH = bounds.outHeight
+        // 0.18.21（审查 P2-2）：底图解码（inSampleSize=2，全屏图仍 MB 级堆分配）
+        // 与 tree.json 全量解析（大快照上千节点）下沉后台，回主线程填充。
+        // 以前都在 onCreate 里同步做，低端机打开详情页可感知卡顿。
+        Io.run("snapshot-load") {
+            val screen = SnapshotStore.loadScreen(dir)
+            // 0.18.12：画布尺寸以截图的真实像素为准（inJustDecodeBounds 读全尺寸）。
+            // 不能拿节点最大边界去撑：淘宝首页 ViewPager 把相邻页放进无障碍树，
+            // 离屏节点 r 能到 21664 → 预览图被压成一条细线（真机实测）
+            var fullW = meta.screenW
+            var fullH = meta.screenH
+            val bmp = screen?.let { f ->
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(f.absolutePath, bounds)
+                if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                    fullW = bounds.outWidth
+                    fullH = bounds.outHeight
+                }
+                BitmapFactory.decodeFile(
+                    f.absolutePath,
+                    BitmapFactory.Options().apply { inSampleSize = 2 },
+                )
             }
-            BitmapFactory.decodeFile(
-                f.absolutePath,
-                BitmapFactory.Options().apply { inSampleSize = 2 },
-            )
-        }
-        nodes = SnapshotStore.loadNodes(dir)
-        overlay.setContent(bmp, nodes, fullW, fullH)
-        overlay.onNodeTapped = { node -> selectNode(node) }
-        // 0.18.12：长按截图任意位置建像素规则（自绘弹窗的 X 不在节点树里，只能按像素找）
-        overlay.onLongTapped = { x, y -> onLongPressPixel(x, y) }
-        genButton.setOnClickListener {
-            selected?.let { showGenerateDialog(it) }
-        }
+            val nodesLoaded = SnapshotStore.loadNodes(dir)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) {
+                    // 没交出去的位图自己收，免得白压 native 堆
+                    bmp?.recycle()
+                    return@runOnUiThread
+                }
+                nodes = nodesLoaded
+                overlay.setContent(bmp, nodes, fullW, fullH)
+                overlay.onNodeTapped = { node -> selectNode(node) }
+                // 0.18.12：长按截图任意位置建像素规则（自绘弹窗的 X 不在节点树里，只能按像素找）
+                overlay.onLongTapped = { x, y -> onLongPressPixel(x, y) }
+                genButton.setOnClickListener {
+                    selected?.let { showGenerateDialog(it) }
+                }
 
-        renderNodes()
+                renderNodes()
 
-        // 降级快照（读不到控件树，节点为空）抓取时认不出包名，让用户手动指定，
-        // 否则生成的坐标规则 app 字段是错的，永远不会生效
-        val appRow = findViewById<TextView>(R.id.app_row)
-        if (nodes.isEmpty()) {
-            appRow.visibility = View.VISIBLE
-            refreshAppRow(appRow)
-            appRow.setOnClickListener { pickTargetApp(appRow) }
-        } else {
-            appRow.visibility = View.GONE
+                // 降级快照（读不到控件树，节点为空）抓取时认不出包名，让用户手动指定，
+                // 否则生成的坐标规则 app 字段是错的，永远不会生效
+                val appRow = findViewById<TextView>(R.id.app_row)
+                if (nodes.isEmpty()) {
+                    appRow.visibility = View.VISIBLE
+                    refreshAppRow(appRow)
+                    appRow.setOnClickListener { pickTargetApp(appRow) }
+                } else {
+                    appRow.visibility = View.GONE
+                }
+            }
         }
     }
 
@@ -404,37 +418,60 @@ class SnapshotDetailActivity : AppCompatActivity() {
             Toast.makeText(this, "这份快照没有截图，建不了像素规则", Toast.LENGTH_SHORT).show()
             return
         }
-        // 页面展示用的图是 inSampleSize=2 解码的；取模板必须解全尺寸，否则签名对不上原图
-        val bmp = BitmapFactory.decodeFile(screen.absolutePath)
-        if (bmp == null) {
-            Toast.makeText(this, "截图读不出来", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val sig: IntArray
-        try {
-            val bw = bmp.width
-            val bh = bmp.height
-            // 坐标统一到实际截图的像素空间（meta 与截图尺寸不一致时按比例缩放）
-            val bx = (cx.toFloat() * bw / sw).roundToInt()
-            val by = (cy.toFloat() * bh / sh).roundToInt()
-            val bhalf = (half.toFloat() * bw / sw).roundToInt().coerceAtLeast(8)
-            val side = bhalf * 2
-            if (bw < side || bh < side) {
-                Toast.makeText(this, "截图太小，建不了像素规则", Toast.LENGTH_SHORT).show()
-                return
+        val path = screen.absolutePath
+        // 0.18.21（审查 P2-2）：全尺寸解码（页面展示用的是 inSampleSize=2，取模板
+        // 必须解原图，否则签名对不上）是 1220×2712 量级的十几 MB 堆分配，低端机
+        // 主线程几百 ms——原来在对话框按钮回调里同步做。下沉后台，解完回来
+        // 再走追加/另建的确认流程。
+        Io.run("pixel-rule-decode") {
+            // 返回 (模板, 错误文案)：错误为 null 表示成功
+            var err: String? = null
+            var alt: PixelTemplate? = null
+            val bmp = BitmapFactory.decodeFile(path)
+            if (bmp == null) {
+                err = "截图读不出来"
+            } else {
+                try {
+                    val bw = bmp.width
+                    val bh = bmp.height
+                    // 坐标统一到实际截图的像素空间（meta 与截图尺寸不一致时按比例缩放）
+                    val bx = (cx.toFloat() * bw / sw).roundToInt()
+                    val by = (cy.toFloat() * bh / sh).roundToInt()
+                    val bhalf = (half.toFloat() * bw / sw).roundToInt().coerceAtLeast(8)
+                    val side = bhalf * 2
+                    if (bw < side || bh < side) {
+                        err = "截图太小，建不了像素规则"
+                    } else {
+                        val x0 = (bx - bhalf).coerceIn(0, bw - side)
+                        val y0 = (by - bhalf).coerceIn(0, bh - side)
+                        val pixels = IntArray(side * side)
+                        bmp.getPixels(pixels, 0, side, x0, y0, side, side)
+                        val lum = PixelMatcher.luminanceOf(pixels)
+                        val sig = PixelMatcher.signature(lum, side, side, bhalf, bhalf, bhalf)
+                        alt = PixelTemplate(
+                            cx.toFloat() / sw, cy.toFloat() / sh, PixelMatcher.encode(sig),
+                            half.toFloat() / sw,
+                        )
+                    }
+                } finally {
+                    bmp.recycle()
+                }
             }
-            val x0 = (bx - bhalf).coerceIn(0, bw - side)
-            val y0 = (by - bhalf).coerceIn(0, bh - side)
-            val pixels = IntArray(side * side)
-            bmp.getPixels(pixels, 0, side, x0, y0, side, side)
-            val lum = PixelMatcher.luminanceOf(pixels)
-            sig = PixelMatcher.signature(lum, side, side, bhalf, bhalf, bhalf)
-        } finally {
-            bmp.recycle()
+            val tpl = alt
+            val errText = err
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (tpl == null) {
+                    Toast.makeText(this, errText ?: "建不了像素规则", Toast.LENGTH_SHORT).show()
+                    return@runOnUiThread
+                }
+                withPixelTemplateDecoded(tpl, cx, cy, half)
+            }
         }
-        val alt = PixelTemplate(
-            cx.toFloat() / sw, cy.toFloat() / sh, PixelMatcher.encode(sig), half.toFloat() / sw,
-        )
+    }
+
+    /** 模板签名到手后的追加/另建流程（[savePixelRule] 的后半段，回到主线程跑） */
+    private fun withPixelTemplateDecoded(alt: PixelTemplate, cx: Int, cy: Int, half: Int) {
         // 0.18.18 多模板：同 App 同阶段已有一条未满 3 个模板的像素规则 → 问一句「追加还是另建」
         val cand = findAppendCandidate(alt)
         if (cand == null) {

@@ -167,22 +167,38 @@ object KeywordStore {
      *
      * 合并规则：命中词 / 排除词各自取并集（去重、按 [KeywordRule.MAX_WORDS] 截断），
      * 启用状态保留用户原来的选择——用户关掉这份词表是明确表态，加几个词不该把它重新打开。
+     *
+     * 0.18.21（审查 P2-10）：截断不再是静默的——返回 [MergeOutcome] 告诉调用方
+     * 没存进去的条数。旧词表已满 20 条时，本次新增会**全部**被截掉，界面继续报
+     * 「已合并、旧词不丢」是在骗用户：他以为新词会生效，下次开屏一条都不认。
      */
     @Synchronized
-    fun add(context: Context, rule: KeywordRule) {
+    fun add(context: Context, rule: KeywordRule): MergeOutcome {
         val rules = read(context).toMutableList()
         val at = rules.indexOfFirst { it.app == rule.app }
+        var hitsDropped = 0
+        var excludesDropped = 0
         if (at >= 0) {
             val old = rules[at]
+            val mergedHits = (old.hits + rule.hits).distinct()
+            val mergedExcludes = (old.excludes + rule.excludes).distinct()
+            hitsDropped = (mergedHits.size - KeywordRule.MAX_WORDS).coerceAtLeast(0)
+            excludesDropped = (mergedExcludes.size - KeywordRule.MAX_WORDS).coerceAtLeast(0)
             rules[at] = old.copy(
                 appLabel = rule.appLabel.ifEmpty { old.appLabel },
-                hits = (old.hits + rule.hits).distinct().take(KeywordRule.MAX_WORDS),
-                excludes = (old.excludes + rule.excludes).distinct().take(KeywordRule.MAX_WORDS),
+                hits = mergedHits.take(KeywordRule.MAX_WORDS),
+                excludes = mergedExcludes.take(KeywordRule.MAX_WORDS),
             )
         } else {
             rules.add(rule)
         }
         write(context, rules)
+        return MergeOutcome(hitsDropped, excludesDropped)
+    }
+
+    /** 合并后被数量上限截掉的词数（0.18.21）：> 0 就必须在界面上说清楚 */
+    data class MergeOutcome(val hitsDropped: Int, val excludesDropped: Int) {
+        val totalDropped: Int get() = hitsDropped + excludesDropped
     }
 
     @Synchronized

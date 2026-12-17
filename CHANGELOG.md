@@ -2,6 +2,92 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.21 - 2026-12-17 · 全量审查修复：3 条 P0（规则静默删 / 快照挂错 App / 词表进页内）+ 4 条 P1 + P2 批
+
+### 需求
+
+- 用户「检查后告诉我有什么问题」→ 全量审查（两个子代理 + 人工复核）出 3 P0 / 4 P1 / 一批 P2 → 用户「依次修复完善」。
+
+### 改法（P0）
+
+- **P0-1 去重比较补齐阶段与路径校验特征**（`db/RuleStore.kt` `sameMatcher` → 抽出顶层
+  `sameMatcherOf` 供 JVM 单测）：比较清单漏了 `splashOnly` / `nodeCls` / `nodeWinId`——
+  同一按钮先建开屏规则、再从页内快照重建时 `add()` 的 `removeAll` 会把**另一阶段**那条
+  静默删掉，开屏从此漏跳且无任何提示。补上后多比一个字段 = 宁可不合并（漏跳方向）。
+- **P0-2 快照包名归属重写判定顺序**（`capture/SnapshotCapture.kt`）：
+  `captureCandidates()` 候选带 `isActive`；归属判定从「第一个非自身窗口树包名 ?: 前台记录」
+  改为 **焦点窗口证据 → 前台记录（须在候选里有窗口佐证）→ 旧兜底 → UNKNOWN**。
+  分屏/画中画下旧顺序会把快照记到错误 App 名下（树是那个 App 的、截图是当前画面），
+  用户对着截图建的像素/坐标规则挂错 App = 跨 App 误点源头；归属判不清时存
+  UNKNOWN 让用户在详情页手动指定（漏跳方向）。
+- **P0-3 内容变化兜底加「自证在场」闸**（`SkipAccessibilityService.kt`）：兜底开窗前查
+  `lastEventScanAt[ep]`——ep 自己最近 3 秒内被扫过 = 用户本来就在这个 App 里，
+  lastShownPkg 是被画中画/分屏带偏的滞后值，不是真的切 App，开屏窗不开（词表
+  不进页内跑 4 秒）。冷启动的 App 没有新鲜自证，计算器这类不发 WSC 的兜底功能不受影响。
+  `wcc-switch` 前缀进结论日志（0.18.20 踩坑教训：窗口没开的原因要在 App 里查得到）。
+
+### 改法（P1）
+
+- **P1-4 销毁后回调保护**：服务加 `@Volatile destroyed` 标志，onDestroy 先立标志、
+  `clicker` 置 null；`QuietScreenshotCallback` / `TakeScreenshotCallback` 基类先看标志
+  （销毁后回收位图直接返回）；`handlePixelShot` / `runPixelVerify` / `captureNow` /
+  `retryShotIfRateLimited` 入口闸。飞行中的截图回调销毁后不再点击、不再排新重试。
+- **P1-5 USER_LEFT 判定**（`core/VerifyJudge.kt`）：核验时前台是桌面包 = 用户自己按
+  Home 切走（点进广告落地页去的是别的 App/浏览器/商店，回桌面的只能是用户动作）→
+  不拉黑、不记「疑似点进广告」、不计 verified。旧逻辑整 App 拉黑 10 分钟 + 统计误报。
+- **P1-6 像素回调复查 pending/冷却**（`handlePixelShot`）：截图是几百毫秒前的旧帧，
+  排程闭包查过的 `pending != null`（核验窗内不叠加点击）与同包冷却，回调时刻照样复查。
+- **P1-7 路径规则窗口排序**（`findByPathAnyWindow`）：`winId==0` 有歧义（既是「没记」
+  默认值也可能是真实窗口 id），旧代码按 windows 列表顺序盲试第一个同包窗口；改为
+  **记录窗口优先 → 活动窗口优先**（用户眼前画面 > 列表顺序，判错方向是漏跳）。
+
+### 改法（P2 批）
+
+- 主线程 IO 下沉：快照详情页底图解码 + tree 解析（`SnapshotDetailActivity` onCreate）、
+  建像素规则的全尺寸解码（`savePixelRule` 拆出 `withPixelTemplateDecoded`）、引擎日志导出
+  `exportText()`（内含最长 800ms 自旋）、`StatsDb.clear()` 两处、`dumpSnapFailure` 全段；
+  规则页快照列表 `loadMeta` 双读合一（30 份快照 60 次盘读 → 30 次）。
+- 生命周期防护：恢复完成弹窗 / 导出分享回调加 `isFinishing/isDestroyed`，销毁后改用
+  appContext Toast（BadTokenException 闪退闭环）。
+- 词表满额不再静默丢：`KeywordStore.add` 返回 `MergeOutcome`（丢弃计数），满 20 条时
+  Toast 明示「本次新增 N 条没存进去」。
+- `badPageUntil` 超限从 `clear()` 一刀切改为「过期清理 + 裁最早到期」（`BAD_PAGE_MAX=100`）：
+  一刀切会把仍生效的误点页静默保护整个清掉，方向与红线相反。
+- `pixelShotInFlight` 异常复位：`startPixelShot` / `runPixelVerify` 的 `takeScreenshot` 调用
+  包 runCatching，抛异常时复位占用标志（否则像素链永久卡死）。
+- `SnapshotStore` meta.json 原子写（`writeMeta`：tmp + 随机后缀 + rename），save/rename/
+  setPkg 三处统一——半截 meta 不再产生「列表在、点开闪退」的死条目。
+- 保活复活冷却持久化：`lastResurrectAt` 内存字段改从已落盘的复活时间戳数组取最新值
+  （跨进程/重启后仍 30s 冷却，开机多重触发不再反复踢系统刚绑的服务）。
+- `BootReceiver` `exported=true → false`：两个 action 都是系统广播，收掉导出面零功能损失。
+- `RuleStore` 导入规范化：字段长度闸（`MAX_FIELD_LEN=200` / `MAX_PATCH_LEN=600`，超长
+  条目丢弃计 skipped）+ 总量闸（`MAX_RULES=500`），防手改备份注入超长字段拖死热路径。
+- 顺手核实两处不修：`EngineTrace.add` 本就有 `@Synchronized`（Io 线程调用安全）；
+  `nodeMatches` ±40% 尺寸容差是校准值不动（P1-7 的窗口排序才是根因）。
+
+### 新增单测（242 → 250 条）
+
+- `RuleStoreMatchTest` +3：只差阶段的两条规则不判重（开屏不被页内重建删掉）/
+  路径规则窗口号与类名参与比较 / 同阶段同条件仍合并。
+- `VerifyJudgeTest` +4：回桌面判 USER_LEFT 不判误点 / 桌面精确匹配 / 未传桌面集合保持
+  旧行为 / USER_LEFT 记账包名不换。
+- `EngineTraceDecisionTest` +1：`wcc-switch`（含自证闸压掉的行）进结论日志。
+
+### 验证
+
+- 单测 **250 条 0 失败**（18 个测试类，XML 汇总）；`lintRelease` No issues found
+  （warningsAsErrors 下 BUILD SUCCESSFUL）；APK **3,215,400 B**
+  （`dist\daxiaojie-0.18.21-release.apk`；0.18.20 已移回收站）；versionCode 193。
+- **真机未验**（2026-12-17 adb 无在线设备）：P0-2 分屏归属、P0-3 画中画自证闸、
+  P1-5 Home 判定等行为级修复待 `ac250e7d` 上线后按测试报告第 41 节清单补验。
+
+### 踩坑
+
+- `Io.run("tag") { ... return@Io.run }` 的 lambda 标签编译不过（Unresolved label），
+  非局部返回一律改 if/else 结构。
+- 给函数加 guard 时留了一个多余 `}` 没当场发现，靠编译错误定位——**大括号平衡要
+  在编辑时逐段核对**，不能只看 edit 成功提示。
+
 ## 0.18.20 - 2026-12-16 · 日志完善：没电脑也能在 App 里查到关键结论
 
 ### 需求

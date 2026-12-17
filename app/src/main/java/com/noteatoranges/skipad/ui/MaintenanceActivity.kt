@@ -94,23 +94,29 @@ class MaintenanceActivity : AppCompatActivity() {
     }
 
     private fun doExportEngineLog() {
-        val text = EngineTrace.exportText()
-        if (text.isBlank()) {
-            Toast.makeText(this, "还没有记录可导出", Toast.LENGTH_SHORT).show()
-            return
-        }
         Io.run("engine-export") {
-            val dir = File(applicationContext.filesDir, "engine-export").apply { mkdirs() }
-            val ts = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.CHINA).format(Date())
-            val f = File(dir, "大小姐-engine-$ts.log")
-            val ok = runCatching { f.writeText(text); true }.getOrDefault(false)
-            runOnUiThread {
-                if (!ok) {
-                    Toast.makeText(this, "导出失败：写文件出错", Toast.LENGTH_LONG).show()
-                    return@runOnUiThread
+            // exportText 必须在 IO 线程里拼（0.18.21 审查 P2-4）：内部先 flushPending
+            // ——最多自旋 800ms 等队列写空，再全文读三个滚动日志（≤96KB+）拼字符串，
+            // 以前这段在主线程跑，点一下导出界面冻结半秒起
+            val text = EngineTrace.exportText()
+            if (text.isBlank()) {
+                runOnUiThread {
+                    Toast.makeText(applicationContext, "还没有记录可导出", Toast.LENGTH_SHORT).show()
                 }
-                Toast.makeText(this, "已导出 ${f.name}（${(f.length() / 1024).coerceAtLeast(1)}KB）", Toast.LENGTH_SHORT).show()
-                share(f, "text/plain")
+            } else {
+                val dir = File(applicationContext.filesDir, "engine-export").apply { mkdirs() }
+                val ts = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.CHINA).format(Date())
+                val f = File(dir, "大小姐-engine-$ts.log")
+                val ok = runCatching { f.writeText(text); true }.getOrDefault(false)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (!ok) {
+                        Toast.makeText(this, "导出失败：写文件出错", Toast.LENGTH_LONG).show()
+                        return@runOnUiThread
+                    }
+                    Toast.makeText(this, "已导出 ${f.name}（${(f.length() / 1024).coerceAtLeast(1)}KB）", Toast.LENGTH_SHORT).show()
+                    share(f, "text/plain")
+                }
             }
         }
     }
@@ -214,7 +220,7 @@ class MaintenanceActivity : AppCompatActivity() {
         runOnUiThread {
             val res = when (outcome) {
                 is Backup.RestoreResult.Failed -> {
-                    Toast.makeText(this, "恢复失败：${outcome.reason}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(applicationContext, "恢复失败：${outcome.reason}", Toast.LENGTH_LONG).show()
                     return@runOnUiThread
                 }
                 is Backup.RestoreResult.Ok -> outcome.restored
@@ -246,6 +252,18 @@ class MaintenanceActivity : AppCompatActivity() {
             }
             safe?.let { sb.append("\n\n当前数据已备份为 ").append(it.name) }
 
+            // 0.18.21（审查 P2-5）：恢复跑在 IO 线程上可达数秒，用户点完就退页的话，
+            // 回调时 Activity 已销毁——再弹 AlertDialog 会 BadTokenException 闪退
+            // （数据其实已恢复成功，崩的只是确认框）。销毁时改用 appContext 吐 Toast，
+            // 至少别把进程带走
+            if (isFinishing || isDestroyed) {
+                Toast.makeText(
+                    applicationContext,
+                    "恢复完成：规则 ${res.rules} 条、关键字 ${res.keywords} 条、快照 ${res.snapshots} 份",
+                    Toast.LENGTH_LONG,
+                ).show()
+                return@runOnUiThread
+            }
             AlertDialog.Builder(this)
                 .setTitle("恢复完成")
                 .setMessage(sb.toString())
@@ -284,6 +302,7 @@ class MaintenanceActivity : AppCompatActivity() {
         Io.run("backup-export") {
             val file = Backup.export(applicationContext)
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 if (file == null) {
                     Toast.makeText(this, "备份失败：写文件出错", Toast.LENGTH_LONG).show()
                     return@runOnUiThread
@@ -336,10 +355,14 @@ class MaintenanceActivity : AppCompatActivity() {
             .setMessage(R.string.clear_stats_msg)
             .setNegativeButton(R.string.action_cancel, null)
             .setPositiveButton(R.string.action_confirm_clear) { _, _ ->
-                StatsDb.get(this).clear()
+                // 清库是 SQLite 写（≤1000 行 DELETE，可能连建表），下沉 IO 线程
+                // （0.18.21 审查 P2-11）；Toast 用 appContext，不依赖界面存活
+                Io.run("stats-clear") {
+                    StatsDb.get(applicationContext).clear()
+                }
                 // 只清跳过统计。以前这里还调了 StatsStore.clear()，但它清的是保活日志，
                 // 与界面上「保活日志不受影响」的承诺相反——用户会凭空丢掉掉线记录。
-                Toast.makeText(this, R.string.clear_stats_done, Toast.LENGTH_SHORT).show()
+                Toast.makeText(applicationContext, R.string.clear_stats_done, Toast.LENGTH_SHORT).show()
             }
             .show()
     }

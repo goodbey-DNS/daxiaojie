@@ -51,7 +51,40 @@ class VerifyJudgeTest {
         )
     }
 
-    // —— classify：跨包 ——
+    // —— classify：跨包 —— 
+
+    @Test
+    fun `核验窗内回到桌面判用户切走不判误点`() {
+        // 0.18.21（审查 P1-5）：按 Home 键是核验窗内最常见的「自己切走」形态。
+        // 以前一律按 OFF_APP：整 App 拉黑 10 分钟 + 统计误报「疑似点进广告」。
+        val home = setOf("com.miui.home")
+        assertEquals(
+            VerifyOutcome.USER_LEFT,
+            VerifyJudge.classify("com.qihoo.cleandroid_cn", "com.miui.home", gates, home),
+        )
+    }
+
+    @Test
+    fun `桌面包名匹配是精确的 前缀或后缀相似不算`() {
+        val home = setOf("com.miui.home")
+        assertEquals(
+            VerifyOutcome.OFF_APP,
+            VerifyJudge.classify("pkg.a", "com.miui.home2", gates, home),
+        )
+        assertEquals(
+            VerifyOutcome.OFF_APP,
+            VerifyJudge.classify("pkg.a", "miui.home", gates, home),
+        )
+    }
+
+    @Test
+    fun `没传桌面集合时退回旧行为 跨包一律判点进广告`() {
+        // homePkks 默认空集：老调用点（如果有）行为不变
+        assertEquals(
+            VerifyOutcome.OFF_APP,
+            VerifyJudge.classify("com.qihoo.cleandroid_cn", "com.miui.home", gates),
+        )
+    }
 
     @Test
     fun `跳到应用商店判为点进广告`() {
@@ -160,6 +193,15 @@ class VerifyJudgeTest {
         assertEquals(
             "com.qihoo.cleandroid_cn",
             VerifyJudge.statsPackage("com.qihoo.cleandroid_cn", "com.xiaomi.market", VerifyOutcome.OFF_APP),
+        )
+    }
+
+    @Test
+    fun `用户切走分支的记账包名保持原包`() {
+        // USER_LEFT 实际不记账；statsPackage 不换名只是 when 全覆盖的兜底
+        assertEquals(
+            "com.qihoo.cleandroid_cn",
+            VerifyJudge.statsPackage("com.qihoo.cleandroid_cn", "com.miui.home", VerifyOutcome.USER_LEFT),
         )
     }
 

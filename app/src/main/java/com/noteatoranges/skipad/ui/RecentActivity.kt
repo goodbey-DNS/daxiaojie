@@ -87,8 +87,12 @@ class RecentActivity : AppCompatActivity() {
             .setMessage(R.string.clear_stats_msg)
             .setNegativeButton(R.string.action_cancel, null)
             .setPositiveButton(R.string.action_confirm_clear) { _, _ ->
-                StatsDb.get(this).clear()
-                Toast.makeText(this, R.string.clear_stats_done, Toast.LENGTH_SHORT).show()
+                // 0.18.21（审查 P2-11）：清库是 SQLite 写（≤1000 行 DELETE），下沉 IO 线程；
+                // 完成后再重读列表，避免旧数据闪回
+                Toast.makeText(applicationContext, R.string.clear_stats_done, Toast.LENGTH_SHORT).show()
+                com.noteatoranges.skipad.util.Io.run("stats-clear") {
+                    StatsDb.get(applicationContext).clear()
+                }
                 loadAsync()
             }
             .show()

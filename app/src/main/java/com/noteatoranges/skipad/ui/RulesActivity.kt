@@ -324,7 +324,7 @@ class RulesActivity : AppCompatActivity() {
                     Toast.makeText(this, "至少填一类词", Toast.LENGTH_SHORT).show()
                     return@setPositiveButton
                 }
-                KeywordStore.add(
+                val merged = KeywordStore.add(
                     this,
                     KeywordRule(
                         id = java.util.UUID.randomUUID().toString(),
@@ -338,8 +338,14 @@ class RulesActivity : AppCompatActivity() {
                 )
                 Toast.makeText(
                     this,
-                    if (existed) "已合并到该应用的词表，下次开屏生效" else "已保存，下次开屏生效",
-                    Toast.LENGTH_SHORT,
+                    when {
+                        merged.totalDropped > 0 ->
+                            "已合并，但词表已满（每类 ≤${KeywordRule.MAX_WORDS} 条），" +
+                                "本次新增 ${merged.totalDropped} 条没存进去"
+                        existed -> "已合并到该应用的词表，下次开屏生效"
+                        else -> "已保存，下次开屏生效"
+                    },
+                    Toast.LENGTH_LONG,
                 ).show()
                 renderKeywords()
             }
@@ -584,9 +590,13 @@ class RulesActivity : AppCompatActivity() {
         snapsEmpty.visibility = if (snaps.isEmpty()) View.VISIBLE else View.GONE
         if (snaps.isEmpty()) return
 
+        // 0.18.21（审查 P2-3）：meta 在内存里读一次，分组与建行共用。以前分组时
+        // loadMeta 一遍、每个 buildSnapshotRow 又各读一遍——30 份快照就是 60 次
+        // 盘读 + JSON 解析，而这页每次 onResume 都重跑一遍
+        val metas = snaps.associateWith { SnapshotStore.loadMeta(it) }
         val grouped = LinkedHashMap<String, MutableList<java.io.File>>()
         snaps.forEach { dir ->
-            val pkg = SnapshotStore.loadMeta(dir)?.pkg.orEmpty()
+            val pkg = metas[dir]?.pkg.orEmpty()
             grouped.getOrPut(pkg) { mutableListOf() }.add(dir)
         }
 
@@ -599,7 +609,7 @@ class RulesActivity : AppCompatActivity() {
                 orientation = LinearLayout.VERTICAL
                 visibility = if (open) View.VISIBLE else View.GONE
             }
-            dirs.forEach { body.addView(buildSnapshotRow(it)) }
+            dirs.forEach { body.addView(buildSnapshotRow(it, metas[it])) }
 
             val arrow = TextView(this).apply {
                 text = if (open) "▾" else "▸"
@@ -620,8 +630,7 @@ class RulesActivity : AppCompatActivity() {
     /** 快照分组和规则分组共用 expandedGroups，用前缀区分，避免同名包互相顶掉 */
     private fun snapGroupKey(pkg: String): String = "snap:$pkg"
 
-    private fun buildSnapshotRow(dir: java.io.File): View {
-        val meta = SnapshotStore.loadMeta(dir)
+    private fun buildSnapshotRow(dir: java.io.File, meta: SnapshotStore.Meta?): View {
         val info = AppLabels.get(this, meta?.pkg ?: "")
         val custom = meta?.name?.trim().orEmpty()
         val title = custom.ifEmpty { info.label }

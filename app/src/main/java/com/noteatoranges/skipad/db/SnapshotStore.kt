@@ -97,20 +97,38 @@ object SnapshotStore {
             })
         }
         File(dir, "tree.json").writeText(arr.toString())
-        File(dir, "meta.json").writeText(
-            JSONObject().apply {
-                put("pkg", pkg)
-                put("activity", activity)
-                put("time", System.currentTimeMillis())
-                put("nodeCount", nodes.size)
-                put("name", "")
-                put("screenW", screenW)
-                put("screenH", screenH)
-                put("splash", splash)
-            }.toString()
-        )
+        writeMeta(dir, JSONObject().apply {
+            put("pkg", pkg)
+            put("activity", activity)
+            put("time", System.currentTimeMillis())
+            put("nodeCount", nodes.size)
+            put("name", "")
+            put("screenW", screenW)
+            put("screenH", screenH)
+            put("splash", splash)
+        })
         prune(context)
         return dir
+    }
+
+    /**
+     * meta.json 原子写（0.18.21 审查 P2-12）：tmp + 随机后缀 + rename，与
+     * RuleStore.write / KeywordStore.write 同一套路。
+     *
+     * 以前 save/rename/setPkg 都是裸 writeText：写到一半进程被杀会留下半截
+     * meta，`list()` 只验 meta.json 存在性不验可解析性——于是列表里出现一行
+     * 点开即闪退的死条目（loadMeta 返回 null，详情页直接 finish）。
+     * save 路径靠「先 tree 后 meta」的写入顺序天然兑住半截写，rename/setPkg
+     * 没有这层保护（改写的是已存在的 meta，截断后连旧数据都丢了）。
+     */
+    private fun writeMeta(dir: File, j: JSONObject) {
+        val f = File(dir, "meta.json")
+        val tmp = File(dir, "meta.json.${java.util.UUID.randomUUID()}.tmp")
+        tmp.writeText(j.toString())
+        if (!tmp.renameTo(f)) {
+            runCatching { tmp.copyTo(f, overwrite = true) }
+            tmp.delete()
+        }
     }
 
     /**
@@ -149,10 +167,9 @@ object SnapshotStore {
 
     /** 重命名快照：只改 meta.json 里的 name，不动图片和节点树 */
     fun rename(dir: File, name: String): Boolean = try {
-        val f = File(dir, "meta.json")
-        val j = JSONObject(f.readText())
+        val j = JSONObject(File(dir, "meta.json").readText())
         j.put("name", name.trim())
-        f.writeText(j.toString())
+        writeMeta(dir, j)
         true
     } catch (e: Exception) {
         false
@@ -165,10 +182,9 @@ object SnapshotStore {
      * 用户在详情页手动指定后写回 meta，之后生成的规则就用这个 pkg。
      */
     fun setPkg(dir: File, pkg: String): Boolean = try {
-        val f = File(dir, "meta.json")
-        val j = JSONObject(f.readText())
+        val j = JSONObject(File(dir, "meta.json").readText())
         j.put("pkg", pkg)
-        f.writeText(j.toString())
+        writeMeta(dir, j)
         true
     } catch (e: Exception) {
         false

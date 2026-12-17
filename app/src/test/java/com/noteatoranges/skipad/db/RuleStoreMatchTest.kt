@@ -279,4 +279,47 @@ class RuleStoreMatchTest {
         assertFalse(RuleStore.pixelRuleBelongs(legacy, "com.taobao.taobao", "x.Splash", true))
         assertTrue(RuleStore.pixelRuleBelongs(legacy, "com.taobao.taobao", "x.Main", false))
     }
+
+    // —— 去重比较（0.18.21 审查 P0：sameMatcher 漏比 splashOnly 会静默删另一阶段规则）——
+
+    @Test
+    fun `只差阶段的两条规则不是重复 开屏规则不被页内重建删掉`() {
+        // 同 App 同页同词：唯一差异是阶段（开屏采 vs 页内采）
+        val splash = ruleOf("com.taobao.taobao", activity = "MainTabActivity")
+            .copy(splashOnly = true, textContains = "跳过", id = "splash-rule")
+        val page = ruleOf("com.taobao.taobao", activity = "MainTabActivity")
+            .copy(splashOnly = false, textContains = "跳过", id = "page-rule")
+        // add() 的 removeAll { sameMatcher(it, rule) } 不该把另一条判成重复
+        assertFalse(sameMatcherOf(splash, page))
+        assertFalse(sameMatcherOf(page, splash))
+        // 旧规则（没记阶段）与任一显式阶段规则也不同：合并会把旧规则或新规则静默覆盖
+        val legacy = ruleOf("com.taobao.taobao", activity = "MainTabActivity")
+            .copy(splashOnly = null, textContains = "跳过", id = "legacy-rule")
+        assertFalse(sameMatcherOf(splash, legacy))
+        assertFalse(sameMatcherOf(legacy, page))
+    }
+
+    @Test
+    fun `路径规则的窗口号与记录类名参与去重比较`() {
+        val base = ruleOf("com.taobao.taobao", activity = "MainTabActivity").copy(
+            nodePath = "0/3/1", splashOnly = false, id = "path-a",
+        )
+        // 同路径但记录的窗口不同（App 改版后浮层窗口换了）→ 两条规则
+        val otherWin = base.copy(nodeWinId = 4711, id = "path-b")
+        assertFalse(sameMatcherOf(base, otherWin))
+        // 同路径同窗但记录类名不同 → 两条规则（校验特征不被抹掉）
+        val otherCls = base.copy(nodeCls = "android.widget.Button", id = "path-c")
+        assertFalse(sameMatcherOf(base, otherCls))
+        // 完全同特征（含阶段/窗口/类名）才算同一条
+        assertTrue(sameMatcherOf(base, base.copy(id = "same-matcher")))
+    }
+
+    @Test
+    fun `同阶段同条件的重复仍会被合并`() {
+        // 修复收紧的只是缺的字段，原有行为不变：同 App/页面/阶段/词/位置 → 判重复
+        val a = ruleOf("com.taobao.taobao", activity = "MainTabActivity")
+            .copy(splashOnly = false, textContains = "跳过", zoneL = 0.8f, zoneT = 0.04f, zoneR = 0.98f, zoneB = 0.09f)
+        val b = a.copy(id = "rebuilt")
+        assertTrue(sameMatcherOf(a, b))
+    }
 }

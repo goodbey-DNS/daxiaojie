@@ -17,6 +17,17 @@ enum class VerifyOutcome {
      */
     GATEWAY,
 
+    /**
+     * 用户自己切走了（0.18.21 审查 P1-5）。
+     *
+     * 核验只隔 800ms，这窗口内用户按 Home / 切最近任务回来 / 点通知跳走，
+     * 和「点击带我们跳进广告落地页」在包名上**无法区分**——但前台是桌面
+     * 这一个形态可以：点进广告落地页去的是别的 App / 浏览器 / 商店，
+     * 回到桌面的只能是用户自己的动作。这一类不拉黑、不记「疑似点进广告」、
+     * 也不计 verified（跳没跳成功无从知道，宁可不记）。
+     */
+    USER_LEFT,
+
     /** 前台换成了别的包：疑似点进广告落地页、应用商店或浏览器，不记账 */
     OFF_APP,
 }
@@ -34,11 +45,13 @@ object VerifyJudge {
      * @param skipPkg 这次动作是替哪个包做的（容器命中时是容器自己）
      * @param foregroundPkg 核验时读到的前台包名，读不到为 null
      * @param gateways 系统广告容器集合
+     * @param homePkgs 桌面包名集合：前台是桌面 = 用户自己按 Home 切走（[VerifyOutcome.USER_LEFT]）
      */
     fun classify(
         skipPkg: String,
         foregroundPkg: String?,
         gateways: Set<String>,
+        homePkgs: Set<String> = emptySet(),
     ): VerifyOutcome = when {
         // 读不到前台不能当成「换包了」：核验本来就只隔 800ms，广告页的窗口
         // 可能正在销毁，rootInActiveWindow 会短暂返回 null。按 OFF_APP 处理
@@ -47,6 +60,10 @@ object VerifyJudge {
         foregroundPkg.isNullOrBlank() -> VerifyOutcome.SAME_APP
         foregroundPkg == skipPkg -> VerifyOutcome.SAME_APP
         skipPkg in gateways -> VerifyOutcome.GATEWAY
+        // 0.18.21（审查 P1-5）：回桌面 = 用户自己走的。以前一律按 OFF_APP：
+        // 整个 App 被拉黑 10 分钟（读不到 Activity 时退到包级 key），统计还多一条
+        // 「疑似点进广告」的误报——按 Home 键这个最普通的动作就能触发。
+        foregroundPkg in homePkgs -> VerifyOutcome.USER_LEFT
         else -> VerifyOutcome.OFF_APP
     }
 
@@ -65,5 +82,7 @@ object VerifyJudge {
         VerifyOutcome.GATEWAY ->
             if (foregroundPkg.isNullOrBlank()) skipPkg else foregroundPkg
         VerifyOutcome.SAME_APP, VerifyOutcome.OFF_APP -> skipPkg
+        // USER_LEFT 不记账，这个值实际不会用到；保留 skipPkg 只为 when 全覆盖
+        VerifyOutcome.USER_LEFT -> skipPkg
     }
 }

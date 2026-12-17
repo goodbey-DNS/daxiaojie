@@ -99,8 +99,24 @@ object KeepAlive {
     private fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREF_KA, Context.MODE_PRIVATE)
 
-    @Volatile
-    private var lastResurrectAt = 0L
+    /**
+     * 最近一次静默复活的墙钟时刻（0.18.21 审查 P2-6）。
+     *
+     * 复活冷却以前是**内存字段**（elapsedRealtime），而保活的触发源全部围绕
+     * 进程重启：开机广播、周期 Job、用户打开 App 的自检——新进程里字段都是 0，
+     * 彼此都认为冷却已过，短时间反复踢系统刚绑好的服务（震荡的 0.2.0 问题
+     * 只在单进程里被压住，跨进程/重启就没了）。
+     *
+     * 改从已持久化的 [KEY_RESURRECT_TS] 取最大值：数组只保留近 1 小时内的
+     * 记录，冷却 30 秒必然在内。墙钟的坑（手动改系统时间）与每小时额度的
+     * 判定一致，一起担。
+     */
+    private fun lastResurrectWall(context: Context): Long {
+        val arr = JSONArray(prefs(context).getString(KEY_RESURRECT_TS, "[]"))
+        var latest = 0L
+        for (i in 0 until arr.length()) latest = maxOf(latest, arr.optLong(i))
+        return latest
+    }
 
     /** 电脑上一条命令即可授予静默复活能力（UI 里一键复制）；包名取运行时值，改 applicationId 不会失效 */
     fun adbGrantCmd(context: Context): String =
@@ -174,13 +190,13 @@ object KeepAlive {
         }
         // 标记在但设置里已开着：用户重新开了（或系统恢复），按普通掉线处理
         clearManualOff(context)
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastResurrectAt < RESURRECT_COOLDOWN_MS) {
+        // 复活冷却改用持久化墙钟（0.18.21 审查 P2-6）：开机后 BootReceiver / 周期
+        // Job / 用户自检可能同起新进程，内存字段跨不了进程，只有落盘的才挡得住
+        if (System.currentTimeMillis() - lastResurrectWall(context) < RESURRECT_COOLDOWN_MS) {
             return context.getString(R.string.ka_result_cooldown)
         }
         if (hasWriteSecureSettings(context) && canResurrect(context) && tryReEnable(context)) {
             markResurrect(context)
-            lastResurrectAt = now
             StatsStore.logEvent(context, context.getString(R.string.ka_log_revived))
             return context.getString(R.string.ka_result_revived)
         }

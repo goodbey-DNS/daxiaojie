@@ -192,20 +192,32 @@ class SnapshotCapture(private val svc: SkipAccessibilityService) {
      * 只挑一个活动窗口会踩坑：货拉拉首页上有个空白 tooltip 弹窗，
      * `rootInActiveWindow` 正好指向它，抓下来不到 3 个节点就报「没抓到内容」。
      * 主窗口面积大、节点多，就算排在后面也会被合并进来。
+     *
+     * 0.18.21（审查 P0-2）：候选里带上 [AccessibilityWindowInfo.isActive]——
+     * 「用户正在操作哪个 App」的窗口树实时证据。旧排序只看面积，分屏两侧
+     * 都是大窗口时排第一的可能不是用户焦点侧，快照会记到错的一侧名下。
+     * active 标记供 [captureNow] 的包名归属判定用，排序本身不变。
      */
-    private fun captureCandidates(): List<Pair<Int, AccessibilityNodeInfo>> {
-        class Cand(val id: Int, val node: AccessibilityNodeInfo, val area: Int, val self: Boolean)
+    internal class Cand(
+        val id: Int,
+        val node: AccessibilityNodeInfo,
+        val area: Int,
+        val self: Boolean,
+        /** 该窗口是否正在接收输入（rootInActiveWindow 兜底条目按活动处理） */
+        val active: Boolean,
+    )
 
+    private fun captureCandidates(): List<Cand> {
         val cands = ArrayList<Cand>(8)
         val seen = HashSet<Int>()
 
-        fun add(id: Int, node: AccessibilityNodeInfo?, area: Int) {
+        fun add(id: Int, node: AccessibilityNodeInfo?, area: Int, active: Boolean) {
             if (node == null) return
             val p = node.packageName?.toString()
             if (p == SYSTEM_UI_PKG) return
             if (!seen.add(id)) return
             // 包名读不到（PopupWindow 常见）也收，交给调用方用 lastFgPkg 补
-            cands.add(Cand(id, node, area, p == svc.packageName))
+            cands.add(Cand(id, node, area, p == svc.packageName, active))
         }
 
         val wins = runCatching { svc.windows?.toList() }.getOrNull() ?: emptyList()
@@ -213,50 +225,55 @@ class SnapshotCapture(private val svc: SkipAccessibilityService) {
             val r = runCatching { win.root }.getOrNull() ?: continue
             val rect = Rect()
             runCatching { win.getBoundsInScreen(rect) }
-            add(win.id, r, rect.width() * rect.height())
+            add(win.id, r, rect.width() * rect.height(), runCatching { win.isActive }.getOrDefault(false))
         }
         if (cands.isEmpty()) {
-            add(0, runCatching { svc.rootInActiveWindow }.getOrNull(), 0)
+            // rootInActiveWindow 本身就是「当前焦点窗口」：按 active 处理
+            add(0, runCatching { svc.rootInActiveWindow }.getOrNull(), 0, active = true)
         }
 
         return cands
             .sortedWith(compareBy<Cand> { it.self }.thenByDescending { it.area })
-            .map { it.id to it.node }
     }
 
     /**
      * 抓不到窗口时把现场写进外部目录。
      * release 包读不到 logcat（部分 ROM 直接关掉），这里是唯一能事后查的证据。
+     *
+     * 0.18.21（审查 P2-8）：整段下沉 IO 线程——除 writeText 落外部目录外，
+     * 前面还要逐窗口读 root/bounds（跨进程），原来都在主线程。
      */
     private fun dumpSnapFailure(attempt: Int) {
-        runCatching {
-            val base = svc.getExternalFilesDir(null) ?: svc.filesDir
-            val dir = File(base, "diag")
-            dir.mkdirs()
-            val sb = StringBuilder()
-            sb.append("time=").append(System.currentTimeMillis()).append('\n')
-            sb.append("attempt=").append(attempt).append('\n')
-            val act = runCatching { svc.rootInActiveWindow }.getOrNull()
-            sb.append("activeRoot pkg=").append(act?.packageName)
-                .append(" cls=").append(act?.className).append('\n')
-            val wins: List<AccessibilityWindowInfo> =
-                runCatching { svc.windows?.toList() }.getOrNull() ?: emptyList()
-            sb.append("windowCount=").append(wins.size).append('\n')
-            for ((i, w) in wins.withIndex()) {
-                val wr = runCatching { w.root }.getOrNull()
-                // AccessibilityWindowInfo 只有 getBoundsInScreen(Rect)，没有 getBounds()
-                val rect = Rect()
-                runCatching { w.getBoundsInScreen(rect) }
-                sb.append("win#").append(i)
-                    .append(" id=").append(w.id)
-                    .append(" type=").append(w.type)
-                    .append(" active=").append(w.isActive)
-                    .append(" pkg=").append(wr?.packageName)
-                    .append(" rootNull=").append(wr == null)
-                    .append(" bounds=").append(rect)
-                    .append('\n')
+        Io.run("snap-diag-dump") {
+            runCatching {
+                val base = svc.getExternalFilesDir(null) ?: svc.filesDir
+                val dir = File(base, "diag")
+                dir.mkdirs()
+                val sb = StringBuilder()
+                sb.append("time=").append(System.currentTimeMillis()).append('\n')
+                sb.append("attempt=").append(attempt).append('\n')
+                val act = runCatching { svc.rootInActiveWindow }.getOrNull()
+                sb.append("activeRoot pkg=").append(act?.packageName)
+                    .append(" cls=").append(act?.className).append('\n')
+                val wins: List<AccessibilityWindowInfo> =
+                    runCatching { svc.windows?.toList() }.getOrNull() ?: emptyList()
+                sb.append("windowCount=").append(wins.size).append('\n')
+                for ((i, w) in wins.withIndex()) {
+                    val wr = runCatching { w.root }.getOrNull()
+                    // AccessibilityWindowInfo 只有 getBoundsInScreen(Rect)，没有 getBounds()
+                    val rect = Rect()
+                    runCatching { w.getBoundsInScreen(rect) }
+                    sb.append("win#").append(i)
+                        .append(" id=").append(w.id)
+                        .append(" type=").append(w.type)
+                        .append(" active=").append(w.isActive)
+                        .append(" pkg=").append(wr?.packageName)
+                        .append(" rootNull=").append(wr == null)
+                        .append(" bounds=").append(rect)
+                        .append('\n')
+                }
+                File(dir, "snapfail_${System.currentTimeMillis()}.txt").writeText(sb.toString())
             }
-            File(dir, "snapfail_${System.currentTimeMillis()}.txt").writeText(sb.toString())
         }
     }
 
@@ -308,8 +325,11 @@ class SnapshotCapture(private val svc: SkipAccessibilityService) {
     }
 
     private fun captureNow(attempt: Int = 0, shotRetry: Int = 0) {
+        // 0.18.21（审查 P1-4）：销毁后不再抓快照——重试链每一环都先过这道闸。
+        // 销毁前排下的重试任务会被 onDestroy 清掉，但销毁后回调里新排的清不掉
+        if (svc.destroyed) return
         // 抓快照会在多处被 postDelayed 调度（收起通知栏后、重试等待后），
-        // 那些回调里抛异常同样会带走进程。统一在这里兜住
+        // 那些回调里抛异常同样会带走进程。统一在这里兑住
         try {
             captureNowUnsafe(attempt, shotRetry)
         } catch (t: Throwable) {
@@ -326,6 +346,9 @@ class SnapshotCapture(private val svc: SkipAccessibilityService) {
      */
     private fun retryShotIfRateLimited(errorCode: Int, shotRetry: Int, attempt: Int): Boolean {
         if (!CaptureRetry.shouldRetry(errorCode, shotRetry)) return false
+        // 0.18.21（审查 P1-4）：销毁后不排新任务——这条 postDelayed 在销毁后
+        // 重新入队，onDestroy 的 removeCallbacksAndMessages 已经过去了
+        if (svc.destroyed) return false
         svc.traceI("capture-shot-ratelimit retry=${shotRetry + 1}")
         svc.mainHandler.postDelayed({ captureNow(attempt, shotRetry + 1) }, CaptureRetry.RETRY_DELAY_MS)
         return true
@@ -357,19 +380,45 @@ class SnapshotCapture(private val svc: SkipAccessibilityService) {
             captureScreenshotOnly(attempt, fg ?: UNKNOWN_PKG, shotRetry)
             return
         }
-        // 包名优先取「不是自己」的窗口；取不到再用最后记录的前台包；
-        // 两者都没有（应用把无障碍整个屏蔽了，连事件都不发）时存成 unknown，
-        // 让用户在快照详情页手动指定目标应用——不能在这里直接报错把路堵死
+        // 包名归属（0.18.21 审查 P0-2 重写判定顺序）：
+        //
+        // 旧顺序「otherPkg（第一个非自身窗口） ?: lastFgPkg」在多窗口场景会把快照
+        // 记到错误 App 名下：分屏时 windows 里两侧 App 的窗口都可读，按面积排序
+        // 排第一的不一定是用户焦点侧；画中画同理。节点树挂在那个 App 名下、
+        // 截图却是当前全屏——用户对着截图建坐标/像素规则，规则挂错 App，那个 App
+        // 前台时按截图坐标点击 = 跨 App 误点。旧代码把窗口树包名放在比前台记录
+        // 更高的优先级，等于拿「面积」当了「用户意图」。
+        //
+        // 新顺序（每级判不清就退到下一级，全部判不清存 UNKNOWN 让用户手动指定）：
+        // 1) 焦点证据：候选里有 isActive 的非自身窗口 → 它就是用户正在操作的 App；
+        // 2) 前台记录 lastFgPkg：事件流维护的「用户在哪个 App」，但必须能在候选
+        //    窗口里找到对应窗口才信（有据可查 = 它的树能进快照）；
+        // 3) 旧的 otherPkg 兜底：仅当 lastFgPkg 为 null（目标禁无障碍、事件全丢）；
+        // 4) UNKNOWN_PKG：3) 判出的窗口与前台记录冲突时宁可不猜——挂错 App 的
+        //    规则是误点源头，UNKNOWN 只是漏跳，用户可在详情页手动指定。
+        val fg = svc.lastFgPkg
+        val activePkg = candidates.firstOrNull {
+            it.active && !it.self && it.node.packageName?.toString() != SYSTEM_UI_PKG
+        }?.node?.packageName?.toString()
         val otherPkg = candidates.firstOrNull {
-            it.second.packageName?.toString() != svc.packageName
-        }?.second?.packageName?.toString()
-        val pkg = otherPkg ?: svc.lastFgPkg ?: UNKNOWN_PKG
-        svc.traceI("capture attempt=$attempt candidates=${candidates.size} pkg=$pkg otherPkg=$otherPkg")
+            it.node.packageName?.toString() != svc.packageName
+        }?.node?.packageName?.toString()
+        val pkg = when {
+            activePkg != null -> activePkg
+            fg != null && candidates.any {
+                it.node.packageName?.toString() == fg && !it.self
+            } -> fg
+            // 前台记录存在但窗口树里找不到它的窗口（目标禁无障碍/读不到 root），
+            // 而能读到的又只有别的 App：归属判不清，交给用户手动指定
+            fg != null && otherPkg != null && fg != otherPkg -> UNKNOWN_PKG
+            else -> otherPkg ?: fg ?: UNKNOWN_PKG
+        }
+        svc.traceI("capture attempt=$attempt candidates=${candidates.size} pkg=$pkg activePkg=$activePkg otherPkg=$otherPkg fg=$fg")
         // 页面名优先用窗口事件记下来的那个；没有就用窗口根节点的类名补。
         // 补不上时规则会变成「整个 App 生效」，主界面同位置也可能被点到，
         // 所以这里宁可多找一次，也不要把空值直接写进规则
         val act = svc.lastActivityClass[pkg]?.takeIf { it.isNotBlank() }
-            ?: candidates.firstOrNull()?.second?.className?.toString()
+            ?: candidates.firstOrNull()?.node?.className?.toString()
                 ?.takeIf { it.endsWith("Activity") }
             ?: ""
         // 0.18.9：记下抓取时刻在不在开屏窗口，规则据此限定阶段
@@ -381,10 +430,10 @@ class SnapshotCapture(private val svc: SkipAccessibilityService) {
         // 应用内弹窗的关闭钮经常就在独立浮层窗口里，只抓活动窗口会漏掉它。
         // 只收本 App 的窗口（包名读不到的也算），避免把输入法、别的 App 的悬浮窗混进来。
         val windowRoots = ArrayList<Pair<Int, AccessibilityNodeInfo>>(4)
-        for ((id, r) in candidates) {
-            val p = r.packageName?.toString()
+        for (c in candidates) {
+            val p = c.node.packageName?.toString()
             if (p != null && p != pkg) continue
-            windowRoots.add(id to r)
+            windowRoots.add(c.id to c.node)
             if (windowRoots.size > SNAPSHOT_MAX_WINDOWS) break
         }
         if (windowRoots.isEmpty()) {
@@ -499,6 +548,9 @@ class SnapshotCapture(private val svc: SkipAccessibilityService) {
     private inner abstract class TakeScreenshotCallback :
         AccessibilityService.TakeScreenshotCallback {
         override fun onFailure(errorCode: Int) {
+            // 0.18.21（审查 P1-4）：飞行中的回调销毁后仍会到达，直接返回：
+            // 不重试、不弹钮、不弹 Toast（服务 context 已死，弹窗会 BadToken）
+            if (svc.destroyed) return
             svc.traceW("takeScreenshot failed: $errorCode")
             // 0.18.17：失败怎么处理交给调用方——限流会先自动重试一次，最终失败才弹钮 + 提示
             onFail(errorCode)
@@ -507,6 +559,11 @@ class SnapshotCapture(private val svc: SkipAccessibilityService) {
         abstract fun onFail(errorCode: Int)
 
         override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
+            if (svc.destroyed) {
+                // onResult 不跑，没人替我们回收：关掉 native buffer 就够
+                runCatching { screenshot.hardwareBuffer.close() }
+                return
+            }
             var shotW = 0
             var shotH = 0
             var bitmap: Bitmap? = null

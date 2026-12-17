@@ -85,11 +85,15 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
-        <!-- 保活：开机/升级兜底广播 + 15 分钟周期自检 Job -->
+        <!-- 保活：开机/升级兜底广播 + 15 分钟周期自检 Job
+             exported=false（0.18.21 审查 P2-7）：两个 action 都是系统广播，系统进程
+             向未导出的 receiver 投递不受影响（JobScheduler 的 RescheduleReceiver 同款
+             形态）；收掉导出面后第三方连"显式拉起这个组件"的路也没了，注释里原本
+             依赖 protected broadcast 的安全论证也不再是必要条件 -->
         <receiver
             android:name=".keepalive.BootReceiver"
             android:enabled="true"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />

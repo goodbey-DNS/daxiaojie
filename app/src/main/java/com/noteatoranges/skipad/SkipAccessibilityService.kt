@@ -73,6 +73,17 @@ class SkipAccessibilityService : AccessibilityService() {
     private var clicker: ClickPerformer? = null
     private var lastHandleAt = 0L
 
+    /**
+     * 服务已销毁（0.18.21 审查 P1-4）。
+     *
+     * onDestroy 只清得掉 mainHandler 上**已排**的任务；飞行中的 takeScreenshot 回调
+     * 由系统持有，销毁后照样回来——onShot → handlePixelShot → clickPoint 那条链
+     * 没人拦。快照采集的重试也一样：回调里 postDelayed 新任务，销毁时清不到。
+     * 所有系统回调入口先看这个标志，销毁后一律不再点击、不再排任务、不再弹 UI。
+     */
+    @Volatile
+    internal var destroyed = false
+
     /** 节点属性缓存：同一次事件里多次扫描复用同一份跨进程读取结果 */
     private val factsCache = NodeFactsCache()
 
@@ -452,10 +463,16 @@ class SkipAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        // 0.18.21（审查 P1-4）：先立销毁标志——飞行中的系统回调（截图/重试）回来
+        // 时靠它不再执行任何动作；再摘静态回调与已排任务。
+        destroyed = true
         // 0.18.7（codex 审查 P2-21）：先摘掉所有延迟回调与静态回调，服务销毁后不再执行
         // 任何动作（bubbleClicked 恢复 / verifySkip 重试 / 像素核验等都挂在 mainHandler）
         runCatching { mainHandler.removeCallbacksAndMessages(null) }
         com.noteatoranges.skipad.util.CaptureBubble.onClick = null
+        // 点击执行器一并置空：handlePixelShot 里 clicker?.clickPoint 的调用点
+        // 在标志检查之外再加一层实空（双保险）
+        clicker = null
         // 热窗口没走完就被销毁（换包、手动关开关）：把合并窗口还原，别把 50ms 留给下一次
         runCatching { exitHotWindow(SystemClock.elapsedRealtime()) }
         // 记账攒在内存里，服务被杀就丢了：退出前补一次落盘
@@ -912,13 +929,29 @@ class SkipAccessibilityService : AccessibilityService() {
                 val hadPrev = lastShownPkg != null
                 if (hadPrev && ep != lastShownPkg && ep !in blacklist) {
                     val now = SystemClock.elapsedRealtime()
-                    // 预热期内同样不认。这条路径会把 lastStateChangeAt 写死，即使
+                    // 预热期内同样不认。这条路径会写 lastStateChangeAt，即使
                     // enterHotWindow 因为预热返回了，开屏窗口（词表扫描）还是会开
                     val warmingUp = now - connectedAt < SERVICE_WARMUP_MS
+                    // 自证在场（0.18.21 审查 P0-3）：ep 自己最近几秒内被扫过 =
+                    // 用户本来就在这个 App 里，lastShownPkg 是被画中画/分屏带偏的
+                    // 滞后值，不是真的切 App。这时开屏窗开的是一张普通页面，
+                    // 词表（手输词还免位置闸）会在页内跑 4 秒——宁可不开（漏跳方向）。
+                    // 见 FALLBACK_SELF_EVIDENCE_MS 注释：冷启动的 App 没有新鲜自证，
+                    // 兜底功能（计算器这类不发 WSC 的应用）不受影响。
+                    val selfScan = lastEventScanAt[ep]
                     // 同一 App 一分钟内只补一次：内容变化事件比窗口事件密集得多，
                     // 不卡额度就会把「App 内换页」当成「刚切进来」，开屏窗反复重开
                     val last = splashFallbackAt[ep] ?: 0L
-                    if ((!warmingUp || warmupExempt(ep)) && now - last > SPLASH_FALLBACK_GAP_MS) {
+                    val gatesPass = (!warmingUp || warmupExempt(ep)) && now - last > SPLASH_FALLBACK_GAP_MS
+                    if (!gatesPass) {
+                        // 节流不过本来就不开窗，连日志都不必打
+                    } else if (selfScan != null && now - selfScan < FALLBACK_SELF_EVIDENCE_MS) {
+                        // 判为「自证在场」也消耗这一次额度：画中画/分屏持续在场时
+                        // 内容事件每秒都来，不消耗额度的话这行 trace 每秒都会刷一遍
+                        if (splashFallbackAt.size > 50) splashFallbackAt.clear()
+                        splashFallbackAt[ep] = now
+                        traceV("wcc-switch $ep self=${now - selfScan}ms 自证在场，判为滞后不切窗")
+                    } else {
                         if (splashFallbackAt.size > 50) splashFallbackAt.clear()
                         splashFallbackAt[ep] = now
                         traceV("wcc-switch $ep prev=$lastShownPkg")
@@ -1434,35 +1467,42 @@ class SkipAccessibilityService : AccessibilityService() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         pixelShotInFlight = true
         val token = ++pixelShotSeq
-        takeScreenshot(
-            android.view.Display.DEFAULT_DISPLAY,
-            mainExecutor,
-            object : QuietScreenshotCallback() {
-                override fun onFail(errorCode: Int) {
-                    if (token == pixelShotSeq) pixelShotInFlight = false
-                    traceV("pixel-shot-fail $pkg code=$errorCode")
-                }
+        // takeScreenshot 本身可能抛（参数非法/服务状态异常，0.18.21 审查 P2-7）：
+        // 不包的话 pixelShotInFlight 无人复位，之后所有像素检查被永久拦截
+        try {
+            takeScreenshot(
+                android.view.Display.DEFAULT_DISPLAY,
+                mainExecutor,
+                object : QuietScreenshotCallback() {
+                    override fun onFail(errorCode: Int) {
+                        if (token == pixelShotSeq) pixelShotInFlight = false
+                        traceV("pixel-shot-fail $pkg code=$errorCode")
+                    }
 
-                override fun onShot(bitmap: Bitmap?) {
-                    if (token != pixelShotSeq) {
-                        bitmap?.recycle()
-                        return
+                    override fun onShot(bitmap: Bitmap?) {
+                        if (token != pixelShotSeq) {
+                            bitmap?.recycle()
+                            return
+                        }
+                        pixelShotInFlight = false
+                        if (bitmap == null) {
+                            traceV("pixel-shot-decode-fail $pkg")
+                            return
+                        }
+                        try {
+                            handlePixelShot(pkg, splash, bitmap)
+                        } catch (t: Throwable) {
+                            traceW("pixel-shot-fail $pkg", t)
+                        } finally {
+                            bitmap.recycle()
+                        }
                     }
-                    pixelShotInFlight = false
-                    if (bitmap == null) {
-                        traceV("pixel-shot-decode-fail $pkg")
-                        return
-                    }
-                    try {
-                        handlePixelShot(pkg, splash, bitmap)
-                    } catch (t: Throwable) {
-                        traceW("pixel-shot-fail $pkg", t)
-                    } finally {
-                        bitmap.recycle()
-                    }
-                }
-            },
-        )
+                },
+            )
+        } catch (t: Throwable) {
+            if (token == pixelShotSeq) pixelShotInFlight = false
+            traceW("pixel-shot-fail $pkg request-threw", t)
+        }
     }
 
     /**
@@ -1474,6 +1514,8 @@ class SkipAccessibilityService : AccessibilityService() {
      * 超过 maxCount 次后自动停手。
      */
     private fun handlePixelShot(pkg: String, splash: Boolean, bitmap: Bitmap) {
+        // 0.18.21（审查 P1-4）：销毁后的飞行回调不再往下走（点击链的终点闸）
+        if (destroyed) return
         val now = SystemClock.elapsedRealtime()
         if (foregroundPackage() != pkg) {
             traceV("pixel-shot-skip $pkg 前台已换")
@@ -1484,6 +1526,18 @@ class SkipAccessibilityService : AccessibilityService() {
             return
         }
         if (isBadPage(pkg, now)) return
+        // 0.18.21（审查 P1-6）：截图是几百毫秒前的旧帧，回调时刻与排程时刻之间
+        // 世界可能已经变了。排程闭包检查过的三样东西，这里照样复查一遍——
+        // 否则节点规则刚点完、核验窗里排下的像素检查会在回调里命中第二次点击
+        // （同一个通用 × 图标在两个弹窗上都有时会真点出去）。
+        if (pending != null) {
+            traceV("pixel-shot-skip $pkg 核验窗内，不叠加像素点击")
+            return
+        }
+        if (lastSkipPkg == pkg && now - lastSkipAt < COOLDOWN_MS) {
+            traceV("pixel-shot-skip $pkg 冷却中")
+            return
+        }
         // 规则在排队到截图回调之间可能被改过（开关 / 删除 / 换页），重新取一次
         val rules = RuleStore.pixelRules(this, pkg, lastActivityClass[pkg].orEmpty(), splash)
         if (rules.isEmpty()) return
@@ -1609,6 +1663,8 @@ class SkipAccessibilityService : AccessibilityService() {
     }
 
     private fun runPixelVerify(pkg: String, ruleId: String, slot: Int, attempt: Int, shotRetry: Int) {
+        // 0.18.21（审查 P1-4）：销毁后不再核验也不再重排——重试链的每一环都先过这道闸
+        if (destroyed) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         if (pixelShotInFlight) {
             traceD("pixel-verify skip $pkg id=$ruleId 截图占用中")
@@ -1631,56 +1687,62 @@ class SkipAccessibilityService : AccessibilityService() {
         val tuning = EnginePrefs.pixelTuning(this)
         pixelShotInFlight = true
         val token = ++pixelShotSeq
-        takeScreenshot(
-            android.view.Display.DEFAULT_DISPLAY,
-            mainExecutor,
-            object : QuietScreenshotCallback() {
-                override fun onFail(errorCode: Int) {
-                    if (token == pixelShotSeq) pixelShotInFlight = false
-                    // 频控等一会儿补拍一次；其它失败记无法核验（不影响记账）
-                    if (CaptureRetry.shouldRetry(errorCode, shotRetry)) {
-                        mainHandler.postDelayed(
-                            { runPixelVerify(pkg, ruleId, slot, attempt, shotRetry + 1) },
-                            PixelVerify.SHOT_RETRY_DELAY_MS,
-                        )
-                    } else {
-                        traceD("pixel-verify inconclusive $pkg id=$ruleId code=$errorCode")
-                    }
-                }
-
-                override fun onShot(bitmap: Bitmap?) {
-                    if (token != pixelShotSeq) {
-                        bitmap?.recycle()
-                        return
-                    }
-                    pixelShotInFlight = false
-                    if (bitmap == null) return
-                    try {
-                        val probe = probePixelAt(
-                            bitmap, slotT.xRatio, slotT.yRatio, slotT.patchRatio, tpl, tuning,
-                        )
-                        if (probe != null && probe.score >= tuning.threshold) {
-                            val next = PixelVerify.nextDelayMs(attempt, true)
-                            if (next != null) {
-                                traceD("pixel-verify still $pkg id=$ruleId score=${probe.score} retry=${attempt + 1}")
-                                mainHandler.postDelayed(
-                                    { runPixelVerify(pkg, ruleId, slot, attempt + 1, 0) },
-                                    next,
-                                )
-                            } else {
-                                traceD("pixel-verify still-final $pkg id=$ruleId score=${probe.score} tries=${attempt + 1}")
-                            }
+        // 同 startPixelShot：请求本身抛异常时把占用标志复位，否则整条像素链永久卡死
+        try {
+            takeScreenshot(
+                android.view.Display.DEFAULT_DISPLAY,
+                mainExecutor,
+                object : QuietScreenshotCallback() {
+                    override fun onFail(errorCode: Int) {
+                        if (token == pixelShotSeq) pixelShotInFlight = false
+                        // 频控等一会儿补拍一次；其它失败记无法核验（不影响记账）
+                        if (CaptureRetry.shouldRetry(errorCode, shotRetry)) {
+                            mainHandler.postDelayed(
+                                { runPixelVerify(pkg, ruleId, slot, attempt, shotRetry + 1) },
+                                PixelVerify.SHOT_RETRY_DELAY_MS,
+                            )
                         } else {
-                            traceD("pixel-verify ok $pkg id=$ruleId tries=${attempt + 1}")
+                            traceD("pixel-verify inconclusive $pkg id=$ruleId code=$errorCode")
                         }
-                    } catch (t: Throwable) {
-                        traceW("pixel-verify-fail $pkg", t)
-                    } finally {
-                        bitmap.recycle()
                     }
-                }
-            },
-        )
+
+                    override fun onShot(bitmap: Bitmap?) {
+                        if (token != pixelShotSeq) {
+                            bitmap?.recycle()
+                            return
+                        }
+                        pixelShotInFlight = false
+                        if (bitmap == null) return
+                        try {
+                            val probe = probePixelAt(
+                                bitmap, slotT.xRatio, slotT.yRatio, slotT.patchRatio, tpl, tuning,
+                            )
+                            if (probe != null && probe.score >= tuning.threshold) {
+                                val next = PixelVerify.nextDelayMs(attempt, true)
+                                if (next != null) {
+                                    traceD("pixel-verify still $pkg id=$ruleId score=${probe.score} retry=${attempt + 1}")
+                                    mainHandler.postDelayed(
+                                        { runPixelVerify(pkg, ruleId, slot, attempt + 1, 0) },
+                                        next,
+                                    )
+                                } else {
+                                    traceD("pixel-verify still-final $pkg id=$ruleId score=${probe.score} tries=${attempt + 1}")
+                                }
+                            } else {
+                                traceD("pixel-verify ok $pkg id=$ruleId tries=${attempt + 1}")
+                            }
+                        } catch (t: Throwable) {
+                            traceW("pixel-verify-fail $pkg", t)
+                        } finally {
+                            bitmap.recycle()
+                        }
+                    }
+                },
+            )
+        } catch (t: Throwable) {
+            if (token == pixelShotSeq) pixelShotInFlight = false
+            traceW("pixel-verify-fail $pkg request-threw", t)
+        }
     }
 
     /** 改系统事件合并窗口；服务未连接或系统拒绝时静默跳过 */
@@ -1812,7 +1874,17 @@ class SkipAccessibilityService : AccessibilityService() {
             // 系统广告容器（0.17.48）：开屏渲染在容器自己的包名里，点掉之后前台回到宿主 App。
             // 这里的「跨包」正是成功的样子，不是点进广告——真按 off-app 处理的话，
             // 统计会记成「疑似点进广告」，容器页还会被拉黑 10 分钟，下一次开屏直接不动作。
-            val outcome = VerifyJudge.classify(p.pkg, fg, SYSTEM_AD_GATEWAYS)
+            val outcome = VerifyJudge.classify(p.pkg, fg, SYSTEM_AD_GATEWAYS, homePkgs)
+            if (outcome == VerifyOutcome.USER_LEFT) {
+                // 0.18.21（审查 P1-5）：核验窗内用户自己回了桌面——点进广告落地页
+                // 去的是别的 App/浏览器/商店，回桌面的只能是用户动作。不拉黑
+                // （否则读不到 Activity 的 App 整包静默 10 分钟）、不记误报统计、
+                // 也不计 verified（跳没跳成无从判断，宁可漏记）
+                traceD("user-left ${p.pkg} → $fg（用户切走），不拉黑不记账")
+                splashClosedAt[p.pkg] = now
+                pending = null
+                return
+            }
             if (outcome == VerifyOutcome.OFF_APP) {
                 traceD("off-app ${p.pkg} → $fg，不计入跳过")
                 markBadPage(p.pkg, now)
@@ -1963,7 +2035,17 @@ class SkipAccessibilityService : AccessibilityService() {
     }
 
     private fun markBadPage(pkg: String, now: Long) {
-        if (badPageUntil.size > 100) badPageUntil.clear()
+        // 0.18.21（审查 P2-10）：超限不再 clear() 一刀切——那一刀会把仍生效的
+        // 误点页静默标记整个清掉，保护失效后恢复动手，方向正好与
+        // 「宁可漏跳不可误点」相反。改为：先清**已过期**的；还超限才裁
+        // 「到期最早」的条目（保护期最短的先走），保住保护期最长的那些。
+        if (badPageUntil.size >= BAD_PAGE_MAX) {
+            badPageUntil.entries.removeAll { it.value <= now }
+            while (badPageUntil.size >= BAD_PAGE_MAX) {
+                val victim = badPageUntil.entries.minByOrNull { it.value } ?: break
+                badPageUntil.remove(victim.key)
+            }
+        }
         badPageUntil[badPageKey(pkg)] = now + BAD_PAGE_MS
     }
 
@@ -2307,14 +2389,23 @@ class SkipAccessibilityService : AccessibilityService() {
     /**
      * 像素规则用的静默截图回调（0.18.12）：失败只落痕，不弹 Toast、不弹悬浮钮——
      * 这条通道是后台自动跑的，弹窗只会打扰用户。
+     *
+     * 0.18.21（审查 P1-4）：回调由系统持有，服务销毁后仍会到达——基类先看
+     * [destroyed]，销毁后直接回收位图返回，onShot / onFail 一律不再执行。
      */
     @RequiresApi(Build.VERSION_CODES.R)
     private inner abstract class QuietScreenshotCallback : AccessibilityService.TakeScreenshotCallback {
         override fun onFailure(errorCode: Int) {
+            if (destroyed) return
             onFail(errorCode)
         }
 
         override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
+            if (destroyed) {
+                // 只需关掉 native buffer 就够——onShot 不跑，没有位图要收
+                runCatching { screenshot.hardwareBuffer.close() }
+                return
+            }
             var bitmap: Bitmap? = null
             try {
                 val hw = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
@@ -2380,20 +2471,34 @@ class SkipAccessibilityService : AccessibilityService() {
 
     /** 按结构路径在「本 App 的任一窗口」里找节点：纯图标按钮没有文字/ID 时的主路径 */
     private fun findByPathAnyWindow(pkg: String, path: String, winId: Int = 0): AccessibilityNodeInfo? {
-        val roots = ArrayList<Pair<Int, AccessibilityNodeInfo>>(4)
+        class Root(val winId: Int, val node: AccessibilityNodeInfo, val active: Boolean)
+
+        val roots = ArrayList<Root>(4)
         runCatching {
             windows?.forEach { w ->
                 val r = w.root ?: return@forEach
-                if (r.packageName?.toString() == pkg) roots.add(w.id to r)
+                if (r.packageName?.toString() == pkg) {
+                    roots.add(Root(w.id, r, runCatching { w.isActive }.getOrDefault(false)))
+                }
             }
         }
         runCatching { rootInActiveWindow }
             .getOrNull()
-            ?.let { if (it.packageName?.toString() == pkg) roots.add(-1 to it) }
-        // 优先抓取时那个窗口：同一个 App 的主窗口和浮层窗口路径前缀往往一样，
-        // 在错的窗口上解出来会点到另一个控件
-        val ordered = if (winId != 0) roots.sortedByDescending { it.first == winId } else roots
-        for ((_, r) in ordered) findByPath(r, path)?.let { return it }
+            ?.let { if (it.packageName?.toString() == pkg) roots.add(Root(-1, it, true)) }
+        // 排序（0.18.21 审查 P1-7 重写）：
+        // 1. 抓取时那个窗口最优先——主窗口与浮层窗口路径前缀往往一样，在错的窗口上
+        //    解出来会点到另一个控件；
+        // 2. 其次是**活动窗口**（正在接收输入的那一个 = 用户眼前的画面）。
+        //    nodeWinId == 0 有歧义：它既是「没记」的默认值，也可能是系统给窗口分配的
+        //    真实 id。以前这时按 windows 列表顺序盲试第一个同包窗口——列表顺序与
+        //    「用户在哪个窗口」没有必然关系，配合节点校验 ±40% 尺寸容差，网格布局
+        //    的同规格按钮能被误认成目标。改按活动窗口优先：判错方向是漏跳
+        //    （选错窗口→校验不过→放弃），不新增误点面。
+        val ordered = roots.sortedWith(
+            compareByDescending<Root> { it.winId != 0 && it.winId == winId }
+                .thenByDescending { it.active },
+        )
+        for (r in ordered) findByPath(r.node, path)?.let { return it }
         return null
     }
 
@@ -2671,6 +2776,13 @@ class SkipAccessibilityService : AccessibilityService() {
          */
         const val BAD_PAGE_MS = 10 * 60_000L
 
+        /**
+         * 误点页标记的容量上限（0.18.21 审查 P2-10）：超限走「过期清理 + 裁最早
+         * 到期」，不再 clear() 一刀切（见 [markBadPage]）。100 个不同的页面标记
+         * 本身已经是极罕见的量级，容量上限只是防内存无界增长。
+         */
+        const val BAD_PAGE_MAX = 100
+
         // v5 起用 IMPORTANCE_DEFAULT + 自定义折叠视图：LOW/MIN 会被归进静默通知，
         // 下拉里看不到；DEFAULT 才能保证折叠状态直接显示「抓取」按钮
         const val SNAP_CHANNEL = "snapshot_v5"
@@ -2717,6 +2829,21 @@ class SkipAccessibilityService : AccessibilityService() {
          * 一分钟一次足够覆盖冷启动，又能挡住 App 内换页把开屏窗反复重开。
          */
         const val SPLASH_FALLBACK_GAP_MS = 60_000L
+
+        /**
+         * 「内容变化兜底」的自证在场窗口（0.18.21，审查 P0-3）。
+         *
+         * 事件包名 ep 自己在最近这几秒内就被扫描过（[lastEventScanAt] 有新鲜记录），
+         * 说明用户**本来就**在这个 App 里操作——不是刚切进来，是 lastShownPkg 滞后了
+         * 一拍（画中画/分屏把前台记录带偏的典型形态）。这时开屏窗会开在一张普通页
+         * 面上，词表在里面跑 4 秒，页内控件就可能被当成开屏按钮点掉。
+         *
+         * 反向校验不误伤兜底功能：兜底要接住的是「冷启动不发 WSC」的应用（计算器），
+         * 冷启动前这个包不可能在最近几秒内发过事件；最近用过的应用（返回桌面再进）
+         * 大概率有 splash 重现，但那是 WSC 的活，轮不到兜底路径。3 秒取的是
+         * 「A→B→A 快速往返」的上界：这么快的往返不会重新出开屏，压掉是对的。
+         */
+        const val FALLBACK_SELF_EVIDENCE_MS = 3_000L
 
         /** 节点矩形去重的分桶宽度（px）：相邻两帧的 bounds 会抖 1~2px，精确相等去不掉重复 */
         const val RECT_BUCKET_PX = 8
