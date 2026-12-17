@@ -78,8 +78,13 @@
 - 单测 **250 条 0 失败**（18 个测试类，XML 汇总）；`lintRelease` No issues found
   （warningsAsErrors 下 BUILD SUCCESSFUL）；APK **3,215,400 B**
   （`dist\daxiaojie-0.18.21-release.apk`；0.18.20 已移回收站）；versionCode 193。
-- **真机未验**（2026-12-17 adb 无在线设备）：P0-2 分屏归属、P0-3 画中画自证闸、
-  P1-5 Home 判定等行为级修复待 `ac250e7d` 上线后按测试报告第 41 节清单补验。
+- **真机验证（ac250e7d，0.18.21/193 覆盖安装，报告 §42）**：探针回归 S1/S5/D1 **3/3 PASS**
+  （S1 首跑 FAIL 定位为服务重启后预热期误报，非回归）；**P1-5 USER_LEFT 实测 PASS**
+  （点击后核验窗内按 Home → `user-left … 不拉黑不记账`，无 off-app/无误报）；
+  **P0-2 证据链日志实测**（`capture attempt=… activePkg=… otherPkg=… fg=…` 单窗三证一致归属正确）；
+  **P0-3 反向验证**（wcc 兜底三次正常开窗，探针自证过期时不受自证闸影响）；快照抓取
+  闭环正常；运行期 crash buffer 0 条（含服务重启 1 次 + dump 抢绑销毁重连 6 次）。
+- 留观察项：分屏多窗正向用例、PiP 自证闸正向用例、词表满额 Toast（见报告 §42）。
 
 ### 踩坑
 
