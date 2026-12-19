@@ -2,6 +2,51 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.23 - 2026-12-19 · 开屏窗口自适应：品牌页先出、广告晚到也能等到（4s → 最长 8s）
+
+### 需求
+
+- 2026-12-19 基线（报告 §47）：42 轮冷启动里迅雷 3/3 命中，但 `hot-hit` 落在 3.18s / 3.66s——
+  4 秒窗口只剩 0.3–0.8s 余量；广告/加载慢一点就漏。
+
+### 改法
+
+- 新 `core/SplashExtend.kt`（纯函数，可 JVM 单测）：
+  - `looksSplashLike(cls)`：简单类名小写包含 `splash` / `launch` / `loading` / `startup` 之一
+    （**不含 `welcome`**——淘宝 `WelcomeActivity` 就是主界面 Activity）；
+  - `shouldExtend(cls, now, windowStart, originalSwitchAt, windowMs)`：必须在当前窗口内
+    （`now - windowStart <= windowMs`）、总时长 `now - originalSwitchAt <= MAX_TOTAL_MS(8000)`；
+  - `EXTRA_SCAN_BUDGET = 40`。
+- `SkipAccessibilityService`：
+  - 新 `splashSwitchAt`（本轮最初切入时刻；freshSwitch / wcc-switch / 续窗 REOPEN 三处与 `lastStateChangeAt` 同步写）；
+  - 新 `hotScanBudget`（默认 `HOT_MAX_SCANS=40`；顺延时 `maxOf(hotScanBudget, hotScanCount + 40)`）；
+    `scanAndAct` / 同包额外窗口 / `scheduleActiveScan` 三处预算检查改读它；
+  - 同包 WSC（非 freshSwitch）在 `maybeReopenAfterHit` 之后调 `maybeExtendSplashWindow(ep, realCn)`：
+    热窗口还开着（`hotPkg==pkg`、未被点掉）且 `SplashExtend.shouldExtend` 通过 →
+    `lastStateChangeAt[ep]=now`、`hotUntil=now+4000`、补扫描预算，日志 `splash-extend $pkg cls=… +Nms`；
+  - 闸门一个没松：主界面闸、危险词一票否决、贴角例外、冷却、核验全部照旧。
+- 版本 0.18.23 / versionCode 195。
+
+### 新增单测（256 → 261 条）
+
+- `core/SplashExtendTest`（5）：像开屏类名才认（Welcome / FrameLayout 不算）；窗口内总时长未超才延；
+  过期窗口不延（4000 边界）；8 秒封顶；非法时间/非开屏类名不延。
+
+### 验证
+
+- 单测 **261 条 0 失败**；`lintRelease` No issues found；APK **3,216,824 B**（`dist\daxiaojie-0.18.23-release.apk`）。
+- 真机 `ac250e7d`（0.18.23/195 覆盖安装；覆盖安装后 MIUI 把无障碍设置清成 null，`settings put` 打开后等 20 秒预热）：
+  - 迅雷冷启动：`wsc …launch.LaunchActivity` → `splash-extend com.xunlei.downloadprovider cls=LaunchActivity +688ms`
+    （再来一次 `+711ms`）→ `hot-hit com.xunlei.downloadprovider 3193ms 规则=splash-common-text` →
+    `verified com.xunlei.downloadprovider 「跳过 5」 (attempts=1)` ✓；
+  - 抖音：WSC 是 `…main.MainActivity` → **无** splash-extend，`hot-close … scans=28 hits=0`（无广告，不延窗）✓；
+  - 淘宝：WSC 是 `com.taobao.tao.welcome.Welcome` → **无** splash-extend（Welcome 不算）→ `hot-close … scans=21 hits=0` ✓。
+
+### 踩坑
+
+- `adb install -r` 覆盖安装后 MIUI 会把 `enabled_accessibility_services` 清成 null、`accessibility_enabled=0`；
+  `settings put` 重新打开后等 20 秒预热再测（旧记录已见）。
+
 ## 0.18.22 - 2026-12-19 · 修复：重启手机后第一次打开 App 不开热窗口（开屏/弹窗不跳过）
 
 ### 需求

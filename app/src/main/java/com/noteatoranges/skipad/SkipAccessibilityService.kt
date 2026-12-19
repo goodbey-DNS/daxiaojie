@@ -34,6 +34,7 @@ import com.noteatoranges.skipad.core.RetryDecision
 import com.noteatoranges.skipad.core.RetryWindow
 import com.noteatoranges.skipad.core.RuleGate
 import com.noteatoranges.skipad.core.SkipRule
+import com.noteatoranges.skipad.core.SplashExtend
 import com.noteatoranges.skipad.core.SwitchFreshness
 import com.noteatoranges.skipad.core.TransitionDemoter
 import com.noteatoranges.skipad.core.VerifyJudge
@@ -174,6 +175,9 @@ class SkipAccessibilityService : AccessibilityService() {
     private var hotScanCount = 0
     private var hotScanTask: Runnable? = null
 
+    /** 热窗口扫描预算：默认 [HOT_MAX_SCANS]，窗口顺延（0.18.23）时按次补 [SplashExtend.EXTRA_SCAN_BUDGET] */
+    private var hotScanBudget = HOT_MAX_SCANS
+
     /** 系统默认的事件合并窗口（xml 里的 300），热窗口结束后恢复成它 */
     private var baseNotifTimeout = 300L
 
@@ -260,6 +264,9 @@ class SkipAccessibilityService : AccessibilityService() {
 
     /** 每个 App 最近一次"新窗口出现"的时间与前台 Activity 类名 */
     private val lastStateChangeAt = HashMap<String, Long>()
+
+    /** 每个 App 本轮最初切进来的时刻（0.18.23 窗口顺延的封顶基准）；与 lastStateChangeAt 同步写 */
+    private val splashSwitchAt = HashMap<String, Long>()
 
     /**
      * 桌面包名集合。
@@ -796,6 +803,7 @@ class SkipAccessibilityService : AccessibilityService() {
                 retryAct[pkg] = newAct
                 splashClosedAt.remove(pkg)
                 lastStateChangeAt[pkg] = now
+                splashSwitchAt[pkg] = now
                 splashState[pkg] = false          // 让下面的状态翻转日志能打出 open
                 // 清掉本包所有规则的冷却与计数。
                 //
@@ -902,7 +910,9 @@ class SkipAccessibilityService : AccessibilityService() {
                 // 开屏窗口只从「真的切到这个 App 的那一刻」起算：开屏页跳主界面会再来一个
                 // WSC，若每次都刷新，主界面前 6 秒也会被当成开屏——那正是误点的来源
                 if (freshSwitch) {
-                    lastStateChangeAt[ep] = SystemClock.elapsedRealtime()
+                    val switchAt = SystemClock.elapsedRealtime()
+                    lastStateChangeAt[ep] = switchAt
+                    splashSwitchAt[ep] = switchAt
                     // 真的切到这个 App = 新的一轮：清掉「本页已点过」的矩形记录。
                     // 不清的话，微博、淘宝这类单 Activity 应用第二次冷启动时开屏页
                     // 还是同一个 Activity，onPageChanged 会提前返回，记录一直留着，
@@ -921,7 +931,11 @@ class SkipAccessibilityService : AccessibilityService() {
                 // 受控 App 实测：第二个 Activity 的 WSC 只报 android.widget.FrameLayout，
                 // 被 isSystemUiClass 当成系统控件滤掉，续窗整整晚了一段，落在第三段才触发。
                 // 真实 360 报的是真类名，两条路都要能走通。
-                if (!freshSwitch) maybeReopenAfterHit(ep, cn.orEmpty())
+                if (!freshSwitch) {
+                    maybeReopenAfterHit(ep, cn.orEmpty())
+                    // 0.18.23：同包又报来「像开屏/启动页」的 WSC → 把还开着的开屏窗口顺延（总上限 8 秒）
+                    maybeExtendSplashWindow(ep, realCn)
+                }
                 val act = realCn ?: lastActivityClass[ep].orEmpty()
                 realCn?.let { lastActivityClass[ep] = it }
                 // 换页：清属性缓存、清规则计数、下次事件重建扫描器
@@ -976,6 +990,7 @@ class SkipAccessibilityService : AccessibilityService() {
                         traceV("wcc-switch $ep prev=$lastShownPkg")
                         lastShownPkg = ep
                         lastStateChangeAt[ep] = now
+                        splashSwitchAt[ep] = now
                         // 这条兜底路径同样代表「新的一轮」，必须和 WSC 的 freshSwitch
                         // 分支清一样的东西。0.17.58 只补了续窗三个状态，漏了规则计数——
                         // 后果是 0.17.60 跑批发现的：小米广告容器第一次成功点掉用掉
@@ -1065,7 +1080,7 @@ class SkipAccessibilityService : AccessibilityService() {
         // 扫描总预算：事件路径与主动路径共用同一个计数。开屏 4 秒里两条路径叠起来
         // 最多扫 40 次全树（每次 15~25ms），再多就是拿主线程换那点运气
         if (splash && isHot(now)) {
-            if (hotScanCount >= HOT_MAX_SCANS) return false
+            if (hotScanCount >= hotScanBudget) return false
             hotScanCount++
         }
 
@@ -1195,7 +1210,7 @@ class SkipAccessibilityService : AccessibilityService() {
                 if (sameRoot(r0, root)) continue
                 if (runCatching { r0.packageName?.toString() }.getOrNull() != pkg) continue
                 if (isHot(now)) {
-                    if (hotScanCount >= HOT_MAX_SCANS) {
+                    if (hotScanCount >= hotScanBudget) {
                         traceV("hot-budget $pkg 额外窗口未扫")
                         break
                     }
@@ -1363,6 +1378,28 @@ class SkipAccessibilityService : AccessibilityService() {
         hotOpenedAt > 0 && now - hotOpenedAt <= HOT_CORNER_WINDOW_MS
 
     /**
+     * 开屏窗口自适应（0.18.23）：见 [SplashExtend]。
+     *
+     * 切进 App 后 4 秒内，同包又报来一个像开屏/启动页（Splash / Launch / Loading / Startup）的 WSC，
+     * 就把窗口起点顺延到这一刻（总上限 8 秒），并给热窗口补扫描预算。
+     * 起因：迅雷冷启动先品牌页再出广告，hot-hit 落在 3.18s / 3.66s，4 秒窗口只剩 0.3–0.8s 余量。
+     * 只延还开着的窗口（hotPkg==pkg、未点掉），不重开旧窗口；主界面闸、危险词、贴角例外、
+     * 冷却等闸门全部不变，只是扫描多几秒。
+     */
+    private fun maybeExtendSplashWindow(pkg: String, cls: String?) {
+        if (hotPkg != pkg) return
+        val now = SystemClock.elapsedRealtime()
+        val start = lastStateChangeAt[pkg] ?: return
+        val orig = splashSwitchAt[pkg] ?: return
+        if (start <= (splashClosedAt[pkg] ?: 0L)) return
+        if (!SplashExtend.shouldExtend(cls, now, start, orig, SPLASH_WINDOW_MS)) return
+        lastStateChangeAt[pkg] = now
+        hotUntil = now + SPLASH_WINDOW_MS
+        hotScanBudget = maxOf(hotScanBudget, hotScanCount + SplashExtend.EXTRA_SCAN_BUDGET)
+        traceV("splash-extend $pkg cls=${cls?.substringAfterLast('.')} +${now - orig}ms")
+    }
+
+    /**
      * 进入热窗口：把系统事件合并窗口压到 50ms，并起主动扫描。
      *
      * 只在「真的切到某个 App」时调用。重复切同一个 App 会重开窗口，
@@ -1385,6 +1422,7 @@ class SkipAccessibilityService : AccessibilityService() {
         hotUntil = now + SPLASH_WINDOW_MS
         hotOpenedAt = now
         hotScanCount = 0
+        hotScanBudget = HOT_MAX_SCANS
         hotHitCount = 0
         setNotifTimeout(HOT_NOTIF_TIMEOUT)
         scheduleActiveScan()
@@ -1787,7 +1825,7 @@ class SkipAccessibilityService : AccessibilityService() {
                 exitHotWindow(now)
                 return@Runnable
             }
-            if (hotScanCount >= HOT_MAX_SCANS) {
+            if (hotScanCount >= hotScanBudget) {
                 traceV("hot-budget $pkg ${hotScanCount}")
                 exitHotWindow(now)
                 return@Runnable
