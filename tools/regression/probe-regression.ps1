@@ -11,7 +11,7 @@
       被引擎点掉 → 探针跳回 com.test.splashprobe/.MainActivity（CLICKED）
       没被点     → 仍停在 com.test.splashprobe/.SceneActivity（STAY）
 
-    每次换场景前 force-stop 探针（清掉上一场景状态）；page 模式先用 monkey 起 App 等 5.5 秒，
+    每次换场景前 force-stop 探针（清掉上一场景状态）；page 模式先用 am start 起 App，等它落到 MainActivity，
     过掉 4 秒开屏窗后再 am start SceneActivity。场景之间有 4.2 秒冷却，避免上一场景的点击/跳转串场。
     前置：探针已安装、大小姐已装好且无障碍服务处于绑定状态、设备已解锁（脚本会唤醒并保持常亮）。
     装完新包 / 服务刚重连的 20 秒内是预热窗（SERVICE_WARMUP_MS），引擎不发热窗口——
@@ -75,6 +75,15 @@ if (-not $Serial) {
 
 function Sh([string[]]$a) { & $Adb -s $Serial @a }
 
+# 冷启动 App：用 am start 起 LAUNCHER 组件，不用 monkey——实测 monkey 会把系统
+# 方向锁定顶开（accelerometer_rotation 0→1），见 CHANGELOG 0.17.76「测试环境」。
+function Start-App([string]$pkg) {
+    $comp = ((Sh @('shell', 'cmd', 'package', 'resolve-activity', '--brief', '-c', 'android.intent.category.LAUNCHER', $pkg)) | Select-Object -Last 1)
+    if ($comp) { $comp = $comp.Trim() }
+    if ($comp -match '/') { Sh @('shell', 'am', 'start', '-n', $comp) | Out-Null }
+    else { Write-Host "[WARN] resolve-activity failed: $pkg -> $comp" }
+}
+
 function Get-FocusState {
     $line = (Sh @('shell', 'dumpsys', 'window') | Select-String 'mCurrentFocus' | Select-Object -First 1).Line
     if ($line -match 'splashprobe[/].*MainActivity') { return 'CLICKED' }
@@ -86,9 +95,16 @@ function Invoke-Scene([string]$scene, [string]$m) {
     Sh @('shell', 'am', 'force-stop', $ProbePkg) | Out-Null
     Start-Sleep -Milliseconds 500
     if ($m -eq 'page') {
-        # 同包预热：先开探针主界面等 5.5 秒（过 4 秒开屏窗），再开场景页 → 页内阶段
-        Sh @('shell', 'monkey', '-p', $ProbePkg, '-c', 'android.intent.category.LAUNCHER', '1') | Out-Null
-        Start-Sleep -Milliseconds 5500
+        # 同包预热：先开探针主界面，等它自己的 5 秒倒计时走完落到 MainActivity（过掉 4 秒开屏窗），
+        # 再开场景页 → 页内阶段。不能用固定 5.5 秒：am start 起得快，会和倒计时抢跑，MainActivity 反而盖在 SceneActivity 上
+        Start-App $ProbePkg
+        $deadline = (Get-Date).AddSeconds(12)
+        while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 400
+            $fl = (Sh @('shell', 'dumpsys', 'window') | Select-String 'mCurrentFocus' | Select-Object -First 1).Line
+            if ($fl -match 'splashprobe[/].*MainActivity') { break }
+        }
+        Start-Sleep -Milliseconds 400
         Sh @('shell', 'am', 'start', '-n', "$ProbePkg/.SceneActivity", '--es', 'scene', $scene) | Out-Null
     } else {
         Sh @('shell', 'input', 'keyevent', 'KEYCODE_HOME') | Out-Null
