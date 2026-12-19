@@ -2,6 +2,45 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.24 - 2026-12-19 · 贴角例外放宽（要有广告证据）+ 内置开屏关闭钮 viewId
+
+### 需求
+
+- 继续 0.18.24：「贴角例外放宽 / 内置 viewId」（路线图第 3 步）。
+
+### 改法
+
+- **贴角例外放宽（有证据才放）**：新 `core/CornerGate.kt`（纯函数，JVM 可测）：
+  - `alwaysAllowed(id)` = `splash-common-text` / `splash-countdown*`（贴角无条件享主界面闸例外，0.18.11 京东实测）；
+  - `closeNeedsEvidence(id)` = `splash-close-text` / `splash-close-symbol`；
+  - `isSplashTextRuleId(id)` = 两者并集（四族开屏文本规则仍要过主界面闸）；
+  - `cornerAllowed(id, hasAdEvidence)` = `alwaysAllowed(id) || (closeNeedsEvidence(id) && hasAdEvidence)`。
+  - `SkipAccessibilityService`：`isSplashTextRule` 改调 `CornerGate.isSplashTextRuleId`；
+    `cornerExceptionAllowed(id, root, hit)` 改为：关闭词/X 符号贴角时还要 `hasAdEvidence(root, hit)`
+    （SDK 前缀 viewId / 「广告」「推广」等短文案 / 倒计时数字配跳过类文案）才放行；
+    没广告证据的首页角落「关闭 / ×」仍被拒（0.18.13 防线保留）。
+- **内置开屏关闭钮 viewId**（`core/SkipRule.kt` 新内置规则 `splash-close-viewid`）：
+  - `viewIds = ["splash"]` + `viewIdNeeds = ["close","dismiss","skip","cancel","关闭","跳过"]` 双条件（id 同时含 splash 与关闭语义）；
+  - 覆盖 App 自己命名的开屏关闭钮（`splash_close` / `splashAdClose` / `splash_skip_btn`）——按钮是纯图、无文字无 desc 时文本规则够不着；
+  - viewId 规则不走主界面闸（名字本身是强证据），与 `ad-skip-viewid` / `ad-sdk-viewid` 互补；
+  - `BuiltinRules.ids` 增补新 id（核验依赖这份集合）。
+- 版本 0.18.24 / versionCode 196。
+
+### 新增单测（261 → 267 条）
+
+- `core/CornerGateTest`（5）：跳过/倒计时贴角无条件放行；关闭词/X 无证据仍拒；有证据放行；未知 id 不放行；
+  五族文本规则过闸、viewId 规则不过闸。
+- `core/BuiltinRuleLogicTest`：`splash-close-viewid` 命中 `splash_close` / `splashAdClose` / `splash_skip_btn` /
+  `splash_dialog_dismiss`，不命中 `splash_ad_download` / `splash_loading` / `close_btn` / `main_splash_banner`；`ids` 集合加入新 id。
+
+### 验证
+
+- 单测 **267 条 0 失败**；`lintRelease` No issues found；APK **3,217,568 B**（`dist\daxiaojie-0.18.24-release.apk`；0.18.23 已入回收站）。
+- 真机 `ac250e7d`（0.18.24/196 覆盖安装）：
+  - 探针回归 `-Mode splash -Scenes S1,S5,D1,P7,C1` → **5/5 PASS**（S1/D1/P7/C1 CLICKED，S5 STAY）；
+  - 迅雷冷启动：`splash-extend … LaunchActivity +786ms` → `hot-hit … 3230ms 规则=splash-common-text` → `verified 「跳过 5」(attempts=1)`（窗口自适应 + 原有文本命中未受影响）；
+  - 新 viewId 规则与贴角证据闸本轮没有真机广告样本，由单测 + 代码走查覆盖。
+
 ## 0.18.23 - 2026-12-19 · 开屏窗口自适应：品牌页先出、广告晚到也能等到（4s → 最长 8s）
 
 ### 需求

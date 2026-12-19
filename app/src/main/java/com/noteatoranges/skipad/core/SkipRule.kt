@@ -216,6 +216,18 @@ object BuiltinRules {
             cooldownMs = BUILTIN_COOLDOWN_MS,
             maxCount = BUILTIN_MAX_COUNT,
         ),
+        // 0.18.24：非 SDK 前缀的开屏关闭钮 viewId（App 自己的命名，如 splash_close / splashAdSkip）。
+        // 与 ad-sdk-viewid 同样的双条件：id 里要有 splash，还要有关闭语义——两条同时满足的名字
+        // 只可能是开屏页的关闭/跳过按钮，不会是首页业务控件（首页不会有 splash_*_close）。
+        // viewId 规则不走主界面闸（名字本身就是强证据），与文本规则互补：
+        // 按钮是纯图、无文字无 desc 时，文本规则够不着，只能靠这一条。
+        SkipRule(
+            id = "splash-close-viewid",
+            viewIds = listOf("splash"),
+            viewIdNeeds = listOf("close", "dismiss", "skip", "cancel", "关闭", "跳过"),
+            cooldownMs = BUILTIN_COOLDOWN_MS,
+            maxCount = BUILTIN_MAX_COUNT,
+        ),
         SkipRule(
             id = "splash-common-text",
             // zh-CN/zh-TW/ja/ko/en 常见"跳过"文案；contains 匹配天然覆盖"跳过 3""Skip 5s"

@@ -164,6 +164,21 @@ class BuiltinRuleLogicTest {
     }
 
     @Test
+    fun `splash 加关闭语义的 viewId 无 SDK 前缀也命中`() {
+        // 0.18.24：App 自己的命名（splash_close / splashAdSkip）——按钮纯图、无文字时的开屏关闭钮
+        val r = rule("splash-close-viewid")
+        assertTrue(r.viewIdHit("com.x:id/splash_close"))
+        assertTrue(r.viewIdHit("com.x:id/splashAdClose"))
+        assertTrue(r.viewIdHit("com.x:id/splash_skip_btn"))
+        assertTrue(r.viewIdHit("com.x:id/splash_dialog_dismiss"))
+        // 只有 splash 没有关闭语义，或只有关闭语义不叫 splash → 不认
+        assertFalse(r.viewIdHit("com.x:id/splash_ad_download"))
+        assertFalse(r.viewIdHit("com.x:id/splash_loading"))
+        assertFalse(r.viewIdHit("com.x:id/close_btn"))
+        assertFalse(r.viewIdHit("com.x:id/main_splash_banner"))
+    }
+
+    @Test
     fun `内置规则 id 集合覆盖核验依赖的全部条目`() {
         // 核验靠这个集合判断「这条命中该用内置扫描器复核」。规则改名而这里没跟上，
         // 结果就是又退回「点完就记账」——统计重新开始说谎，且没有任何报错。
@@ -171,6 +186,7 @@ class BuiltinRuleLogicTest {
             setOf(
                 "ad-skip-viewid",
                 "ad-sdk-viewid",
+                "splash-close-viewid",
                 "splash-common-text",
                 "splash-close-text",
                 "splash-close-symbol",

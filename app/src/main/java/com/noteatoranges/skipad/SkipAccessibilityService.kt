@@ -19,6 +19,7 @@ import com.noteatoranges.skipad.capture.SnapshotCapture
 import com.noteatoranges.skipad.core.BuiltinRules
 import com.noteatoranges.skipad.core.CaptureRetry
 import com.noteatoranges.skipad.core.ClickPerformer
+import com.noteatoranges.skipad.core.CornerGate
 import com.noteatoranges.skipad.core.CornerSkipFinder
 import com.noteatoranges.skipad.core.EngineTrace
 import com.noteatoranges.skipad.core.GateVerdict
@@ -1180,7 +1181,7 @@ class SkipAccessibilityService : AccessibilityService() {
             // 0.18.13：只有「跳过 / 倒计时」享贴角例外；「关闭 / ×」不享——首页角落的
             // 关闭钮（WebView 关闭、活动条关闭）比「跳过」常见得多，宁漏不误点
             val cornerOk = kwHit != null && isCornerSkipHit(kwHit.first, w, h) &&
-                cornerExceptionAllowed(kwHit.second.id)
+                cornerExceptionAllowed(kwHit.second.id, root, kwHit.first)
             if (mainLike && kwHit != null && !cornerOk) {
                 traceD("splash-text-in-app $pkg 规则=${kwHit.second.id} 页面像主界面，不点")
                 dbg = "reject=splash-text-in-app 规则=${kwHit.second.id}"
@@ -1230,7 +1231,7 @@ class SkipAccessibilityService : AccessibilityService() {
                     // （可滚动列表 + 右上「跳过」）会被这条支路点掉（WRONG-APP-SKIP）。
                     val h2Main = h2 != null && isSplashTextRule(h2.second.id) && inAppPage(r0)
                     val h2CornerOk = h2 != null && isCornerSkipHit(h2.first, w, h) &&
-                        cornerExceptionAllowed(h2.second.id)
+                        cornerExceptionAllowed(h2.second.id, r0, h2.first)
                     if (h2Main && h2 != null && !h2CornerOk) {
                         traceD("splash-text-in-app $pkg 规则=${h2.second.id} 页面像主界面，不点(win#${w0.id})")
                         dbg = "reject=splash-text-in-app 规则=${h2.second.id}"
@@ -2324,13 +2325,22 @@ class SkipAccessibilityService : AccessibilityService() {
      * 「跳过类」开屏文本规则：内置跳过词 + 倒计时两族 + 关闭词/X 两族（0.18.13）。
      * 这几族都要过「页面像主界面就不点」的闸（[inAppPage]）。
      */
-    private fun isSplashTextRule(id: String): Boolean =
-        id == "splash-common-text" || id.startsWith("splash-countdown") ||
-            id == "splash-close-text" || id == "splash-close-symbol"
+    private fun isSplashTextRule(id: String): Boolean = CornerGate.isSplashTextRuleId(id)
 
-    /** 只有「跳过 / 倒计时」享主界面闸的贴角例外；关闭词与 X 符号不享（0.18.13） */
-    private fun cornerExceptionAllowed(id: String): Boolean =
-        id == "splash-common-text" || id.startsWith("splash-countdown")
+    /**
+     * 贴角小按钮能否破主界面闸（0.18.24）：
+     * - 「跳过 / 倒计时」无条件享贴角例外（0.18.11 京东实测）；
+     * - 「关闭词 / X 符号」还要页面带广告证据（[hasAdEvidence]）才放行——没证据的首页角落关闭钮仍被拒（0.18.13 防线保留）。
+     */
+    private fun cornerExceptionAllowed(
+        id: String,
+        root: AccessibilityNodeInfo?,
+        hit: AccessibilityNodeInfo?,
+    ): Boolean {
+        if (CornerGate.alwaysAllowed(id)) return true
+        if (!CornerGate.closeNeedsEvidence(id) || root == null || hit == null) return false
+        return hasAdEvidence(root, hit)
+    }
 
     /**
      * 这一页像不像 App 主界面/业务页（0.18.0）。
