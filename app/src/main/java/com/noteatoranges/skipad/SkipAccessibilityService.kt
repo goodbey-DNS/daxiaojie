@@ -23,6 +23,7 @@ import com.noteatoranges.skipad.core.CornerGate
 import com.noteatoranges.skipad.core.CornerSkipFinder
 import com.noteatoranges.skipad.core.EngineTrace
 import com.noteatoranges.skipad.core.GateVerdict
+import com.noteatoranges.skipad.core.MissHint
 import com.noteatoranges.skipad.core.NodeFactsCache
 import com.noteatoranges.skipad.core.NodeGates
 import com.noteatoranges.skipad.core.NodeScanner
@@ -372,6 +373,12 @@ class SkipAccessibilityService : AccessibilityService() {
 
     /** 本轮热窗口里点掉了几次（续窗轮结束时用来区分「扫了没命中」和「点完收手」） */
     private var hotHitCount = 0
+
+    /**
+     * 本轮热窗口里扫到过页面级广告迹象（0.18.25，见 [treeHasAdEvidence]）：
+     * 窗口关闭时一次没命中且它为真 → 记一条「漏跳回执」供首页提示（[MissHint]）。
+     */
+    private var hotAdEvidence = false
 
     /** 每个 App 上一次记录的开屏窗口状态：只在翻转时打日志，避免每个事件刷屏 */
     private val splashState = HashMap<String, Boolean>()
@@ -1277,6 +1284,14 @@ class SkipAccessibilityService : AccessibilityService() {
         // 页内（0.18.14 起）不再跑任何自动通道：页内弹窗只靠用户手动快照建的规则
         if (hit == null && pixelRules.isNotEmpty()) schedulePixelCheck(pkg, splash)
         if (hit == null) {
+            // 0.18.25 漏跳回执的取证：开屏窗口内没命中时，隔几轮看一眼这页有没有广告迹象。
+            // 只看最外层 root、只读不点；命中一次就不再查（hotAdEvidence 已是 true）
+            if (splash && isHot(now) && !hotAdEvidence && MissHint.shouldCheckEvidence(hotScanCount)) {
+                if (runCatching { treeHasAdEvidence(root) }.getOrDefault(false)) {
+                    hotAdEvidence = true
+                    traceV("splash-evidence $pkg scan=$hotScanCount")
+                }
+            }
             traceV("scan $pkg ${cost}ms: $dbg")
             traceMiss(pkg, dbg)
             // 内置词表关着的时候扫过页面却没命中，正是「关了还在用」的证据，
@@ -1425,6 +1440,7 @@ class SkipAccessibilityService : AccessibilityService() {
         hotScanCount = 0
         hotScanBudget = HOT_MAX_SCANS
         hotHitCount = 0
+        hotAdEvidence = false
         setNotifTimeout(HOT_NOTIF_TIMEOUT)
         scheduleActiveScan()
         // 记下开窗时的 Activity：这是判断「开屏页 vs 主界面」最直接的信号，
@@ -1475,6 +1491,11 @@ class SkipAccessibilityService : AccessibilityService() {
             }
         }
         traceV("hot-close $pkg scans=$hotScanCount hits=$hotHitCount")
+        // 0.18.25：扫过、有广告迹象、却一次没命中 → 留回执给首页提示（不参与任何点击判定）
+        if (MissHint.shouldRecord(hotHitCount, hotScanCount, hotAdEvidence)) {
+            EnginePrefs.recordSplashMiss(this, pkg)
+            traceV("splash-miss $pkg scans=$hotScanCount")
+        }
     }
     // —— 像素规则（截图取点，0.18.12） ——
 
@@ -2391,6 +2412,16 @@ class SkipAccessibilityService : AccessibilityService() {
             cur = runCatching { cur?.parent }.getOrNull()
             depth++
         }
+        return treeHasAdEvidence(root)
+    }
+
+    /**
+     * 页面级广告迹象：整棵树里有没有广告字样 / 广告 SDK 前缀的 viewId / 倒计时数字 + 跳过文案。
+     *
+     * 0.18.25 从 [hasAdEvidence] 抽出：命中后的核验口径不变（第一条走命中节点祖先，再看整树），
+     * 开屏窗口「没命中但有广告迹象」的漏跳回执取证（[MissHint]）也复用这一份，不另写一套判据。
+     */
+    private fun treeHasAdEvidence(root: AccessibilityNodeInfo?): Boolean {
         if (root == null) return false
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)

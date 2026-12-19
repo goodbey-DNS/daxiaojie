@@ -2,6 +2,48 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.25 - 2026-12-19 · 开屏漏跳回执：没跳过 → 首页提示 → 一键安排下次自动抓快照
+
+### 需求
+
+- 继续开屏识别精度路线：0.18.24 之后补「首次没跳成 → App 内提示建规则」的半自动闭环。
+- 现状缺口：开屏窗口里有广告迹象却没命中时，日志里只有 `hot-close ... hits=0`；用户完全不知道刚才漏了一次，
+  更不会想到去抓快照建规则——「没跳成 → 抓不到 → 建不了规则」这一段是断的。
+
+### 改法
+
+- 新 `core/MissHint.kt`（纯函数，JVM 可测）：
+  - `shouldRecord(hits, scans, adEvidence)`：一次没命中 + 扫够 `MIN_SCANS=3` 轮 + 页面有广告迹象，三条同时成立才记回执；
+  - `isFresh(now, at)`：回执有效期 `KEEP_MS=24h`（时间戳为 0 / 倒挂 / 超时都不显示）；
+  - `shouldCheckEvidence(scanIndex)`：每 `EVIDENCE_CHECK_EVERY=3` 轮扫描查一次证据，不每轮全树扫。
+- `SkipAccessibilityService`：
+  - `hasAdEvidence(root, hit)` 拆出 `treeHasAdEvidence(root)`（整树判据单一来源，命中核验与漏跳取证共用）；
+  - 开屏窗口内 `hit == null` 分支：`splash && isHot && !hotAdEvidence && MissHint.shouldCheckEvidence(hotScanCount)` 时查一次
+    `treeHasAdEvidence(root)`，有则 `hotAdEvidence = true` 并记 `splash-evidence`；
+  - `enterHotWindow` 重置 `hotAdEvidence`；`exitHotWindow` 里 `MissHint.shouldRecord(...)` 成立 →
+    `EnginePrefs.recordSplashMiss(this, pkg)` + 日志 `splash-miss <pkg> scans=N`。
+  - 只读不改判定：证据检查不参与任何点击，原有命中 / 点击 / 核验路径零改动。
+- `util/EnginePrefs.kt`：`recordSplashMiss` / `splashMiss` / `clearSplashMiss`（只留最近一次）。
+- `ui/MainActivity.kt` + `activity_main.xml` + `strings.xml`：首页新增提示条（`splash_miss_banner`）：
+  「上次「XX」开屏没跳过」+ 一键「下次开屏自动抓快照」→ `EnginePrefs.armCapture(pkg)`（复用已有 pending-capture 链路）并清回执。
+- 探针 `SplashProbe` 新增场景 `E1`（只有「广告」字样、没有任何可点的跳过/关闭按钮）。
+- 版本 0.18.25 / versionCode 197。
+
+### 新增单测（267 → 273 条）
+
+- `core/MissHintTest`（6）：三条记录条件分别缺一不可；有效期边界（0 / 刚好到期 / 倒挂）；证据检查节拍；常量 > 0。
+
+### 验证
+
+- 单测 **273 条 0 失败**；`lintRelease` No issues found；APK **3,221,052 B**（`dist\daxiaojie-0.18.25-release.apk`；0.18.24 已入回收站）。
+- 真机 `ac250e7d`（0.18.25/197 覆盖安装；安装后无障碍保持开启）端到端：
+  - `am start com.test.splashprobe/.SceneActivity --es scene E1` → `hot-open` → `splash-evidence … scan=3`
+    → `hot-close … scans=31 hits=0` → `splash-miss … scans=31`；
+  - 打开大小姐（uiautomator dump）：首页出现「上次「SplashProbe」开屏没跳过」+「下次开屏自动抓快照」按钮；
+  - 真机点按钮 → 再 dump 提示条消失；随后重开探针 E1：`hot-open` → `auto-capture com.test.splashprobe`
+    → `snapshot saved …/snapshots/1797653034553_com.test.splashprobe nodes=3 1220x2712`；
+  - 端到端链路「漏跳 → 提示 → 点按钮 → 下次开屏自动抓 → 快照落盘」全部走通。
+
 ## 0.18.24 - 2026-12-19 · 贴角例外放宽（要有广告证据）+ 内置开屏关闭钮 viewId
 
 ### 需求

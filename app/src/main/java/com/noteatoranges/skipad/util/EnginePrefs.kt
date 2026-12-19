@@ -146,6 +146,38 @@ object EnginePrefs {
         return true
     }
 
+    // ———————— 开屏漏跳回执（0.18.25，只留最近一次） ————————
+
+    private const val KEY_MISS_PKG = "miss_pkg"
+    private const val KEY_MISS_AT = "miss_at"
+
+    /** 服务侧调用：记一次「开屏窗口扫过、页面有广告迹象、却一次没命中」的回执 */
+    fun recordSplashMiss(context: Context, pkg: String) {
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            .edit {
+                putString(KEY_MISS_PKG, pkg)
+                putLong(KEY_MISS_AT, System.currentTimeMillis())
+            }
+    }
+
+    /** 首页读取：最近一次漏跳回执（包名 + 时间戳）；没有则 null。有效期由 [com.noteatoranges.skipad.core.MissHint.isFresh] 判 */
+    fun splashMiss(context: Context): Pair<String, Long>? {
+        val p = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        val pkg = p.getString(KEY_MISS_PKG, null).orEmpty()
+        val at = p.getLong(KEY_MISS_AT, 0L)
+        if (pkg.isEmpty() || at <= 0L) return null
+        return pkg to at
+    }
+
+    /** 清掉回执（用户点过「下次开屏自动抓快照」，或已过期） */
+    fun clearSplashMiss(context: Context) {
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            .edit {
+                remove(KEY_MISS_PKG)
+                putLong(KEY_MISS_AT, 0L)
+            }
+    }
+
     // ———————— 像素规则高级设置（0.18.18，默认保守） ————————
 
     private const val KEY_PIXEL_SEARCH_X = "pixel_search_x"

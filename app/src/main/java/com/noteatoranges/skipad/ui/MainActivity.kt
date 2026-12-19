@@ -19,6 +19,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import com.noteatoranges.skipad.R
 import com.noteatoranges.skipad.core.BuiltinWordsNudge
+import com.noteatoranges.skipad.core.MissHint
 import com.noteatoranges.skipad.db.StatsDb
 import com.noteatoranges.skipad.keepalive.KeepAlive
 import com.noteatoranges.skipad.util.AppLabels
@@ -44,6 +45,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tabBar: GlassBarView
     private lateinit var builtinOffBanner: View
     private lateinit var builtinOffText: TextView
+    private lateinit var splashMissBanner: View
+    private lateinit var splashMissText: TextView
+    private lateinit var splashMissAction: Button
+    private var splashMissPkg = ""
     private lateinit var restrictedHint: TextView
     private lateinit var openDetailButton: Button
 
@@ -67,6 +72,9 @@ class MainActivity : AppCompatActivity() {
         tabBar = findViewById(R.id.tab_bar)
         builtinOffBanner = findViewById(R.id.builtin_off_banner)
         builtinOffText = findViewById(R.id.builtin_off_text)
+        splashMissBanner = findViewById(R.id.splash_miss_banner)
+        splashMissText = findViewById(R.id.splash_miss_text)
+        splashMissAction = findViewById(R.id.splash_miss_action)
         restrictedHint = findViewById(R.id.restricted_hint)
         openDetailButton = findViewById(R.id.open_detail_button)
         // 玻璃：把内容层（本栏的兄弟节点）指定为模糊目标
@@ -120,6 +128,21 @@ class MainActivity : AppCompatActivity() {
         // 内置词表长期关闭提醒：按钮直接送到规则页那个开关上，别再让用户自己找
         findViewById<Button>(R.id.builtin_off_action).setOnClickListener {
             startActivity(Intent(this, RulesActivity::class.java))
+        }
+
+        // 开屏漏跳回执（0.18.25）：一键为该 App 安排「下次开屏自动抓一张」，然后清掉这条提示
+        splashMissAction.setOnClickListener {
+            val pkg = splashMissPkg
+            if (pkg.isNotEmpty()) {
+                EnginePrefs.armCapture(this, pkg)
+                Toast.makeText(
+                    this,
+                    getString(R.string.splash_miss_armed, AppLabels.get(this, pkg).label),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+            EnginePrefs.clearSplashMiss(this)
+            refreshSplashMiss()
         }
 
         // Android 13+ 侧载应用的无障碍开关会被系统置灰，而「允许受限制的设置」入口
@@ -188,7 +211,26 @@ class MainActivity : AppCompatActivity() {
         restrictedHint.visibility = if (needGuide) View.VISIBLE else View.GONE
         openDetailButton.visibility = if (needGuide) View.VISIBLE else View.GONE
         refreshBuiltinOff()
+        refreshSplashMiss()
         loadStatsAsync()
+    }
+
+    /**
+     * 开屏漏跳回执（0.18.25）：上次开屏窗口扫到广告迹象、却一次没命中 → 给一条提示。
+     *
+     * 只展示 [MissHint.KEEP_MS] 有效期内的回执；过期直接清掉（翻旧账没意义）。
+     * 点按钮 → 为那个 App 安排「下次开屏自动抓一张」，走已有的 pending-capture 链路。
+     */
+    private fun refreshSplashMiss() {
+        val m = EnginePrefs.splashMiss(this)
+        if (m == null || !MissHint.isFresh(System.currentTimeMillis(), m.second)) {
+            if (m != null) EnginePrefs.clearSplashMiss(this)
+            splashMissBanner.visibility = View.GONE
+            return
+        }
+        splashMissPkg = m.first
+        splashMissText.text = getString(R.string.splash_miss_text, AppLabels.get(this, m.first).label)
+        splashMissBanner.visibility = View.VISIBLE
     }
 
     /**

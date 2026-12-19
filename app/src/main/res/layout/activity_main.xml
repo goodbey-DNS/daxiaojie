@@ -53,6 +53,47 @@
                     android:textSize="13sp" />
 
                 <!--
+                  开屏漏跳回执（0.18.25）：开屏窗口扫过、页面有广告迹象却没命中时由服务记下，
+                  首页显示一条，点按钮直接为该 App 安排「下次开屏自动抓一张」。
+                -->
+                <LinearLayout
+                    android:id="@+id/splash_miss_banner"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:background="@drawable/bg_card"
+                    android:orientation="vertical"
+                    android:padding="16dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/splash_miss_text"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:textColor="@color/primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:lineSpacingExtra="2dp"
+                        android:text="@string/splash_miss_hint"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="13sp" />
+
+                    <Button
+                        android:id="@+id/splash_miss_action"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_button_primary"
+                        android:text="@string/splash_miss_action"
+                        android:textColor="#FFFFFF" />
+                </LinearLayout>
+
+                <!--
                   内置词表长期关闭提醒：默认隐藏。
                   判定在 core/BuiltinWordsNudge（关着 + 满 24 小时 + 关闭期间扫过页面）。
                   放在服务状态卡之上，因为它是「你以为没坏但功能少了一半」这类问题里

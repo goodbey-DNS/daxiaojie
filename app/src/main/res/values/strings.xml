@@ -61,6 +61,11 @@
     <string name="auto_capture_sub">开屏只有 3~5 秒，等下拉通知栏再点「抓取」早没了。在这里指定 App 后，它下次冷启动时引擎会在开屏页自己存一份快照（只抓一次、只在你指定的 App 上抓），你之后慢慢点选生成规则。</string>
     <string name="auto_capture_pick">选择 App</string>
     <string name="auto_capture_armed">已记下：下次打开「%1$s」时自动抓一张</string>
+    <!-- 开屏漏跳回执（0.18.25，core/MissHint） -->
+    <string name="splash_miss_text">上次「%1$s」开屏没跳过</string>
+    <string name="splash_miss_hint">当时页面上有广告迹象，但没找到能点的跳过/关闭按钮。点下面的按钮，安排它下次开屏自动抓一张快照（只抓一次），你之后到规则页点选生成规则。</string>
+    <string name="splash_miss_action">下次开屏自动抓快照</string>
+    <string name="splash_miss_armed">已记下：下次打开「%1$s」时自动抓一张</string>
     <string name="snap_auto_taken">已在开屏页自动抓了一张，去「跳过规则与快照」里看看</string>
     <string name="snapshot_hint">先点选节点建规则（有节点的控件最准，可点击的排最前），生成后立即生效，下次同款广告自动跳过。\n节点树里没有的 X（自绘弹窗）再长按截图那个位置建「像素规则」，按截图图案识别，只对该 App 生效。</string>
     <string name="snap_saved">快照已保存</string>
