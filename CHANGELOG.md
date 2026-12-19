@@ -2,6 +2,45 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.22 - 2026-12-19 · 修复：重启手机后第一次打开 App 不开热窗口（开屏/弹窗不跳过）
+
+### 需求
+
+- 用户「在其他手机上发现弹窗不能跳过」→ `ac250e7d` 多轮测试（每 10 分钟重启一次手机）4/4 复现：
+  重启后**第一次**冷启动 App，引擎日志 `wsc <pkg> prev=null fresh=false` → 热窗口不开 → 零扫描
+  → 开屏广告「跳过 / 关闭 / X」不点；按一次 Home（桌面 WSC）之后恢复正常（测试报告 §44）。
+
+### 改法
+
+- 新 `core/SwitchFreshness.kt`（纯函数，JVM 可测）：
+  - `boundNearBoot(elapsedRealtimeAtConnect)`：服务绑定发生在开机 `BOOT_BIND_WINDOW_MS = 180_000` 内 = 重启后系统拉起的那次绑定；
+  - `isFreshSwitch(prevShown, ep, boundNearBoot, warmingUp, warmupExempt)` =
+    `(prevShown != null && prevShown != ep) || (prevShown == null && boundNearBoot)` 且 `(!warmingUp || warmupExempt)`。
+- `SkipAccessibilityService`：
+  - 新字段 `boundNearBoot`，`onServiceConnected` 里 `connectedAt = elapsedRealtime()` 之后记 `SwitchFreshness.boundNearBoot(connectedAt)`；
+  - WSC 的 `freshSwitch` 改调 `SwitchFreshness.isFreshSwitch(...)`。
+  - 效果：重启后服务在桌面/锁屏被绑定 → `lastShownPkg` 仍为 null（桌面被兜底排除的原逻辑不变）→
+    第一次开 App 的 WSC `prev=null` 但 `boundNearBoot=true` → fresh=true → 热窗口开、扫描恢复。
+  - 平时重绑（关开无障碍 / 崩溃重连，开机已久）`boundNearBoot=false` → `prev==null` 仍不认，保住 0.17.33 防线；
+    20 秒预热窗照旧，只有系统广告容器豁免。
+- 版本 0.18.22 / versionCode 194。
+
+### 新增单测（250 → 256 条）
+
+- `core/SwitchFreshnessTest`（6）：重启后 prev=null 算 fresh；平时重绑 prev=null 不算；已知别家上家照旧算；同包再来不算；
+  预热窗内不认（豁免包例外）；`boundNearBoot` 180s 窗口边界。
+
+### 验证
+
+- 单测 **256 条 0 失败**；`lintRelease` No issues found；APK **3,215,912 B**（`dist\daxiaojie-0.18.22-release.apk`；0.18.21 已入回收站）。
+- 真机 `ac250e7d`（0.18.22/194 覆盖安装）：
+  - 重启 1：`boot_completed` → `bound`（uptime 17.1s）→ 等 22s 预热 → 开淘宝 →
+    `wsc com.taobao.taobao prev=null fresh=true cls=Welcome` → `hot-open` → `splash-window open` ✓；
+  - 重启 2：`bound`（uptime 17.5s）→ 同上 `prev=null fresh=true` → `hot-open` →
+    扫描 `miss com.taobao.taobao no-match … reject=「3」可点祖先不像按钮(1220x117)`（首页消费券条被闸门拒，属预期）；
+  - 两轮淘宝都是品牌页→首页，没出现带「跳过」的开屏广告，但热窗口/扫描已恢复（修前 3 轮重启均 0 次 scan）。
+- 未在真机复测负向（平时重绑 prev=null 不算 fresh）——由 `SwitchFreshnessTest` + 代码走查覆盖。
+
 ## 0.18.21 - 2026-12-17 · 全量审查修复：3 条 P0（规则静默删 / 快照挂错 App / 词表进页内）+ 4 条 P1 + P2 批
 
 ### 需求

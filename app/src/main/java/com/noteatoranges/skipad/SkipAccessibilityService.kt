@@ -34,6 +34,7 @@ import com.noteatoranges.skipad.core.RetryDecision
 import com.noteatoranges.skipad.core.RetryWindow
 import com.noteatoranges.skipad.core.RuleGate
 import com.noteatoranges.skipad.core.SkipRule
+import com.noteatoranges.skipad.core.SwitchFreshness
 import com.noteatoranges.skipad.core.TransitionDemoter
 import com.noteatoranges.skipad.core.VerifyJudge
 import com.noteatoranges.skipad.core.VerifyOutcome
@@ -184,6 +185,15 @@ class SkipAccessibilityService : AccessibilityService() {
      * 被当成开屏页，右上角的编辑按钮被点了。
      */
     private var connectedAt = 0L
+
+    /**
+     * 本次服务绑定是不是发生在开机 3 分钟内（重启后系统自动拉起的那一次，0.18.22）。
+     *
+     * 只用于 WSC 的 `prevShown == null` 情形：重启后服务在桌面/锁屏时就被绑定，lastShownPkg 一直是 null，
+     * 旧规把它一律当作「不知道上家 → 不算切 App」→ 重启后首次开 App 不开热窗口、开屏不跳过（实测 4/4）。
+     * 开机窗口内的绑定才把 prev==null 当作「刚从桌面切来」；平时重绑（关开无障碍/崩溃重连）仍不认。
+     */
+    private var boundNearBoot = false
 
     /**
      * 疑似误点过的页面（包名/Activity），在一段时间内不再自动动手。
@@ -388,6 +398,7 @@ class SkipAccessibilityService : AccessibilityService() {
         EngineTrace.addConnect("service-connected $ver")
         clicker = ClickPerformer(this)
         connectedAt = SystemClock.elapsedRealtime()
+        boundNearBoot = SwitchFreshness.boundNearBoot(connectedAt)
         // 记住 xml 里的合并窗口，热窗口结束后按这个值还原。读不到就按 300 算
         runCatching { serviceInfo?.notificationTimeout }.getOrNull()
             ?.takeIf { it > 0 }
@@ -877,7 +888,15 @@ class SkipAccessibilityService : AccessibilityService() {
                 // 预热期内只更新 lastShownPkg、不开任何窗口，20 秒后判据才可信。
                 val warmingUp = SystemClock.elapsedRealtime() - connectedAt < SERVICE_WARMUP_MS
                 // 「切到这个 App」：前一个出现在屏幕上的是**已知的**别的包（含桌面）才算。
-                val freshSwitch = prevShown != null && prevShown != ep && (!warmingUp || warmupExempt(ep))
+                // 0.18.22：重启后服务在桌面/锁屏时绑定，prev 一直是 null → 开机窗口内这次绑定把 prev==null
+                // 当作「刚从桌面切来」；平时重绑不放开（见 [SwitchFreshness]）。
+                val freshSwitch = SwitchFreshness.isFreshSwitch(
+                    prevShown = prevShown,
+                    ep = ep,
+                    boundNearBoot = boundNearBoot,
+                    warmingUp = warmingUp,
+                    warmupExempt = warmupExempt(ep),
+                )
                 lastShownPkg = ep
                 traceV("wsc $ep prev=$prevShown fresh=$freshSwitch cls=${event.className}")
                 // 开屏窗口只从「真的切到这个 App 的那一刻」起算：开屏页跳主界面会再来一个
