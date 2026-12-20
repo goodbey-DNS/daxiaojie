@@ -63,6 +63,9 @@
     <string name="auto_capture_armed">已记下：下次打开「%1$s」时自动抓一张</string>
     <!-- 开屏漏跳回执（0.18.25，core/MissHint） -->
     <string name="splash_miss_text">上次「%1$s」开屏没跳过</string>
+    <!-- 0.18.30：漏跳当场已自动抓了一张快照（每 App 24h 最多 1 次） -->
+    <string name="splash_miss_text_auto">上次「%1$s」开屏没跳过，已自动抓一张快照</string>
+    <string name="snap_miss_auto_taken">开屏没跳过？已自动抓一张快照，去「跳过规则与快照」里点选建规则</string>
     <string name="splash_miss_hint">当时页面上有广告迹象，但没找到能点的跳过/关闭按钮。点下面的按钮，安排它下次开屏自动抓一张快照（只抓一次），你之后到规则页点选生成规则。</string>
     <string name="splash_miss_action">下次开屏自动抓快照</string>
     <string name="splash_miss_armed">已记下：下次打开「%1$s」时自动抓一张</string>

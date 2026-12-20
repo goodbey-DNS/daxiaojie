@@ -39,6 +39,7 @@ class EngineTraceDecisionTest {
         assertTrue(EngineTrace.isDecisionLine("splash-miss com.taobao.taobao scans=31"))
         assertTrue(EngineTrace.isDecisionLine("splash-extend com.xunlei.downloadprovider cls=LaunchActivity +786ms"))
         assertTrue(EngineTrace.isDecisionLine("splash-window com.taobao.taobao open"))
+        assertTrue(EngineTrace.isDecisionLine("miss-auto-capture com.taobao.taobao"))
     }
 
     @Test

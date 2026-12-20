@@ -2,6 +2,42 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.30 - 2026-12-20 · 开屏漏跳现场自动快照（0.18.26 待办 P2，闭环缩成 0 步）
+
+### 需求
+
+- 0.18.26 待办 P2：0.18.25 的闭环是「漏跳回执 → 首页提示 → 用户点按钮 → 下次开屏自动抓一张」；
+  现在 `splash-evidence`（有广告迹象、0 命中）成立时，窗口内直接自动抓一张（每 App 24h 最多 1 次），
+  首页提示随之变成「已自动抓一张快照」。配合 0.18.28 规则预演：漏跳 → 自动快照 → 点选建规则 → 预演 → 保存。
+
+### 改法
+
+- 新 `core/MissCapture.kt`（纯函数）：`allow(lastAt, now)` 同一 App 24h 内最多 1 次；时钟倒挂按允许。
+- `EnginePrefs`：`missCaptureAllowed` / `markMissCapture`（按包名记时间 + 记最近一次包/时间）/
+  `missAutoCaptured(pkg, missAt)`（自动抓发生在回执前 ≤10 秒才算同一次）。
+- `SkipAccessibilityService.scanAndAct`：`treeHasAdEvidence` 首次成立（写 `splash-evidence`）后调
+  `maybeMissAutoCapture(pkg)` → 记 `miss-auto-capture`、`snapshotCapture.takeSnapshot()`、Toast；
+  有 24h 限频、`hotHitCount>0` 不抓。
+- `MainActivity.refreshSplashMiss`：那一次漏跳已自动抓过 → 标题用「上次「XX」开屏没跳过，已自动抓一张快照」。
+- `EngineTrace.DECISION_PREFIXES` + `Diagnosis`：`miss-auto-capture` 进结论日志并翻译。
+- 版本 0.18.30 / versionCode 202。
+
+### 新增单测（298 → 302 条）
+
+- `core/MissCaptureTest`（4）：没抓过允许；24h 内不再抓；满 24h 重新允许；时钟倒挂按允许。
+- `EngineTraceDecisionTest` / `DiagnosisTest` 各补一条 `miss-auto-capture` 断言。
+
+### 验证
+
+- 单测 **302 条 0 失败**；`lintRelease` No issues found；APK **3,232,680 B**（`dist\daxiaojie-0.18.30-release.apk`；0.18.29 已入回收站）。
+- 真机 `ac250e7d`（0.18.30/202 覆盖安装，无障碍保持开启，竖屏锁定 0/0），探针 `E1`（只有「广告」字样、无跳过钮）：
+  - 第一次：`hot-open com.test.splashprobe act=SceneActivity` → `splash-evidence … scan=3` →
+    `miss-auto-capture com.test.splashprobe` → `snapshot saved …/snapshots/1797750332654_com.test.splashprobe nodes=3 1220x2712`
+    → `hot-close … scans=29 hits=0` → `splash-miss … scans=29`；
+  - 第二次（同一 App 24h 内）：`splash-evidence` 仍记，`miss-auto-capture` 计数 0（限频生效）。
+  - 首页提示条实机 dump 显示「上次「SplashProbe」开屏没跳过」+「下次开屏自动抓快照」——因为第二次跑把回执刷成了
+    「未自动抓」的那次；「已自动抓一张快照」变体未在真机目视（代码路径与 10 秒判定为单测/走查覆盖）。
+
 ## 0.18.29 - 2026-12-20 · 时序闸门 matchDelay / matchTime（0.18.26 待办 P1，默认 0 不改现状）
 
 ### 需求

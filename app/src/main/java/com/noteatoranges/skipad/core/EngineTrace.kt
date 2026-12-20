@@ -85,6 +85,8 @@ object EngineTrace {
         "splash-text-corner ", "splash-text-in-app ",
         // —— 开屏 Activity 作用域 / 窗口自适应 / 漏跳回执（0.18.26 补：以前只走 logcat，App 诊断看不到）——
         "splash-act-allow ", "splash-evidence ", "splash-miss ", "splash-extend ", "splash-window ",
+        // 0.18.30：漏跳现场自动抓一张
+        "miss-auto-capture ",
         // —— 像素规则链路（0.18.20）——
         "pixel-hit ", "pixel-miss ", "pixel-gate ", "pixel-action-fail ", "pixel-match-only ",
         "pixel-verify still-final", "pixel-verify ok", "pixel-verify inconclusive",

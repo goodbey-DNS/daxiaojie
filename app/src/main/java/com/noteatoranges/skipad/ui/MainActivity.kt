@@ -229,7 +229,12 @@ class MainActivity : AppCompatActivity() {
             return
         }
         splashMissPkg = m.first
-        splashMissText.text = getString(R.string.splash_miss_text, AppLabels.get(this, m.first).label)
+        // 0.18.30：漏跳当场已经自动抓过快照的，换一句更准确的话（告诉用户直接去建规则即可）
+        val auto = EnginePrefs.missAutoCaptured(this, m.first, m.second)
+        splashMissText.text = getString(
+            if (auto) R.string.splash_miss_text_auto else R.string.splash_miss_text,
+            AppLabels.get(this, m.first).label,
+        )
         splashMissBanner.visibility = View.VISIBLE
     }
 

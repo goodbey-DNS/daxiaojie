@@ -310,5 +310,10 @@ class DiagnosisTest {
 
         // splash-window 只进原始日志，不进时间线（太频繁，留给原始日志看）
         assertNull(one("10:20:34.123 splash-window com.taobao.taobao open"))
+
+        val mac = one("10:20:35.123 miss-auto-capture com.taobao.taobao")
+        requireNotNull(mac)
+        assertEquals(Diagnosis.Kind.CAPTURE, mac.kind)
+        assertEquals("淘宝 开屏没跳过，已自动抓一张快照", mac.title)
     }
 }

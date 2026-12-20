@@ -1324,6 +1324,8 @@ class SkipAccessibilityService : AccessibilityService() {
                 if (runCatching { treeHasAdEvidence(root) }.getOrDefault(false)) {
                     hotAdEvidence = true
                     traceV("splash-evidence $pkg scan=$hotScanCount")
+                    // 0.18.30：有广告迹象、还没命中 → 窗口内自动抓一张快照给建规则用（每 App 24h 最多 1 次）
+                    maybeMissAutoCapture(pkg)
                 }
             }
             traceV("scan $pkg ${cost}ms: $dbg")
@@ -1450,6 +1452,26 @@ class SkipAccessibilityService : AccessibilityService() {
     /** 是否还在「允许右上角启发式」的那 2.5 秒里（比整个热窗口更短、更保守） */
     private fun inCornerWindow(now: Long): Boolean =
         hotOpenedAt > 0 && now - hotOpenedAt <= HOT_CORNER_WINDOW_MS
+
+    /**
+     * 0.18.30：开屏页有广告迹象、却还没命中 → 窗口内直接自动抓一张快照（0.18.26 待办 P2）。
+     *
+     * 把 0.18.25 的闭环从「回执 → 首页提示 → 用户点按钮 → 下次开屏自动抓」缩成 0 步：
+     * 这次漏跳当场就抓，首页提示随之变成「已自动抓一张快照」；配合 0.18.28 的规则预演，
+     * 形成「漏跳 → 自动快照 → 点选建规则 → 预演 → 保存」的闭环。
+     * 限频：同一 App 24 小时最多 1 次（见 [com.noteatoranges.skipad.core.MissCapture]），
+     * 不会变成每次冷启动都截图。
+     */
+    private fun maybeMissAutoCapture(pkg: String) {
+        if (hotPkg != pkg || hotHitCount > 0) return
+        val nowMs = System.currentTimeMillis()
+        if (!EnginePrefs.missCaptureAllowed(this, pkg, nowMs)) return
+        EnginePrefs.markMissCapture(this, pkg, nowMs)
+        lastFgPkg = pkg
+        traceI("miss-auto-capture $pkg")
+        snapshotCapture.takeSnapshot()
+        bubbleToast(getString(R.string.snap_miss_auto_taken))
+    }
 
     /**
      * 开屏窗口自适应（0.18.23）：见 [SplashExtend]。

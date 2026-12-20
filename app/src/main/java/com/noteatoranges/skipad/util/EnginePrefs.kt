@@ -178,6 +178,40 @@ object EnginePrefs {
             }
     }
 
+    // ———————— 开屏漏跳现场自动快照（0.18.30，每 App 24h 最多 1 次） ————————
+
+    private const val KEY_MISS_AUTO_PREFIX = "miss_auto_at_"
+    private const val KEY_MISS_AUTO_PKG = "miss_auto_pkg"
+    private const val KEY_MISS_AUTO_AT = "miss_auto_last"
+
+    /** 该 App 此刻能否自动抓（阈值见 [com.noteatoranges.skipad.core.MissCapture]） */
+    fun missCaptureAllowed(context: Context, pkg: String, now: Long): Boolean {
+        val last = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            .getLong(KEY_MISS_AUTO_PREFIX + pkg, 0L)
+        return com.noteatoranges.skipad.core.MissCapture.allow(last, now)
+    }
+
+    /** 服务侧在真正触发自动抓取时调用：记下该 App 的时间 + 最近一次（给首页判断用） */
+    fun markMissCapture(context: Context, pkg: String, now: Long) {
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            .edit {
+                putLong(KEY_MISS_AUTO_PREFIX + pkg, now)
+                putString(KEY_MISS_AUTO_PKG, pkg)
+                putLong(KEY_MISS_AUTO_AT, now)
+            }
+    }
+
+    /**
+     * 首页判断：最近一次漏跳回执（pkg + missAt）对应那次，是否已经自动抓过快照。
+     * 自动抓发生在开屏窗口内（回执写入前 ≤ 10 秒），所以要求 0 ≤ missAt - autoAt ≤ 10s。
+     */
+    fun missAutoCaptured(context: Context, pkg: String, missAt: Long): Boolean {
+        val p = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        if (p.getString(KEY_MISS_AUTO_PKG, null) != pkg) return false
+        val at = p.getLong(KEY_MISS_AUTO_AT, 0L)
+        return at > 0L && at <= missAt && missAt - at <= 10_000L
+    }
+
     // ———————— 像素规则高级设置（0.18.18，默认保守） ————————
 
     private const val KEY_PIXEL_SEARCH_X = "pixel_search_x"

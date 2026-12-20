@@ -68,6 +68,7 @@ object Diagnosis {
     private val SPLASH_MISS = Regex("""^splash-miss (\S+) scans=(\d+)$""")
     private val SPLASH_EXTEND = Regex("""^splash-extend (\S+) cls=(\S+) \+(\d+)ms$""")
     private val SPLASH_ACT_ALLOW = Regex("""^splash-act-allow (\S+) act=(\S+) 规则=(\S+) """)
+    private val MISS_AUTO_CAPTURE = Regex("""^miss-auto-capture (\S+)$""")
 
     // —— 像素规则链路（0.18.20 补翻译，没电脑时在诊断页直接能看懂）——
     private val PIXEL_HIT = Regex("""^pixel-hit (\S+) id=\S+ score=([\d.]+) at=\((-?\d+),(-?\d+)\)(?: tpl=(\d+))?$""")
@@ -238,6 +239,13 @@ object Diagnosis {
             return Event(
                 time, Tone.INFO, Kind.MISS, r.groupValues[1], "$app 开屏页晚到，多留了一会儿",
                 "「${r.groupValues[2]}」出现，开屏窗口顺延（+${r.groupValues[3]}ms）"
+            )
+        }
+        MISS_AUTO_CAPTURE.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.INFO, Kind.CAPTURE, r.groupValues[1], "$app 开屏没跳过，已自动抓一张快照",
+                "每 App 每天最多 1 次；去「跳过规则与快照」里点选建规则"
             )
         }
         SPLASH_ACT_ALLOW.find(msg)?.let { r ->
