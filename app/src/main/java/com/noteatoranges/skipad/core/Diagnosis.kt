@@ -63,6 +63,12 @@ object Diagnosis {
     private val SERVICE_CONNECTED = Regex("""^service-connected (\S+)$""")
     private val DEMOTE = Regex("""^demote-page-skip (\S+)""")
 
+    // —— 开屏 Activity 作用域 / 窗口自适应 / 漏跳回执（0.18.26 起进结论日志并翻译）——
+    private val SPLASH_EVIDENCE = Regex("""^splash-evidence (\S+) scan=(\d+)$""")
+    private val SPLASH_MISS = Regex("""^splash-miss (\S+) scans=(\d+)$""")
+    private val SPLASH_EXTEND = Regex("""^splash-extend (\S+) cls=(\S+) \+(\d+)ms$""")
+    private val SPLASH_ACT_ALLOW = Regex("""^splash-act-allow (\S+) act=(\S+) 规则=(\S+) """)
+
     // —— 像素规则链路（0.18.20 补翻译，没电脑时在诊断页直接能看懂）——
     private val PIXEL_HIT = Regex("""^pixel-hit (\S+) id=\S+ score=([\d.]+) at=\((-?\d+),(-?\d+)\)(?: tpl=(\d+))?$""")
     private val PIXEL_VERIFY_OK = Regex("""^pixel-verify ok (\S+) id=\S+""")
@@ -212,6 +218,34 @@ object Diagnosis {
             val pkg = r.groupValues[2].takeIf { it.isNotBlank() && it != "null" } ?: ""
             val where = if (pkg.isEmpty()) "页面内容已读到" else "在 ${labelOf(pkg)} 里读到了页面内容"
             return Event(time, Tone.INFO, Kind.CAPTURE, pkg, "抓取快照：找到 $n 个控件", "$where，可以开始点选按钮")
+        }
+        SPLASH_EVIDENCE.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.INFO, Kind.MISS, r.groupValues[1], "$app 开屏页像有广告",
+                "第 ${r.groupValues[2]} 次扫描时看到广告迹象，但还没找到能点的跳过/关闭"
+            )
+        }
+        SPLASH_MISS.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.WARN, Kind.MISS, r.groupValues[1], "$app 开屏没跳过",
+                "这一轮开屏有广告迹象，扫了 ${r.groupValues[2]} 次没找到可点的跳过/关闭；首页会提示安排下次开屏自动抓快照"
+            )
+        }
+        SPLASH_EXTEND.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.INFO, Kind.MISS, r.groupValues[1], "$app 开屏页晚到，多留了一会儿",
+                "「${r.groupValues[2]}」出现，开屏窗口顺延（+${r.groupValues[3]}ms）"
+            )
+        }
+        SPLASH_ACT_ALLOW.find(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.INFO, Kind.MISS, r.groupValues[1], "$app 开屏类页面放行了文本规则",
+                "当前 Activity「${r.groupValues[2]}」像开屏页，命中「${r.groupValues[3]}」时不再被“页面像主界面”拦下"
+            )
         }
         SNAPSHOT_SAVED.matchEntire(msg)?.let { r ->
             return Event(

@@ -280,4 +280,35 @@ class DiagnosisTest {
         assertTrue(EngineTrace.isDecisionLine("pixel-tpl-add app=com.taobao.taobao id=r1 n=2"))
         assertTrue(EngineTrace.isDecisionLine("rule-gen app=com.sina.weibo id=r9"))
     }
+
+    @Test
+    fun `开屏漏跳回执与作用域行能翻译`() {
+        val ev = one("10:20:30.123 splash-evidence com.taobao.taobao scan=3")
+        requireNotNull(ev)
+        assertEquals(Diagnosis.Kind.MISS, ev.kind)
+        assertEquals("淘宝 开屏页像有广告", ev.title)
+        assertTrue(ev.detail.contains("第 3 次"))
+
+        val miss = one("10:20:31.123 splash-miss com.taobao.taobao scans=31")
+        requireNotNull(miss)
+        assertEquals(Diagnosis.Tone.WARN, miss.tone)
+        assertEquals(Diagnosis.Kind.MISS, miss.kind)
+        assertEquals("淘宝 开屏没跳过", miss.title)
+        assertTrue(miss.detail.contains("31 次"))
+
+        val ex = one("10:20:32.123 splash-extend com.xunlei.downloadprovider cls=LaunchActivity +786ms")
+        requireNotNull(ex)
+        assertTrue(ex.title.contains("开屏页晚到"))
+        assertTrue(ex.detail.contains("LaunchActivity"))
+        assertTrue(ex.detail.contains("786ms"))
+
+        val al = one("10:20:33.123 splash-act-allow com.test.splashprobe act=SplashGateActivity 规则=splash-close-text 开屏类 Activity，主界面闸放行")
+        requireNotNull(al)
+        assertTrue(al.title.contains("开屏类页面放行了文本规则"))
+        assertTrue(al.detail.contains("SplashGateActivity"))
+        assertTrue(al.detail.contains("splash-close-text"))
+
+        // splash-window 只进原始日志，不进时间线（太频繁，留给原始日志看）
+        assertNull(one("10:20:34.123 splash-window com.taobao.taobao open"))
+    }
 }

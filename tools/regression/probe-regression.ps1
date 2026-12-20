@@ -114,7 +114,12 @@ function Invoke-Scene([string]$scene, [string]$m) {
         Sh @('shell', 'input', 'keyevent', 'KEYCODE_HOME') | Out-Null
         Start-Sleep -Milliseconds 500
         if ($scene -eq 'SG1') {
-            # 0.18.26：SplashGateActivity 自带布局（列表 + 右上「关闭」），不需要 scene extra
+            # 0.18.26：SplashGateActivity 自带布局（列表 + 右上「关闭」）。
+            # 先开 SceneActivity 让 App 进入前台，300ms 后再起 SplashGateActivity：MIUI 冷启动第一个窗口的
+            # WSC className 常是 android.widget.FrameLayout（不是 Activity 名），只有同 App 内的 Activity
+            # 切换才会把 SplashGateActivity 报上来——那是 activity 前缀作用域的取证来源，不走这一步会随机 STAY。
+            Sh @('shell', 'am', 'start', '-n', "$ProbePkg/.SceneActivity", '--es', 'scene', 'S5') | Out-Null
+            Start-Sleep -Milliseconds 300
             Sh @('shell', 'am', 'start', '-n', "$ProbePkg/.SplashGateActivity") | Out-Null
         } else {
             Sh @('shell', 'am', 'start', '-n', "$ProbePkg/.SceneActivity", '--es', 'scene', $scene) | Out-Null

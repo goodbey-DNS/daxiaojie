@@ -2,6 +2,44 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.27 - 2026-12-20 · 开屏作用域/漏跳回执补进结论日志 + 诊断翻译（0.18.26 待办 P1 低成本项）
+
+### 需求
+
+- 0.18.26 待办 P1（低成本）：`splash-evidence`（0.18.25）、`splash-miss`（0.18.25）、`splash-act-allow`（0.18.26）、
+  `splash-extend` / `splash-window`（0.18.23）此前只走 logcat（`traceV` 还抽签），没进
+  `EngineTrace.DECISION_PREFIXES`，`Diagnosis` 也没翻译——手机没电脑时在诊断页看不到。
+- 顺带修探针回归 SG1 的随机 STAY（见下「已知限制」）。
+
+### 改法
+
+- `EngineTrace.DECISION_PREFIXES` 增补：`splash-act-allow ` / `splash-evidence ` / `splash-miss ` / `splash-extend ` / `splash-window `。
+- `Diagnosis.kt` 新增 4 条正则与翻译：
+  - `splash-evidence <pkg> scan=N` → 「XX 开屏页像有广告」（INFO）
+  - `splash-miss <pkg> scans=N` → 「XX 开屏没跳过」（WARN）
+  - `splash-extend <pkg> cls=C +Nms` → 「XX 开屏页晚到，多留了一会儿」（INFO）
+  - `splash-act-allow <pkg> act=A 规则=R …` → 「XX 开屏类页面放行了文本规则」（INFO）
+  - `splash-window` 只进原始日志、不进时间线（太频繁）。
+- `tools/regression/probe-regression.ps1` SG1：先 `SceneActivity`（scene=S5），300ms 后再起 `SplashGateActivity`
+  ——MIUI 冷启动第一个窗口的 WSC className 常是 `android.widget.FrameLayout`，同 App 内切 Activity 才带
+  Activity 类名（activity 前缀作用域的取证来源）→ SG1 稳定 PASS。
+- 版本 0.18.27 / versionCode 199。
+
+### 新增单测（282 → 284 条）
+
+- `EngineTraceDecisionTest`「开屏 Activity 作用域与漏跳回执行进结论日志」；`DiagnosisTest`「开屏漏跳回执与作用域行能翻译」。
+
+### 验证
+
+- 单测 **284 条 0 失败**；`lintRelease` No issues found；APK **3,223,116 B**（`dist\daxiaojie-0.18.27-release.apk`；0.18.26 已入回收站）。
+- 真机 `ac250e7d`（0.18.27/199 覆盖安装，无障碍保持开启）：
+  - `probe-regression.ps1 -Mode splash -Scenes SG1,N5` → **SG1 PASS(CLICKED)、N5 PASS(STAY)**；
+  - 诊断页实机 dump 出现：「SplashProbe 开屏类页面放行了文本规则 / 当前 Activity「SplashGateActivity」像开屏页…」
+    「SplashProbe 开屏页晚到，多留了一会儿」「SplashProbe 看了一圈，没找到跳过按钮」。
+- **已知限制（0.18.26 遗留，记录在案）**：开屏类 Activity 的取证依赖 `lastActivityClass`（WSC 的 className 且不是系统控件类）；
+  MIUI 冷启动第一个窗口常报 `android.widget.FrameLayout`，这时 activity 前缀作用域不生效、回落到原拒绝（不会误点）；
+  真实 App 在 splash → welcome 之类 Activity 切换后会带类名。
+
 ## 0.18.26 - 2026-12-20 · 开屏 Activity 前缀作用域（activityIds / excludeActivityIds，对照 GKD）
 
 ### 需求

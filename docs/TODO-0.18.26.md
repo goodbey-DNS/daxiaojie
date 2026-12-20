@@ -59,7 +59,7 @@ GKD 的 inspect 审查工具支持选择器实时高亮会点的节点，这就�
 - 日志：`delay-wait <pkg> <rule> <ms>`；单测覆盖边界；真机与默认 0 做 A/B 各 3 轮。
 - 不改现有 `BUILTIN_COOLDOWN_MS`（1200ms）/ `BUILTIN_MAX_COUNT`（2）口径。
 
-## P1（低成本）· 0.18.25 的日志纳入结论日志 + 诊断翻译
+## P1（低成本）· 0.18.25 的日志纳入结论日志 + 诊断翻译 —— ✅ 0.18.27 已实现（见 CHANGELOG 0.18.27）
 
 **为什么**：`splash-evidence` / `splash-miss` 目前只走 logcat（`traceV` 抽签记录），
 没进 `EngineTrace.DECISION_PREFIXES`，诊断页 `Diagnosis.kt` 也没翻译——手机上没有电脑时看不到。

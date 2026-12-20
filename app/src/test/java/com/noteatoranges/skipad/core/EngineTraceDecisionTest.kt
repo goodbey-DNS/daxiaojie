@@ -32,6 +32,16 @@ class EngineTraceDecisionTest {
     }
 
     @Test
+    fun `开屏 Activity 作用域与漏跳回执行进结论日志`() {
+        // 0.18.26：以前这几行只走 logcat（traceV 还抽签），App 诊断页/导出日志里看不到
+        assertTrue(EngineTrace.isDecisionLine("splash-act-allow com.test.splashprobe act=SplashGateActivity 规则=splash-close-text 开屏类 Activity，主界面闸放行"))
+        assertTrue(EngineTrace.isDecisionLine("splash-evidence com.taobao.taobao scan=3"))
+        assertTrue(EngineTrace.isDecisionLine("splash-miss com.taobao.taobao scans=31"))
+        assertTrue(EngineTrace.isDecisionLine("splash-extend com.xunlei.downloadprovider cls=LaunchActivity +786ms"))
+        assertTrue(EngineTrace.isDecisionLine("splash-window com.taobao.taobao open"))
+    }
+
+    @Test
     fun `兜底开窗与自证闸压掉的行进结论日志`() {
         // 0.18.21：画中画/分屏把 lastShownPkg 带偏时，兜底被自证闸压掉——
         // 「开屏为什么没跳」的第一现场就是这一行，不进结论日志就查不到
