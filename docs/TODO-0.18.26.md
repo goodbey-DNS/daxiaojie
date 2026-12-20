@@ -78,5 +78,5 @@ GKD 的 inspect 审查工具支持选择器实时高亮会点的节点，这就�
 
 ## P2 · 其它（低优先）
 
-- 规则加版本号限定（GKD 的 versionCode/versionName matcher）—— App 大版本改 id 后失效问题，成本高收益低；
+- ~~规则加版本号限定（GKD 的 versionCode/versionName matcher）~~ ✅ 0.18.31 已实现（`core/VersionGate` + `SkipAppRule` 三字段 + 四处过滤；JSON 配置，无 UI）；
 - 内置词表扩充/归一化变体（0.18.24 之后无真实漏跳样本，暂缓，等样本再谈）。

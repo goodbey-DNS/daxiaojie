@@ -7,6 +7,7 @@ import com.noteatoranges.skipad.core.ActivityScope
 import com.noteatoranges.skipad.core.EngineTrace
 import com.noteatoranges.skipad.core.MatchTiming
 import com.noteatoranges.skipad.core.SkipRule
+import com.noteatoranges.skipad.core.VersionGate
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -69,6 +70,14 @@ data class SkipAppRule(
      */
     val matchDelayMs: Long = 0L,
     val matchTimeMs: Long = 0L,
+    /**
+     * 0.18.31：限定 App 版本（对照 GKD 的 versionCode / versionName matcher，见 [VersionGate]）。
+     * 三个都不填（0/0/null）= 不限版本；填了之后版本一变规则自动停用（宁可漏跳，不可误点）。
+     * 目前只走 JSON（快照建规则不写、规则页不展示）。
+     */
+    val minVersionCode: Long = 0L,
+    val maxVersionCode: Long = 0L,
+    val versionNamePrefix: String? = null,
     /** 相对坐标：锚点控件 id；命中后以锚点矩形为基准计算落点 */
     val anchorVid: String? = null,
     /** 相对坐标：锚点文字（无 id 时用） */
@@ -219,7 +228,7 @@ object RuleStore {
         val strFields = listOf(
             "app", "appLabel", "kind", "viewId", "textContains", "activity",
             "anchorVid", "anchorText", "nodePath", "nodeCls", "parentCls",
-            "lastEvidence",
+            "lastEvidence", "versionNamePrefix",
         )
         for (k in strFields) {
             if (j.optString(k).length > MAX_FIELD_LEN) return null
@@ -248,6 +257,10 @@ object RuleStore {
             // 0.18.29：时序闸门（缺省 0 = 不启用；脏值夹回安全区间）
             matchDelayMs = MatchTiming.clampDelay(j.optLong("matchDelayMs", 0L)),
             matchTimeMs = MatchTiming.clampTime(j.optLong("matchTimeMs", 0L)),
+            // 0.18.31：版本限定（缺省 0 = 不限）
+            minVersionCode = j.optLong("minVersionCode", 0L).coerceAtLeast(0L),
+            maxVersionCode = j.optLong("maxVersionCode", 0L).coerceAtLeast(0L),
+            versionNamePrefix = j.optString("versionNamePrefix").takeIf { it.isNotEmpty() },
             anchorVid = j.optString("anchorVid").takeIf { it.isNotEmpty() },
             anchorText = j.optString("anchorText").takeIf { it.isNotEmpty() },
             dxDp = if (j.has("dxDp")) j.optInt("dxDp") else null,
@@ -409,6 +422,9 @@ object RuleStore {
                 put("maxCount", r.maxCount)
                 if (r.matchDelayMs > 0L) put("matchDelayMs", r.matchDelayMs)
                 if (r.matchTimeMs > 0L) put("matchTimeMs", r.matchTimeMs)
+                if (r.minVersionCode > 0L) put("minVersionCode", r.minVersionCode)
+                if (r.maxVersionCode > 0L) put("maxVersionCode", r.maxVersionCode)
+                r.versionNamePrefix?.let { put("versionNamePrefix", it) }
                 r.anchorVid?.let { put("anchorVid", it) }
                 r.anchorText?.let { put("anchorText", it) }
                 r.dxDp?.let { put("dxDp", it) }
@@ -619,9 +635,25 @@ object RuleStore {
             rule.excludeActivityPrefixes,
         )
 
+    /**
+     * 0.18.31：规则限定 App 版本（[VersionGate]）。三个字段都没填 → 直接 true（快路径，不查包）；
+     * 填了但读不到已装版本 → false（不知道版本就不动手，宁可漏）。
+     */
+    @Suppress("DEPRECATION")
+    fun versionAllows(context: Context, rule: SkipAppRule): Boolean {
+        if (!VersionGate.constrained(rule.minVersionCode, rule.maxVersionCode, rule.versionNamePrefix)) return true
+        val pi = try {
+            context.packageManager.getPackageInfo(rule.app, 0)
+        } catch (e: Exception) {
+            return false
+        }
+        val code = if (android.os.Build.VERSION.SDK_INT >= 28) pi.longVersionCode else pi.versionCode.toLong()
+        return VersionGate.allows(code, pi.versionName, rule.minVersionCode, rule.maxVersionCode, rule.versionNamePrefix)
+    }
+
     /** 某 App（某页面）下生效的规则 */
     fun forApp(context: Context, app: String, activity: String?): List<SkipAppRule> =
-        read(context).filter { ruleBelongsToApp(it, app, activity) }
+        read(context).filter { ruleBelongsToApp(it, app, activity) && versionAllows(context, it) }
 
     /**
      * 阶段匹配（0.18.13 起严格隔离，不再有「两阶段都生效」的旧规则）：
@@ -679,6 +711,7 @@ object RuleStore {
         read(context)
             .filter {
                 ruleScopeAllows(it, app, activity, splash) &&
+                    versionAllows(context, it) &&
                     it.kind == "node" &&
                     it.nodePath.isNullOrBlank()
             }
@@ -789,12 +822,13 @@ object RuleStore {
 
     /** 当前 App / 页面 / 阶段可用的像素规则 */
     fun pixelRules(context: Context, app: String, activity: String?, splash: Boolean): List<SkipAppRule> =
-        read(context).filter { pixelRuleBelongs(it, app, activity, splash) }
+        read(context).filter { pixelRuleBelongs(it, app, activity, splash) && versionAllows(context, it) }
 
     /** 带结构路径的节点规则：服务按「窗口根 → 子索引」直接定位，不靠文字/ID */
     fun pathRules(context: Context, app: String, activity: String?, splash: Boolean): List<SkipAppRule> =
         read(context).filter {
             ruleScopeAllows(it, app, activity, splash) &&
+                versionAllows(context, it) &&
                 it.kind == "node" &&
                 !it.nodePath.isNullOrBlank()
         }
@@ -847,6 +881,8 @@ internal fun sameMatcherOf(a: SkipAppRule, b: SkipAppRule): Boolean =
         a.activityPrefixes == b.activityPrefixes &&
         a.excludeActivityPrefixes == b.excludeActivityPrefixes &&
         a.matchDelayMs == b.matchDelayMs && a.matchTimeMs == b.matchTimeMs &&
+        a.minVersionCode == b.minVersionCode && a.maxVersionCode == b.maxVersionCode &&
+        a.versionNamePrefix == b.versionNamePrefix &&
         a.splashOnly == b.splashOnly &&
         a.viewId == b.viewId && a.textContains == b.textContains &&
         a.nodePath == b.nodePath &&

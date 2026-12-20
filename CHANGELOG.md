@@ -2,6 +2,33 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.31 - 2026-12-20 · 规则限定 App 版本（0.18.26 待办 P2 最后一项，对照 GKD versionCode/versionName matcher）
+
+### 需求
+
+- 0.18.26 待办 P2 其它：App 改版换了控件后，旧规则可能在新版失配甚至点错；给它限定版本区间，
+  版本一变规则自动停用（宁可漏跳，不可误点）。GKD 用 versionCode / versionName matcher 做这件事。
+
+### 改法
+
+- 新 `core/VersionGate.kt`（纯函数，JVM 可测）：`allows(versionCode, versionName, minVersionCode, maxVersionCode, versionNamePrefix)`
+  （区间含端点；前缀空 = 不限；versionName 为 null 且设了前缀 → 不放行）；`constrained(...)` 快路径（三个都没填 → 不查包）。
+- `SkipAppRule` 新增 `minVersionCode` / `maxVersionCode` / `versionNamePrefix`（默认 0 / 0 / null = 不限版本；
+  JSON 读写、`versionNamePrefix` 进导入字段长度闸、`sameMatcherOf` 比较）。
+- `RuleStore.versionAllows(context, rule)`：三个都没填 → true（不查包）；填了但读不到已装版本 → false；
+  在 `forApp` / `nodeRulesAsScannerRules` / `pixelRules` / `pathRules` 四处过滤里都加上。
+- 版本 0.18.31 / versionCode 203。
+
+### 新增单测（302 → 306 条）
+
+- `core/VersionGateTest`（4）：都不填对所有版本生效；versionCode 区间含端点；只填下限/上限；versionName 前缀与空值。
+
+### 验证
+
+- 单测 **306 条 0 失败**；`lintRelease` No issues found；APK **3,233,536 B**（`dist\daxiaojie-0.18.31-release.apk`；0.18.30 已入回收站）。
+- 真机 `ac250e7d`：0.18.31/203 覆盖安装成功（无障碍保持开启，竖屏锁定 0/0）；默认不填字段 → 不改变任何现有规则行为（单测覆盖）。
+- 未做：版本限定没有 UI，只走规则 JSON；`词表扩充`仍待真实漏跳样本。
+
 ## 0.18.30 - 2026-12-20 · 开屏漏跳现场自动快照（0.18.26 待办 P2，闭环缩成 0 步）
 
 ### 需求
