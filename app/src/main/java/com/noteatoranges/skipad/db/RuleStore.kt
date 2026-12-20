@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.graphics.RectF
 import com.noteatoranges.skipad.core.ActivityScope
 import com.noteatoranges.skipad.core.EngineTrace
+import com.noteatoranges.skipad.core.MatchTiming
 import com.noteatoranges.skipad.core.SkipRule
 import org.json.JSONArray
 import org.json.JSONObject
@@ -60,6 +61,14 @@ data class SkipAppRule(
     val cooldownMs: Long = 1000L,
     /** 同一页面内累计动作次数上限，0 = 不限 */
     val maxCount: Int = 0,
+    /**
+     * 0.18.29：时序闸门（对照 GKD 的 matchDelay / matchTime，见 [com.noteatoranges.skipad.core.MatchTiming]）。
+     * matchDelayMs：同一规则同一节点从第一次命中起至少等这么久才点（默认 0 = 不等）；
+     * matchTimeMs ：从第一次命中算起的有效期，超过则这次匹配作废（默认 0 = 不过期）。
+     * 目前只走 JSON（快照建规则不写、默认 0）；规则页不展示。
+     */
+    val matchDelayMs: Long = 0L,
+    val matchTimeMs: Long = 0L,
     /** 相对坐标：锚点控件 id；命中后以锚点矩形为基准计算落点 */
     val anchorVid: String? = null,
     /** 相对坐标：锚点文字（无 id 时用） */
@@ -236,6 +245,9 @@ object RuleStore {
             action = j.optString("action").takeIf { it.isNotEmpty() } ?: SkipRule.ACTION_CLICK,
             cooldownMs = j.optLong("cooldownMs", 1000L),
             maxCount = j.optInt("maxCount", 0),
+            // 0.18.29：时序闸门（缺省 0 = 不启用；脏值夹回安全区间）
+            matchDelayMs = MatchTiming.clampDelay(j.optLong("matchDelayMs", 0L)),
+            matchTimeMs = MatchTiming.clampTime(j.optLong("matchTimeMs", 0L)),
             anchorVid = j.optString("anchorVid").takeIf { it.isNotEmpty() },
             anchorText = j.optString("anchorText").takeIf { it.isNotEmpty() },
             dxDp = if (j.has("dxDp")) j.optInt("dxDp") else null,
@@ -395,6 +407,8 @@ object RuleStore {
                 put("action", r.action)
                 put("cooldownMs", r.cooldownMs)
                 put("maxCount", r.maxCount)
+                if (r.matchDelayMs > 0L) put("matchDelayMs", r.matchDelayMs)
+                if (r.matchTimeMs > 0L) put("matchTimeMs", r.matchTimeMs)
                 r.anchorVid?.let { put("anchorVid", it) }
                 r.anchorText?.let { put("anchorText", it) }
                 r.dxDp?.let { put("dxDp", it) }
@@ -693,6 +707,8 @@ object RuleStore {
                     action = r.action,
                     cooldownMs = r.cooldownMs,
                     maxCount = r.maxCount,
+                    matchDelayMs = r.matchDelayMs,
+                    matchTimeMs = r.matchTimeMs,
                     // 只给文字规则加位置约束：viewId / 结构路径已经精确指向控件本身，
                     // 再加位置反而会在布局微调后把规则判死
                     zone = if (zoneWanted && !landMismatch) z else null,
@@ -830,6 +846,7 @@ internal fun sameMatcherOf(a: SkipAppRule, b: SkipAppRule): Boolean =
         // 0.18.26：作用域前缀列表也是匹配条件的一部分（同 activity 字段同理）
         a.activityPrefixes == b.activityPrefixes &&
         a.excludeActivityPrefixes == b.excludeActivityPrefixes &&
+        a.matchDelayMs == b.matchDelayMs && a.matchTimeMs == b.matchTimeMs &&
         a.splashOnly == b.splashOnly &&
         a.viewId == b.viewId && a.textContains == b.textContains &&
         a.nodePath == b.nodePath &&

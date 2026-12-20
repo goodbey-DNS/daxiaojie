@@ -24,6 +24,7 @@ import com.noteatoranges.skipad.core.CornerGate
 import com.noteatoranges.skipad.core.CornerSkipFinder
 import com.noteatoranges.skipad.core.EngineTrace
 import com.noteatoranges.skipad.core.GateVerdict
+import com.noteatoranges.skipad.core.MatchTiming
 import com.noteatoranges.skipad.core.MissHint
 import com.noteatoranges.skipad.core.NodeFactsCache
 import com.noteatoranges.skipad.core.NodeGates
@@ -398,6 +399,12 @@ class SkipAccessibilityService : AccessibilityService() {
     /** 本页面已点过的控件矩形（分桶后的键），换页面清空。见 [clickNodeOnce] */
     private val clickedRects = HashSet<String>()
 
+    /**
+     * 0.18.29：时序闸门的「第一次看到」时刻（key = 规则闸键|矩形键，见 [MatchTiming]）。
+     * 只在规则的 matchDelayMs / matchTimeMs 非 0 时写入；换 App 清空。
+     */
+    private val matchFirstSeen = HashMap<String, Long>()
+
     internal val mainExecutor = Executor { mainHandler.post(it) }
 
     /** 快照采集子系统（0.18.19 拆出，见 capture/SnapshotCapture.kt；行为与拆分前一致） */
@@ -719,6 +726,7 @@ class SkipAccessibilityService : AccessibilityService() {
      */
     private fun onAppSwitched(pkg: String) {
         clickedRects.clear()
+        matchFirstSeen.clear()
         resetRetryState(pkg)
         ruleGate.resetCounts("$pkg|")
     }
@@ -849,6 +857,8 @@ class SkipAccessibilityService : AccessibilityService() {
         userScannerKey = null
         // 同页面重复 WSC 会在上面 early return，这里清空只在真的换页面时发生
         clickedRects.clear()
+        // 0.18.29：换了页面，时序闸门的「第一次看到」也从这一页重新起算
+        matchFirstSeen.clear()
     }
 
     internal fun bubbleToast(msg: String) {
@@ -1336,6 +1346,30 @@ class SkipAccessibilityService : AccessibilityService() {
         val gateKey = "$pkg|${rule.id}"
         // 冷却 / 次数上限：拦在这里，误点的代价远大于漏跳（0.18.6：动作成功后才记账）
         if (!gate(gateKey, rule.cooldownMs, rule.maxCount, now)) return false
+        // 0.18.29：时序闸门（对照 GKD matchDelay / matchTime）——默认 0 不走这里，行为不变。
+        // 同一规则同一节点第一次命中记时刻；没等够 delay → 这一拍先不动；超过 matchTime → 作废。
+        if (MatchTiming.enabled(rule.matchDelayMs, rule.matchTimeMs)) {
+            val tk = "$gateKey|${rectKeyOf(hit.first)}"
+            val first = matchFirstSeen[tk]
+            if (first == null) {
+                if (matchFirstSeen.size > 64) matchFirstSeen.clear()
+                matchFirstSeen[tk] = now
+                traceV("delay-wait $pkg 规则=${rule.id} delay=${rule.matchDelayMs}ms")
+                return false
+            }
+            when (MatchTiming.decide(now - first, rule.matchDelayMs, rule.matchTimeMs)) {
+                MatchTiming.Decision.Wait -> {
+                    traceV("delay-wait $pkg 规则=${rule.id} ${now - first}ms/${rule.matchDelayMs}ms")
+                    return false
+                }
+                MatchTiming.Decision.Timeout -> {
+                    matchFirstSeen.remove(tk)
+                    traceV("delay-timeout $pkg 规则=${rule.id} ${now - first}ms>${rule.matchTimeMs}ms")
+                    return false
+                }
+                MatchTiming.Decision.Click -> matchFirstSeen.remove(tk)
+            }
+        }
         // 广告证据必须在这一刻采：点完页面就换了
         val adEv = hasAdEvidence(root, hit.first)
         // 没绑定页面的用户规则（userfree:）在整个 App 生效，主界面同一位置也可能命中。

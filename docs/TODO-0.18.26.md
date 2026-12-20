@@ -46,7 +46,7 @@ GKD 的 inspect 审查工具支持选择器实时高亮会点的节点，这就�
   只提示不阻止保存（用户决定）；
 - 单测覆盖：命中 1 个 / 超长被拒 / 区域外被拒 / 多命中提示 / 页内规则不匹配开屏快照。
 
-## P1 · 时序闸门 matchDelay / matchTime
+## P1 · 时序闸门 matchDelay / matchTime —— ✅ 0.18.29 已实现（默认 0，见 CHANGELOG 0.18.29）
 
 **为什么**：现在是「命中即点」。页面转场动画里闪过的倒计时数字或「关闭」文案也可能瞬时命中
 （GKD 用 `matchDelay` 等界面稳定、`matchTime` 匹配有效期，配合已有的 `actionCd`/`actionMaximum`）。

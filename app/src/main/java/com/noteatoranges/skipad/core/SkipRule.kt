@@ -97,6 +97,14 @@ data class SkipRule(
      * 空列表 = 不做这项校验。内置规则和老规则一律为空，行为与 0.17.84 完全一致。
      */
     val parentNames: List<String> = emptyList(),
+    /**
+     * 0.18.29：命中后的时序闸门（对照 GKD 的 matchDelay / matchTime，见 [MatchTiming]）。
+     * - matchDelayMs：同一规则同一节点从第一次命中起至少等这么久才点（默认 0 = 不等）；
+     * - matchTimeMs ：从第一次命中算起的有效期，超过则这次匹配作废（默认 0 = 不过期）。
+     * 两者都是 0 时引擎直接跳过本闸，行为与旧版一致。
+     */
+    val matchDelayMs: Long = 0L,
+    val matchTimeMs: Long = 0L,
 ) {
     companion object {
         const val ACTION_CLICK = "click"

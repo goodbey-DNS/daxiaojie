@@ -2,6 +2,40 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.29 - 2026-12-20 · 时序闸门 matchDelay / matchTime（0.18.26 待办 P1，默认 0 不改现状）
+
+### 需求
+
+- 0.18.26 待办 P1（对照 GKD 的 matchDelay / matchTime）：现在命中即点，页面转场动画里闪过的
+  文字/数字也可能被瞬时命中。GKD 用 matchDelay 等界面稳定、matchTime 给匹配状态设有效期。
+
+### 改法
+
+- 新 `core/MatchTiming.kt`（纯函数，JVM 可测）：
+  - `enabled(delayMs, matchTimeMs)`：两者都 0 不启用（引擎直接跳过本闸，行为与旧版一致）；
+  - `decide(elapsed, delayMs, matchTimeMs)` → `Click` / `Wait`（没等够 delay）/ `Timeout`（超 matchTime 或时钟倒挂）；
+  - `clampDelay` 0..3000ms、`clampTime` 0..10000ms（外部 JSON 脏值夹取）。
+- `SkipRule` / `SkipAppRule` 各加 `matchDelayMs` / `matchTimeMs`（默认 0；
+  用户规则 JSON 读写 + `sameMatcherOf` 比较；`nodeRulesAsScannerRules` 透传；快照建规则不写）。
+- `SkipAccessibilityService.scanAndAct`：过 `gate(...)` 之后，若规则启用了时序闸 →
+  以 `规则闸键|矩形键` 记「第一次看到的时刻」；`Wait` → 记 `delay-wait` 不点，
+  `Timeout` → 清状态记 `delay-timeout`，`Click` → 清状态照常点；
+  `onAppSwitched` / `onPageChanged` 清空 `matchFirstSeen`。
+- 版本 0.18.29 / versionCode 201。
+
+### 新增单测（292 → 298 条）
+
+- `core/MatchTimingTest`（6）：两个 0 不启用；没等够 delay 先等、够了才点；超 matchTime 作废
+  （含只有 matchTime 的情形）；时钟倒挂按超时；delay 0 立刻可点；脏值夹取。
+
+### 验证
+
+- 单测 **298 条 0 失败**；`lintRelease` No issues found；APK **3,230,364 B**（`dist\daxiaojie-0.18.29-release.apk`；0.18.28 已入回收站）。
+- 真机 `ac250e7d`（0.18.29/201 覆盖安装，无障碍保持开启，竖屏锁定 0/0）：
+  - `probe-regression -Mode splash -Scenes S1,S5` 全过（默认 0 不改变行为）；
+  - `SG1` 首跑 STAY、复跑 PASS（`splash-act-allow … SplashGateActivity → hot-hit → verified「关闭」`）——
+    SG1 依赖的「Activity 类名取证」在 MIUI 上仍偶发缺失（0.18.26 已知限制），回归有波动，记在案。
+
 ## 0.18.28 - 2026-12-20 · 快照审查「规则 → 命中节点」预演（0.18.26 待办 P1）
 
 ### 需求
