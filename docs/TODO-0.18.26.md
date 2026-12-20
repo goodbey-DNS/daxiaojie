@@ -6,7 +6,7 @@
 > `AppRule.matchActivity` / `ResolvedRule` / `RuleStatus` / `RuleQuery` / `gkd-selector`）按
 > 「收益 ÷ 风险 × 成本」排序；红线不变：**宁可漏跳，不可误点**；每条先小成本验证再放量。
 
-## P0 · 开屏：activity 前缀作用域（activityIds / excludeActivityIds）
+## P0 · 开屏：activity 前缀作用域（activityIds / excludeActivityIds）—— ✅ 0.18.26 已实现（见 CHANGELOG 0.18.26）
 
 **为什么**：开屏判定现在靠「4s 热窗口 + `inAppPage` 主界面启发式 + 贴角例外」。
 同一个 App 的 Activity 名是最强的上下文证据（GKD 的 `matchActivity` 就是要求

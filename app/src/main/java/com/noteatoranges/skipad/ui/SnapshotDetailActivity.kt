@@ -805,6 +805,9 @@ class SnapshotDetailActivity : AppCompatActivity() {
         createdAt = System.currentTimeMillis(),
         // 快照是在哪个页面抓的，规则就先只在那个页面生效；换页不生效，误触面最小
         activity = meta.activity.takeIf { it.isNotBlank() },
+        // 0.18.26：同时写成「前缀」作用域（快照 activity 全名作唯一前缀），与 activity 同值；
+        // 以后要扩到同前缀的多个开屏页（WelcomeActivity/WelcomeV2Activity）只需在 JSON 里加前缀
+        activityPrefixes = listOfNotNull(meta.activity.trim().takeIf { it.isNotBlank() }),
         // 0.18.9：抓快照时在不在开屏窗口里，规则就在哪个阶段生效——单 Activity App
         // 开屏和主界面同一个类名，只有 activity 分不开，会被对方阶段误命中
         splashOnly = meta.splash,

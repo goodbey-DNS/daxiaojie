@@ -509,7 +509,7 @@ class RulesActivity : AppCompatActivity() {
         info.addView(TextView(this).apply {
             // 页面类名对用户没有意义（VisitorMainTabActivity 这种），只说「这一页 / 整个 App」；
             // 需要区分多条规则时看上面那行的匹配条件就够了
-            val scoped = !r.activity.isNullOrBlank()
+            val scoped = !r.activity.isNullOrBlank() || r.activityPrefixes.isNotEmpty()
             val limits = buildString {
                 if (r.cooldownMs > 0) {
                     append(getString(R.string.rules_limit_gap, (r.cooldownMs / 1000f).toString()))

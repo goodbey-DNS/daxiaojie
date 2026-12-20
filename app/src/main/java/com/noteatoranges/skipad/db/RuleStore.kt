@@ -3,6 +3,7 @@ package com.noteatoranges.skipad.db
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.RectF
+import com.noteatoranges.skipad.core.ActivityScope
 import com.noteatoranges.skipad.core.EngineTrace
 import com.noteatoranges.skipad.core.SkipRule
 import org.json.JSONArray
@@ -33,6 +34,17 @@ data class SkipAppRule(
     val createdAt: Long,
     /** 限定页面（Activity 类名，允许只写后缀）；null = 该 App 全部页面 */
     val activity: String? = null,
+    /**
+     * 0.18.26：Activity 前缀作用域（对照 GKD 的 activityIds）。
+     *
+     * 非空时优先于 [activity]：当前页面的 Activity 类名以其中任一条为前缀（或兼容旧写的
+     * 后缀短名）才生效。用来把一条「开屏规则」挂到多个开屏 Activity 上
+     * （如 `com.taobao.tao.welcome.` 前缀覆盖 WelcomeActivity / WelcomeV2Activity）。
+     * 空列表 = 退回 [activity] 的旧语义。
+     */
+    val activityPrefixes: List<String> = emptyList(),
+    /** 0.18.26：这些前缀命中的 Activity 一律不生效（排除优先，对照 GKD 的 excludeActivityIds） */
+    val excludeActivityPrefixes: List<String> = emptyList(),
     /**
      * 规则采集时的阶段（0.18.9 新增；0.18.13 起严格隔离）：true = 抓快照时在开屏窗口内，
      * 只在开屏窗口生效；false = 在页内，只在非开屏生效；null = 旧规则（没记阶段），
@@ -218,6 +230,8 @@ object RuleStore {
             enabled = j.optBoolean("enabled", true),
             createdAt = j.optLong("createdAt", 0L),
             activity = j.optString("activity").takeIf { it.isNotEmpty() },
+            activityPrefixes = parsePrefixes(j.optJSONArray("activityPrefixes")),
+            excludeActivityPrefixes = parsePrefixes(j.optJSONArray("excludeActivityPrefixes")),
             splashOnly = if (j.has("splashOnly")) j.optBoolean("splashOnly") else null,
             action = j.optString("action").takeIf { it.isNotEmpty() } ?: SkipRule.ACTION_CLICK,
             cooldownMs = j.optLong("cooldownMs", 1000L),
@@ -247,6 +261,22 @@ object RuleStore {
             lastEvidence = j.optString("lastEvidence").takeIf { it.isNotEmpty() },
             altTemplates = parseAlts(j.optJSONArray("altTemplates")),
         )
+    }
+
+    /**
+     * 0.18.26：Activity 前缀列表的解析闸。外部导入的数组可能超长/超多条，逐条丢弃：
+     * 空串、超长（> [ActivityScope.MAX_PREFIX_LEN]）、超量（> [ActivityScope.MAX_PREFIXES]）。
+     */
+    private fun parsePrefixes(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<String>(4)
+        for (i in 0 until arr.length()) {
+            if (out.size >= ActivityScope.MAX_PREFIXES) break
+            val s = arr.optString(i).trim()
+            if (s.isEmpty() || s.length > ActivityScope.MAX_PREFIX_LEN) continue
+            if (s !in out) out.add(s)
+        }
+        return out
     }
 
     /** 附加模板解析（0.18.18）：缺字段/非数字/空签名的条目单条丢弃，不连带整条规则 */
@@ -355,6 +385,12 @@ object RuleStore {
                 put("enabled", r.enabled)
                 put("createdAt", r.createdAt)
                 r.activity?.let { put("activity", it) }
+                if (r.activityPrefixes.isNotEmpty()) {
+                    put("activityPrefixes", JSONArray().apply { r.activityPrefixes.forEach { put(it) } })
+                }
+                if (r.excludeActivityPrefixes.isNotEmpty()) {
+                    put("excludeActivityPrefixes", JSONArray().apply { r.excludeActivityPrefixes.forEach { put(it) } })
+                }
                 r.splashOnly?.let { put("splashOnly", it) }
                 put("action", r.action)
                 put("cooldownMs", r.cooldownMs)
@@ -547,16 +583,27 @@ object RuleStore {
     }
 
     /**
-     * 页面匹配：规则没写页面即全应用生效；写了就按类名后缀比，
+     * 页面匹配（单个 activity 值的旧口径）：规则没写页面即全应用生效；写了就按类名后缀比，
      * 这样「.MainActivity」「SplashActivity」这种写法都能对上完整类名。
+     * 0.18.26 起实际判定收敛到 [ActivityScope.hit]，这里只是兼容入口。
      */
     fun activityMatches(ruleActivity: String?, currentActivity: String?): Boolean {
         if (ruleActivity.isNullOrBlank()) return true
         if (currentActivity.isNullOrBlank()) return false
-        return currentActivity == ruleActivity ||
-            currentActivity.endsWith(ruleActivity) ||
-            currentActivity.endsWith(".$ruleActivity")
+        return ActivityScope.hit(currentActivity, ruleActivity)
     }
+
+    /**
+     * 0.18.26：按一条规则自己的作用域字段判页面：
+     * `activityPrefixes` 非空 → 用它（前缀白名单）；否则退回旧的单个 [SkipAppRule.activity]；
+     * `excludeActivityPrefixes` 排除优先。两边都空 = 不限页面。
+     */
+    fun activityMatches(rule: SkipAppRule, currentActivity: String?): Boolean =
+        ActivityScope.matches(
+            currentActivity,
+            ActivityScope.effectivePrefixes(rule.activity, rule.activityPrefixes),
+            rule.excludeActivityPrefixes,
+        )
 
     /** 某 App（某页面）下生效的规则 */
     fun forApp(context: Context, app: String, activity: String?): List<SkipAppRule> =
@@ -595,7 +642,7 @@ object RuleStore {
      * 只测了 activity 匹配；返回 true 而 app 不同就等于把淘宝规则带进了其它 App。
      */
     fun ruleBelongsToApp(rule: SkipAppRule, app: String, activity: String?): Boolean =
-        rule.enabled && rule.app == app && activityMatches(rule.activity, activity)
+        rule.enabled && rule.app == app && activityMatches(rule, activity)
 
     /**
      * 规则作用域总闸（0.18.16，用户硬要求：开屏↔页内绝不相互影响、采集规则只对采集 App 有效）。
@@ -637,7 +684,7 @@ object RuleStore {
                 SkipRule(
                     // 没绑定页面的规则单独打标：这类规则在全应用生效，主界面同位置也可能命中，
                     // 执行前必须看到广告迹象才允许点（见 scanAndAct）
-                    id = if (r.activity.isNullOrBlank()) "userfree:${r.id}" else "user:${r.id}",
+                    id = if (r.activity.isNullOrBlank() && r.activityPrefixes.isEmpty()) "userfree:${r.id}" else "user:${r.id}",
                     patterns = listOfNotNull(r.textContains),
                     viewIds = listOfNotNull(r.viewId?.lowercase(java.util.Locale.ROOT)),
                     // 0.18.6：用户规则面积上限从 0.3 收到 0.12（与内置同值）——30% 屏的
@@ -780,6 +827,9 @@ object RuleStore {
  */
 internal fun sameMatcherOf(a: SkipAppRule, b: SkipAppRule): Boolean =
     a.app == b.app && a.kind == b.kind && a.activity == b.activity &&
+        // 0.18.26：作用域前缀列表也是匹配条件的一部分（同 activity 字段同理）
+        a.activityPrefixes == b.activityPrefixes &&
+        a.excludeActivityPrefixes == b.excludeActivityPrefixes &&
         a.splashOnly == b.splashOnly &&
         a.viewId == b.viewId && a.textContains == b.textContains &&
         a.nodePath == b.nodePath &&

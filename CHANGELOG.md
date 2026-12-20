@@ -2,6 +2,51 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.26 - 2026-12-20 · 开屏 Activity 前缀作用域（activityIds / excludeActivityIds，对照 GKD）
+
+### 需求
+
+- 0.18.26 待办 P0（`docs/TODO-0.18.26.md`，对照 `gkd-kit/gkd` 的 `AppRule.matchActivity`）。
+- 现状：开屏判定靠「4s 热窗口 + `inAppPage` 主界面启发式 + 贴角例外」；页面像主界面时，
+  开屏类 Activity（Splash / Launch / Loading / Startup）里的「关闭 / 跳过」文本命中被
+  `splash-text-in-app` 一律拒掉 → 开屏漏跳。
+- 用户规则只记了快照那一个 activity 全名，换一个同前缀的开屏 Activity 就不生效。
+
+### 改法
+
+- 新 `core/ActivityScope.kt`（纯函数，JVM 可测）：
+  - `matches(activity, prefixes, excludes)`：排除优先；两边都空 = 不限页面；有约束而 activity 未知 → 不匹配；
+  - `hit(activity, prefix)`：完整前缀 `startsWith`（GKD 口径）+ 兼容旧的后缀短名写法（`SplashActivity` / `.SplashActivity`）；
+  - `effectivePrefixes(activity, activityPrefixes)`：前缀列表为空时退回旧单个 `activity` 值；
+  - `isSplashLike(activity)` = `SplashExtend.looksSplashLike`（splash/launch/loading/startup，故意不含 welcome）。
+- `SkipAccessibilityService.scanAndAct`：主窗口与同包其它窗口两条分支，
+  原本会被 `inAppPage` 拒的文本命中，若当前 `lastActivityClass[pkg]` 是开屏类 Activity
+  → 用 Activity 级证据翻案并记 `splash-act-allow`；非开屏类 Activity 维持原拒绝。
+  只对「原本就会被 inAppPage 拒」的命中生效，长度/面积/中央区/排除词/贴角例外规则不动。
+- 用户规则 `SkipAppRule` 新增 `activityPrefixes` + `excludeActivityPrefixes`（JSON 读写；
+  导入侧逐条闸：空串/超长 >200/超量 >8 丢弃）；`RuleStore.activityMatches(rule, current)` 新判定，
+  旧 `activityMatches(String?, String?)` 保留并收敛到 `ActivityScope.hit`；
+  `nodeRulesAsScannerRules` 的 `userfree:` 标记同时看两个新字段；`sameMatcherOf` 并把新字段列入比较；
+  快照建节点规则时 `activityPrefixes = [meta.activity]`（与 activity 同值）；`RulesActivity` 的「本页面 / 整个 App」判定同步。
+- 探针 `SplashProbe` 新增 `SplashGateActivity`（类名含 Splash + ScrollView 45 项列表 + 右上「关闭」，无广告证据）
+  与回归场景 `SG1`（期望 CLICKED）；`N5` 登记为期望 STAY（主界面闸负样本）。
+- 版本 0.18.26 / versionCode 198。
+
+### 新增单测（273 → 282 条）
+
+- `core/ActivityScopeTest`（9）：双空不限；完整前缀 startsWith；排除优先；只写排除；旧短名后缀语义；
+  前缀空退回旧 activity；开屏类词根（含 welcome 不算）；规则级多前缀；规则级排除与旧单值规则兼容。
+
+### 验证
+
+- 单测 **282 条 0 失败**；`lintRelease` No issues found；APK **3,222,156 B**（`dist\daxiaojie-0.18.26-release.apk`；0.18.25 已入回收站）。
+- 真机 `ac250e7d`（0.18.26/198 覆盖安装，无障碍保持开启，竖屏锁定 0/0）：
+  - `probe-regression.ps1 -Mode splash -Scenes SG1,N5,S1,S5` → **SG1 PASS(CLICKED)**、N5 PASS(STAY)、S1 PASS、S5 PASS；
+    `-Mode all -Scenes D1` → splash D1 PASS / page D1 PASS；`-Scenes N5` 单独 PASS；
+  - SG1 日志：`splash-act-allow com.test.splashprobe act=SplashGateActivity 规则=splash-close-text 开屏类 Activity，主界面闸放行`
+    → `hot-hit … 225ms 规则=splash-close-text` → `verified com.test.splashprobe 「关闭」 (attempts=0)`；
+  - N5 日志：`splash-text-in-app … 规则=splash-common-text 页面像主界面，不点` → STAY（Activity 非开屏类，仍拒）。
+
 ## 0.18.25 - 2026-12-19 · 开屏漏跳回执：没跳过 → 首页提示 → 一键安排下次自动抓快照
 
 ### 需求

@@ -58,7 +58,11 @@ $SplashExpect = [ordered]@{
     C1 = 'CLICKED'; C2 = 'CLICKED'
     D1 = 'CLICKED'; D3 = 'CLICKED'; D4 = 'CLICKED'; P7 = 'CLICKED'
     J1 = 'CLICKED'
+    # 0.18.26：开屏类 Activity（SplashGateActivity）+ 像主界面的列表 + 右上「关闭」→ 考 activity 前缀作用域
+    SG1 = 'CLICKED'
     S5 = 'STAY'; D2 = 'STAY'; N3 = 'STAY'
+    # 0.18.6 主界面闸负样本：可滚动列表 + 右上「跳过」→ 页面像主界面，不点（0.18.26 起 Activity 非开屏类，仍拒）
+    N5 = 'STAY'
 }
 # 页内：0.18.14 起页内无自动通道，无用户规则时全部 STAY（探针上若残留自建规则会改变结果，先清）
 $PageExpect = [ordered]@{
@@ -87,7 +91,7 @@ function Start-App([string]$pkg) {
 function Get-FocusState {
     $line = (Sh @('shell', 'dumpsys', 'window') | Select-String 'mCurrentFocus' | Select-Object -First 1).Line
     if ($line -match 'splashprobe[/].*MainActivity') { return 'CLICKED' }
-    if ($line -match 'splashprobe[/].*SceneActivity') { return 'STAY' }
+    if ($line -match 'splashprobe[/].*(SceneActivity|SplashGateActivity)') { return 'STAY' }
     return 'OTHER'
 }
 
@@ -109,7 +113,12 @@ function Invoke-Scene([string]$scene, [string]$m) {
     } else {
         Sh @('shell', 'input', 'keyevent', 'KEYCODE_HOME') | Out-Null
         Start-Sleep -Milliseconds 500
-        Sh @('shell', 'am', 'start', '-n', "$ProbePkg/.SceneActivity", '--es', 'scene', $scene) | Out-Null
+        if ($scene -eq 'SG1') {
+            # 0.18.26：SplashGateActivity 自带布局（列表 + 右上「关闭」），不需要 scene extra
+            Sh @('shell', 'am', 'start', '-n', "$ProbePkg/.SplashGateActivity") | Out-Null
+        } else {
+            Sh @('shell', 'am', 'start', '-n', "$ProbePkg/.SceneActivity", '--es', 'scene', $scene) | Out-Null
+        }
     }
     Start-Sleep -Seconds 7
     $state = Get-FocusState

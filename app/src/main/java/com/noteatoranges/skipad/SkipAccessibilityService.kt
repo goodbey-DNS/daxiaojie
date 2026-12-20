@@ -16,6 +16,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
 import androidx.annotation.RequiresApi
 import com.noteatoranges.skipad.capture.SnapshotCapture
+import com.noteatoranges.skipad.core.ActivityScope
 import com.noteatoranges.skipad.core.BuiltinRules
 import com.noteatoranges.skipad.core.CaptureRetry
 import com.noteatoranges.skipad.core.ClickPerformer
@@ -1189,12 +1190,24 @@ class SkipAccessibilityService : AccessibilityService() {
             // 关闭钮（WebView 关闭、活动条关闭）比「跳过」常见得多，宁漏不误点
             val cornerOk = kwHit != null && isCornerSkipHit(kwHit.first, w, h) &&
                 cornerExceptionAllowed(kwHit.second.id, root, kwHit.first)
-            if (mainLike && kwHit != null && !cornerOk) {
+            // 0.18.26：Activity 前缀作用域（开屏）。页面像主界面、又不是贴角例外时，
+            // 当前 Activity 名是 splash/launch/loading/startup 类（开屏/启动页）→ 用 Activity 级
+            // 证据翻案（日志 splash-act-allow）。只对「原本就会被 inAppPage 拒」的文本命中生效；
+            // 后面的长度/面积/中央区/排除词闸一个不少。非开屏类 Activity 维持原拒绝。
+            val actSplashLike = ActivityScope.isSplashLike(lastActivityClass[pkg])
+            if (mainLike && kwHit != null && !cornerOk && !actSplashLike) {
                 traceD("splash-text-in-app $pkg 规则=${kwHit.second.id} 页面像主界面，不点")
                 dbg = "reject=splash-text-in-app 规则=${kwHit.second.id}"
             } else {
                 if (mainLike && kwHit != null) {
-                    traceD("splash-text-corner $pkg 规则=${kwHit.second.id} 贴角跳过钮，主界面闸放行")
+                    if (cornerOk) {
+                        traceD("splash-text-corner $pkg 规则=${kwHit.second.id} 贴角跳过钮，主界面闸放行")
+                    } else {
+                        traceD(
+                            "splash-act-allow $pkg act=${lastActivityClass[pkg].orEmpty().substringAfterLast('.')} " +
+                                "规则=${kwHit.second.id} 开屏类 Activity，主界面闸放行"
+                        )
+                    }
                 }
                 hit = kwHit
             }
@@ -1239,11 +1252,22 @@ class SkipAccessibilityService : AccessibilityService() {
                     val h2Main = h2 != null && isSplashTextRule(h2.second.id) && inAppPage(r0)
                     val h2CornerOk = h2 != null && isCornerSkipHit(h2.first, w, h) &&
                         cornerExceptionAllowed(h2.second.id, r0, h2.first)
-                    if (h2Main && h2 != null && !h2CornerOk) {
+                    // 0.18.26：同主窗口一样，开屏类 Activity 可给「像主界面」的其它窗口文本命中翻案
+                    val h2ActOk = ActivityScope.isSplashLike(lastActivityClass[pkg])
+                    if (h2Main && h2 != null && !h2CornerOk && !h2ActOk) {
                         traceD("splash-text-in-app $pkg 规则=${h2.second.id} 页面像主界面，不点(win#${w0.id})")
                         dbg = "reject=splash-text-in-app 规则=${h2.second.id}"
                     } else if (h2 != null) {
-                        if (h2Main) traceD("splash-text-corner $pkg 规则=${h2.second.id} 贴角跳过钮，主界面闸放行(win#${w0.id})")
+                        if (h2Main) {
+                            if (h2CornerOk) {
+                                traceD("splash-text-corner $pkg 规则=${h2.second.id} 贴角跳过钮，主界面闸放行(win#${w0.id})")
+                            } else {
+                                traceD(
+                                    "splash-act-allow $pkg act=${lastActivityClass[pkg].orEmpty().substringAfterLast('.')} " +
+                                        "规则=${h2.second.id} 开屏类 Activity，主界面闸放行(win#${w0.id})"
+                                )
+                            }
+                        }
                         hit = h2
                         hitRoot = r0
                         dbg = kwSc?.lastDebug
