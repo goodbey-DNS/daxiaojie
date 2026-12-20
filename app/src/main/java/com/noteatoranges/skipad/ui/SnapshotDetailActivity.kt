@@ -18,6 +18,7 @@ import androidx.appcompat.app.AppCompatActivity
 import com.noteatoranges.skipad.R
 import com.noteatoranges.skipad.core.EngineTrace
 import com.noteatoranges.skipad.core.PixelMatcher
+import com.noteatoranges.skipad.core.RulePreview
 import com.noteatoranges.skipad.core.SnapshotViewport
 import com.noteatoranges.skipad.db.PixelTemplate
 import com.noteatoranges.skipad.db.RuleStore
@@ -724,6 +725,7 @@ class SnapshotDetailActivity : AppCompatActivity() {
                         sb.append("\n\n⚠ 多个节点共用这个 ID，在别的页面可能点到别的东西")
                     }
                 }
+                sb.append(previewVerdicts(viewId, textContains, zone))
             }
             textContains != null -> {
                 val hits = nodes.filter {
@@ -748,6 +750,7 @@ class SnapshotDetailActivity : AppCompatActivity() {
                         sb.append(" 那一块（含一点容差）")
                     }
                 }
+                sb.append(previewVerdicts(null, textContains, zone))
             }
             else -> {
                 val (rw, rh) = realScreenPx()
@@ -770,6 +773,37 @@ class SnapshotDetailActivity : AppCompatActivity() {
                 sb.append("应用内的广告，请长按悬浮钮手动执行。")
             }
         }
+        return sb.toString()
+    }
+
+    /**
+     * 0.18.28：快照审查预演——用线上同一套闸门（textLenLimit / NodeGates.areaAllowed /
+     * inCenterRegion / zone 容差 / 负向词）算「这条规则在这一帧会点谁、谁会被拒、为什么」。
+     * 只是提示：不拦保存。
+     */
+    private fun previewVerdicts(
+        viewId: String?,
+        textContains: String?,
+        zone: android.graphics.RectF?,
+    ): String {
+        val snaps = nodes.map {
+            RulePreview.Snap(it.idx, it.cls, it.text, it.desc, it.vid, it.clickable, it.l, it.t, it.r, it.b)
+        }
+        val (rw0, rh0) = realScreenPx()
+        val sw = if (meta.screenW > 0) meta.screenW else rw0
+        val sh = if (meta.screenH > 0) meta.screenH else rh0
+        val z = zone?.let { RulePreview.Zone(it.left, it.top, it.right, it.bottom) }
+        val res = RulePreview.evaluate(snaps, sw, sh, viewId = viewId, textContains = textContains, zone = z)
+        if (res.verdicts.isEmpty()) return ""
+        val sb = StringBuilder()
+        val rejected = res.verdicts.count { !it.ok }
+        sb.append("\n\n预演：能过闸 ${res.hitCount} 个")
+        if (rejected > 0) sb.append("，会被拒 $rejected 个")
+        res.verdicts.take(5).forEach { v ->
+            sb.append("\n").append(RulePreview.describe(v.node, v.ok, v.reason))
+        }
+        if (res.verdicts.size > 5) sb.append("\n……共 ${res.verdicts.size} 个匹配")
+        res.targetCenter?.let { (x, y) -> sb.append("\n预计点击点：($x, $y)") }
         return sb.toString()
     }
 

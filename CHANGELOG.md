@@ -2,6 +2,38 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.28 - 2026-12-20 · 快照审查「规则 → 命中节点」预演（0.18.26 待办 P1）
+
+### 需求
+
+- 0.18.26 待办 P1（对照 GKD inspect 的「选择器 → 实时高亮命中节点」）：现在快照建规则只有
+  「这一帧命中 N 个节点」的粗计数，看不到这条规则在快照树上**谁能过闸、会被哪道闸拒、预计点哪**。
+
+### 改法
+
+- 新 `core/RulePreview.kt`（纯函数，JVM 可测；**只做展示，不参与线上决策**）：
+  - 输入快照节点列表（Snap：idx/cls/text/desc/vid/clickable/矩形）+ 规则条件（viewId / textContains / zone）；
+  - 与线上同一份闸门：`textLenLimit(24, byText, hitLen, 8)`、负向词（教程/引导/新手/tutorial/guide/…）、
+    `NodeGates.areaAllowed(…, 0.12f)`、`NodeGates.inCenterRegion`（zone 为空且非 viewId 命中时）、
+    zone 容差 8%W/12%H 且相交 ≥ 较小者 25%（与 NodeScanner.zoneHit 同参数）；
+  - 输出 `Verdict(node, ok, reason)` 列表 + `hitCount` + 单一命中时的 `targetCenter`（预计点击点）；
+  - 局限写明：快照没有祖先关系，「找可点祖先」那一步近似不了，用节点自己的框算。
+- `ui/SnapshotDetailActivity.preview()`：viewId 分支与 textContains 分支末尾追加预演结果——
+  「预演：能过闸 N 个，会被拒 M 个」+ 逐节点 `#idx 类名「文字」✓ 会点它（预计点 (x, y)）」/
+  `✗ 原因`（最多列 5 个）；只提示不拦保存。
+- 版本 0.18.28 / versionCode 200。
+
+### 新增单测（284 → 292 条）
+
+- `core/RulePreviewTest`（8）：右上角小按钮过闸并给出预计点击点；屏幕中央同名文字被中央区闸拒；
+  超长文本 / 面积过大 / 负向词分别被拒且有原因；viewId 命中不吃中央区闸；zone 容差边界；
+  多命中不给单一预计点；空条件无候选；describe ✓/✗ 两种行。
+
+### 验证
+
+- 单测 **292 条 0 失败**；`lintRelease` No issues found；APK **3,227,604 B**（`dist\daxiaojie-0.18.28-release.apk`；0.18.27 已入回收站）。
+- 真机 `ac250e7d`（0.18.28/200 覆盖安装成功、无障碍保持开启、MainActivity 正常打开）；预演 UI 文本只在单测覆盖，未做真机点选走查。
+
 ## 0.18.27 - 2026-12-20 · 开屏作用域/漏跳回执补进结论日志 + 诊断翻译（0.18.26 待办 P1 低成本项）
 
 ### 需求
