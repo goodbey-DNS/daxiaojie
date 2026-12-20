@@ -2272,7 +2272,8 @@ class SkipAccessibilityService : AccessibilityService() {
         val key = "$kwVer|$builtinOn|$pkg"
         if (key != kwKey) {
             kwKey = key
-            val (hits, excludes) = KeywordStore.forApp(this, pkg)
+            // 0.18.32：开屏关键字对所有 App 生效（activeWords）；只有页内规则才按 App 分
+            val (hits, excludes) = KeywordStore.activeWords(this)
             val rules = ArrayList<SkipRule>()
             if (builtinOn) rules.addAll(BuiltinRules.defaults())
             // 只有命中词才有意义；只写了排除词时没有可命中的东西，整组不建。

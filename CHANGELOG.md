@@ -2,6 +2,40 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.32 - 2026-12-20 · 开屏关键字一律全局（所有 App 生效），不再按 App 分
+
+### 需求
+
+- 用户 2026-12-20 明确：开屏内置词 / 用户添加的关键词应该对**所有 App** 生效，而不是单独设置；
+  只有页内规则（快照建的节点/路径/像素规则）才是单独针对 App。
+
+### 改法
+
+- `db/KeywordStore.kt`：
+  - 新 `activeWords(context)`：返回**全部启用**条目合并后的命中词/排除词（不再按 `app` 过滤）；
+    `forApp(context, pkg)` 保留为兼容入口，内部转调 `activeWords`（与 App 无关）。
+  - `read(context)`：旧数据里按 App 存的词表在读取时归一成全局（`app="*"`、`appLabel="所有 App 的开屏"`）并写回；
+    之后 `add()` 的合并自然落在同一份全局词表上。
+  - 新常量 `ALL_APPS_LABEL = "所有 App 的开屏"`。
+- `ui/RulesActivity.kt`：
+  - 「+ 添加」不再先选「关键字作用对象」（删除 `showPickAppForKeyword()`），直接弹填词框
+    （标题「开屏关键字（所有 App 生效）」），保存时 `app=GLOBAL_APP`；
+  - 关键字列表标题行统一显示 `KeywordStore.ALL_APPS_LABEL`；删除确认文案改「删除这份开屏关键字词表？」。
+- `SkipAccessibilityService.keywordScannerFor`：取词改调 `KeywordStore.activeWords(this)`。
+- strings：`rules_keywords_desc` 改为「对所有 App 的开屏生效……（页内规则才按 App 区分）」。
+- 版本 0.18.32 / versionCode 204。
+
+### 新增单测（306 → 308 条）
+
+- `db/KeywordRuleTest`（2）：全局词表 `isGlobal`（`app == "*"`）、`desc` 命中/排除拼接。
+
+### 验证
+
+- 单测 **308 条 0 失败**；`lintRelease` No issues found；APK **3,233,340 B**（`dist\daxiaojie-0.18.32-release.apk`；0.18.31 已入回收站）。
+- 真机 `ac250e7d`：0.18.32/204 覆盖安装成功；安装后无障碍被系统清掉（acc=0），已用
+  `settings put secure enabled_accessibility_services …` 重新打开并确认绑定（bound=1），竖屏锁定 0/0；
+  MainActivity 正常打开。规则页新文案的真机 dump 未走完（点击脚本没点到 tab），以单测 + 编译为准。
+
 ## 0.18.31 - 2026-12-20 · 规则限定 App 版本（0.18.26 待办 P2 最后一项，对照 GKD versionCode/versionName matcher）
 
 ### 需求

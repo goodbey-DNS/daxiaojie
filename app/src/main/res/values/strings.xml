@@ -189,7 +189,7 @@
 
     <string name="rules_section_keywords">关键字</string>
     <string name="rules_add_keyword">+ 添加</string>
-    <string name="rules_keywords_desc">只在开屏那几秒内参与匹配。命中词提高识别，排除词防误点，排除优先。按应用生效，全应用兜底。</string>
+    <string name="rules_keywords_desc">只在开屏那几秒内参与匹配，对所有 App 的开屏生效。命中词提高识别，排除词防误点，排除优先（页内规则才按 App 区分）。</string>
     <string name="rules_builtin_title">启用内置默认词</string>
     <string name="rules_builtin_desc">跳过 / Skip / 倒计时，以及常见广告平台的跳过按钮；关掉只认你自己填的词</string>
     <string name="rules_no_keywords">还没有自定义关键字</string>

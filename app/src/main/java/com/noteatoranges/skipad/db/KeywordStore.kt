@@ -110,14 +110,23 @@ object KeywordStore {
     private fun read(context: Context): List<KeywordRule> {
         val f = file(context)
         if (!f.exists()) return emptyList()
-        return try {
+        val parsed = try {
             val text = f.readText().trim()
             if (text.isEmpty()) return emptyList()
             parseAll(JSONArray(text)).first
         } catch (e: Exception) {
             emptyList()
         }
+        // 0.18.32：关键字一律全局（对所有 App 的开屏生效）。旧数据里按 App 存的一并归一成全局并写回。
+        val normalized = parsed.map {
+            if (it.isGlobal) it else it.copy(app = KeywordRule.GLOBAL_APP, appLabel = ALL_APPS_LABEL)
+        }
+        if (normalized != parsed) write(context, normalized)
+        return normalized
     }
+
+    /** 全局词表在界面上的名字（0.18.32：不再有「某 App 的词表」） */
+    const val ALL_APPS_LABEL = "所有 App 的开屏"
 
     /**
      * 整份词表落盘。
@@ -236,11 +245,15 @@ object KeywordStore {
     }
 
     /**
-     * 某 App 生效的词表：全局条目 + 该 App 条目合并去重。
+     * 开屏关键字对所有 App 生效（0.18.32，用户 2026-12-20 明确要求）：
+     * 内置词与用户手输的关键字都是「开屏那几秒」的通用词表，不再按 App 分；
+     * 只有页内规则（快照建的节点/路径/像素规则）才按 App 区分。
+     *
+     * 旧数据里按 App 存的词表一并纳入（读取时已归一成全局）。
      * 排除词先于命中词生效（调用方负责顺序）。
      */
-    fun forApp(context: Context, pkg: String): Pair<List<String>, List<String>> {
-        val rules = read(context).filter { it.enabled && (it.app == pkg || it.isGlobal) }
+    fun activeWords(context: Context): Pair<List<String>, List<String>> {
+        val rules = read(context).filter { it.enabled }
         val hits = LinkedHashSet<String>()
         val excludes = LinkedHashSet<String>()
         rules.forEach { r ->
@@ -249,6 +262,9 @@ object KeywordStore {
         }
         return hits.toList() to excludes.toList()
     }
+
+    /** 遗留入口（0.18.32 起与 App 无关，等价于 [activeWords]） */
+    fun forApp(context: Context, pkg: String): Pair<List<String>, List<String>> = activeWords(context)
 
     /**
      * 词表版本号。

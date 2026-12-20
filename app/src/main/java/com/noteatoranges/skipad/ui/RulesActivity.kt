@@ -70,7 +70,8 @@ class RulesActivity : AppCompatActivity() {
 
         findViewById<TextView>(R.id.back_button).setOnClickListener { finish() }
 
-        findViewById<TextView>(R.id.kw_add).setOnClickListener { showPickAppForKeyword() }
+        // 0.18.32：开屏关键字对所有 App 生效，不再让用户先选「作用对象」
+        findViewById<TextView>(R.id.kw_add).setOnClickListener { showKeywordWords() }
         val kwSw = findViewById<SwitchCompat>(R.id.kw_builtin)
         kwSw.isChecked = EnginePrefs.builtinWordsEnabled(this)
         kwSw.setOnCheckedChangeListener { _, checked ->
@@ -189,7 +190,8 @@ class RulesActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
             info.addView(TextView(this).apply {
-                text = if (k.isGlobal) "所有应用" else k.appLabel.ifEmpty { k.app }
+                // 0.18.32：关键字一律全局（所有 App 的开屏生效），不再显示某个 App 名
+                text = KeywordStore.ALL_APPS_LABEL
                 textSize = 14f
                 setTextColor(getColor(R.color.text_primary))
                 paint.isFakeBoldText = true
@@ -213,9 +215,8 @@ class RulesActivity : AppCompatActivity() {
                 setPadding(dp(10), dp(4), 0, dp(4))
                 setOnClickListener {
                     // 与规则、快照的删除保持一致：词表点错一下就没了，之前是直接删
-                    val name = if (k.isGlobal) "所有应用" else k.appLabel.ifEmpty { k.app }
                     AlertDialog.Builder(this@RulesActivity)
-                        .setMessage("删除「$name」的这份词表？")
+                        .setMessage("删除这份开屏关键字词表？")
                         .setNegativeButton(R.string.action_cancel, null)
                         .setPositiveButton(R.string.action_delete) { _, _ ->
                             KeywordStore.remove(this@RulesActivity, k.id)
@@ -226,28 +227,6 @@ class RulesActivity : AppCompatActivity() {
             })
             kwContainer.addView(row)
         }
-    }
-
-    /** 第一步：选作用对象（所有应用 + 已安装的可启动应用），避免叫用户手打包名 */
-    private fun showPickAppForKeyword() {        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = LinkedHashMap<String, String>()
-        apps[KeywordRule.GLOBAL_APP] = "所有应用"
-        runCatching {
-            packageManager.queryIntentActivities(intent, 0)
-                .mapNotNull { it.activityInfo?.applicationInfo?.packageName }
-                .distinct()
-                .filter { it != packageName }
-                .map { it to AppLabels.get(this, it).label }
-                .sortedBy { it.second }
-                .forEach { (pkg, label) -> apps.putIfAbsent(pkg, label) }
-        }
-        val pkgs = apps.keys.toList()
-        val labels = pkgs.map { apps[it] ?: it }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("关键字作用对象")
-            .setItems(labels) { _, which -> showKeywordWords(pkgs[which], apps[pkgs[which]] ?: pkgs[which]) }
-            .setNegativeButton("取消", null)
-            .show()
     }
 
     /**
@@ -290,8 +269,11 @@ class RulesActivity : AppCompatActivity() {
             .show()
     }
 
-    /** 第二步：填词。命中词提高识别，排除词防误点 */
-    private fun showKeywordWords(pkg: String, label: String) {
+    /**
+     * 填词。命中词提高识别，排除词防误点。
+     * 0.18.32：开屏关键字对所有 App 生效（不再先选作用对象）；只有页内规则才按 App 区分。
+     */
+    private fun showKeywordWords() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(8))
@@ -306,15 +288,15 @@ class RulesActivity : AppCompatActivity() {
         }
         box.addView(hit)
         box.addView(ex)
-        // 同一应用已有词表时是合并，不是覆盖——这句必须写在保存前，
+        // 已有词表时是合并，不是覆盖——这句必须写在保存前，
         // 否则用户会以为是新的一份，实际旧词还在里面
-        val existed = KeywordStore.all(this).any { it.app == pkg }
+        val existed = KeywordStore.all(this).any { it.isGlobal }
         AlertDialog.Builder(this)
-            .setTitle(label)
+            .setTitle("开屏关键字（所有 App 生效）")
             .setMessage(
                 "逗号分隔，单条 ≤${KeywordRule.MAX_LEN} 字，每类 ≤${KeywordRule.MAX_WORDS} 条。" +
-                    (if (existed) "这个应用已经有词表，保存时会把新词合并进去（旧词不丢）。" else "") +
-                    "只在开屏窗口内参与；命中词仍要求控件像按钮，排除词命中就整屏放弃。",
+                    (if (existed) "已有词表，保存时会把新词合并进去（旧词不丢）。" else "") +
+                    "只在开屏那几秒内参与；命中词仍要求控件像按钮，排除词命中就整屏放弃。",
             )
             .setView(box)
             .setPositiveButton("保存") { _, _ ->
@@ -328,8 +310,8 @@ class RulesActivity : AppCompatActivity() {
                     this,
                     KeywordRule(
                         id = java.util.UUID.randomUUID().toString(),
-                        app = pkg,
-                        appLabel = label,
+                        app = KeywordRule.GLOBAL_APP,
+                        appLabel = KeywordStore.ALL_APPS_LABEL,
                         hits = hits,
                         excludes = excludes,
                         enabled = true,
@@ -342,7 +324,7 @@ class RulesActivity : AppCompatActivity() {
                         merged.totalDropped > 0 ->
                             "已合并，但词表已满（每类 ≤${KeywordRule.MAX_WORDS} 条），" +
                                 "本次新增 ${merged.totalDropped} 条没存进去"
-                        existed -> "已合并到该应用的词表，下次开屏生效"
+                        existed -> "已合并到开屏关键字，下次开屏生效"
                         else -> "已保存，下次开屏生效"
                     },
                     Toast.LENGTH_LONG,
