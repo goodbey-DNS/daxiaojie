@@ -79,4 +79,4 @@ GKD 的 inspect 审查工具支持选择器实时高亮会点的节点，这就�
 ## P2 · 其它（低优先）
 
 - ~~规则加版本号限定（GKD 的 versionCode/versionName matcher）~~ ✅ 0.18.31 已实现（`core/VersionGate` + `SkipAppRule` 三字段 + 四处过滤；JSON 配置，无 UI）；
-- 内置词表扩充/归一化变体（0.18.24 之后无真实漏跳样本，暂缓，等样本再谈）。
+- ~~内置词表扩充/归一化变体~~：0.18.33 `strictKeywordHit` 放行前置倒计时（`5s 跳过广告` / `3秒后跳过广告`）；0.18.34 补全角倒计时数字、ASCII 整串 X（`splash-close-letter-x`）、倒计时邻词 close / 건너뛰기；其余变体仍等真实漏跳样本。

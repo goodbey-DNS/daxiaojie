@@ -6,7 +6,7 @@ import android.graphics.RectF
  * 跳过规则模型：一条规则 = 一组匹配条件 + 一个动作。
  *
  * 0.18.7 口径（修正旧注释）：规则来源有用户从快照点选生成（[com.noteatoranges.skipad.db.RuleStore]，
- * 按 App+页面隔离生效）、开屏窗口内的内置词表（[BuiltinRules]）与用户手输关键字（`kw:<pkg>`）。
+ * 按 App+页面隔离生效）、开屏窗口内的内置词表（[BuiltinRules]）与用户手输关键字（规则 id [BuiltinRules.KEYWORD_RULE_ID]）。
  * 页内弹窗（0.18.14 起）没有自动通道：页内只认用户手动快照建的规则（节点/路径/像素）。
  *
  * 防误触双约束是本模型的底线（任何匹配都必须同时过这两关）：
@@ -128,6 +128,9 @@ data class SkipRule(
  */
 object BuiltinRules {
 
+    /** 0.18.34：手输关键字规则 id（词表全局一份，不再按 App 分；规则闸仍按 $pkg|kw 分 App 记账） */
+    const val KEYWORD_RULE_ID = "kw"
+
     /**
      * 内置规则的 id 集合。
      *
@@ -185,6 +188,37 @@ object BuiltinRules {
      * 长什么样，所以不进点击面。
      */
     val AD_EVIDENCE_PREFIXES = SDK_PREFIXES + listOf("mobads")
+
+    /**
+     * 0.18.34：广告词证据的文本（从服务里的 AD_WORDS 挪进 core，纯函数可单测）。
+     * 只做「这一页像不像广告」的统计口径（见 treeHasAdEvidence），不参与点击。
+     */
+    val AD_TEXT_WORDS = listOf("广告", "推广", "sponsored", "advertisement")
+
+    /** 单条文本里广告词的允许溢出字数：中文两字词最多 10 字、sponsored 17 字、advertisement 21 字 */
+    private const val AD_WORD_SLACK = 8
+
+    /**
+     * 文本里有没有广告词。0.18.34：按词长放宽——旧实现用全词统一的 `t.length <= 6`，
+     * 把 sponsored(9) / advertisement(13) 两条英文词永远卡死。只放宽到「词长 + 8」，
+     * 22 字以上的正文（含广告词）仍不算证据。
+     */
+    fun adTextHint(text: String?): Boolean {
+        if (text.isNullOrEmpty()) return false
+        return AD_TEXT_WORDS.any { w ->
+            text.contains(w, ignoreCase = true) && text.length <= w.length + AD_WORD_SLACK
+        }
+    }
+
+    /**
+     * 0.18.34：内置词表开关关掉后，核验还查不查词表扫描器。
+     *
+     * 内置规则族（ad-* / splash-*）在开关关掉后扫描器里没有它们，无从复核；
+     * 手输关键字（KEYWORD_RULE_ID / 旧 kw:<pkg>）与开关无关、仍在同一个扫描器里，
+     * 照常复核——旧实现一看开关关了就整条跳过，用户关键字点没点掉都记成功。
+     */
+    fun scannerVerifyAllowed(ruleId: String, builtinEnabled: Boolean): Boolean =
+        builtinEnabled || ruleId == KEYWORD_RULE_ID || ruleId.startsWith("kw:")
 
     fun defaults(): List<SkipRule> = listOf(
         // viewId 带 skip 的基本就是广告 SDK 的跳过按钮本体（穿山甲 tt_splash_skip_btn 等）；
@@ -269,6 +303,18 @@ object BuiltinRules {
             cooldownMs = BUILTIN_COOLDOWN_MS,
             maxCount = BUILTIN_MAX_COUNT,
         ),
+        // 0.18.34：ASCII 单字母 X 关闭钮。单独的规则而不是把 "x" 塞进符号表——
+        // 符号表用 contains 匹配，ASCII x 会命中任意含 x 的短文本（1x / x2 / xy）；
+        // 这条用整串正则，只认「X」「x」「Ｘ」「ｘ」（可带空白），仍受主界面闸与
+        // 「关闭 / X 贴角例外须广告证据」约束。
+        SkipRule(
+            id = "splash-close-letter-x",
+            regex = true,
+            patterns = listOf("^\\s*[xXｘＸ]\\s*$"),
+            maxTextLength = 4,
+            cooldownMs = BUILTIN_COOLDOWN_MS,
+            maxCount = BUILTIN_MAX_COUNT,
+        ),
         // 0.17.33 收紧：原来还带一条 `(?i)skip[\s\d]*(s|sec|秒)?`，后半段全可空，
         // 实际等于「文本含 skip 就命中」——正文里一句「怎么 skip 这个广告」也会被点；
         // 而且正则命中不走 strictText 的首尾约束，等于把 0.17.28 的修复绕过去了。
@@ -278,7 +324,7 @@ object BuiltinRules {
             id = "splash-countdown-regex",
             regex = true,
             patterns = listOf(
-                "\\d+\\s*(s|S|秒)\\s*(之|后|後)?\\s*跳过\\s*$",
+                "[0-9０-９]+\\s*(s|S|秒)\\s*(之|后|後)?\\s*跳过\\s*$",
             ),
             cooldownMs = BUILTIN_COOLDOWN_MS,
             maxCount = BUILTIN_MAX_COUNT,
@@ -289,11 +335,12 @@ object BuiltinRules {
         SkipRule(
             id = "splash-countdown-num",
             regex = true,
-            patterns = listOf("^\\s*\\d{1,2}\\s*(s|S|秒)?\\s*$"),
-            // 倒计时按钮固定在顶部两角，给一个宽裕的带：横向右侧 40% 起、纵向顶部 45% 内
-            zone = RectF(0.4f, 0f, 1f, 0.45f),
+            patterns = listOf("^\\s*[0-9０-９]{1,2}\\s*(s|S|秒)?\\s*$"),
+            // 倒计时按钮多在顶部两角：0.18.34 从「右 40% 起」放宽到整幅顶部 45%
+            // （旁必须有跳过 / 关闭文案 + 主界面闸兜底，单放数字仍不点）
+            zone = RectF(0f, 0f, 1f, 0.45f),
             // 数字本身不是按钮，旁边必须有跳过/关闭字样才算
-            neighborHints = listOf("跳过", "跳過", "关闭", "關閉", "skip", "スキップ"),
+            neighborHints = listOf("跳过", "跳過", "关闭", "關閉", "close", "skip", "スキップ", "건너뛰기"),
             cooldownMs = BUILTIN_COOLDOWN_MS,
             maxCount = BUILTIN_MAX_COUNT,
         ),

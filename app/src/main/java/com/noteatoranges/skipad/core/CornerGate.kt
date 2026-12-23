@@ -24,6 +24,8 @@ object CornerGate {
     const val RULE_COUNTDOWN_PREFIX = "splash-countdown"
     const val RULE_CLOSE_TEXT = "splash-close-text"
     const val RULE_CLOSE_SYMBOL = "splash-close-symbol"
+    /** 0.18.34：ASCII 单字母 X 关闭钮（整串匹配），与关闭 / X 族同一约束 */
+    const val RULE_CLOSE_LETTER_X = "splash-close-letter-x"
 
     /** 「跳过 / 倒计时」：贴角时无条件享主界面闸例外 */
     fun alwaysAllowed(id: String): Boolean =
@@ -31,7 +33,7 @@ object CornerGate {
 
     /** 「关闭词 / X 符号」：贴角时还要页面带广告证据才放行（0.18.24） */
     fun closeNeedsEvidence(id: String): Boolean =
-        id == RULE_CLOSE_TEXT || id == RULE_CLOSE_SYMBOL
+        id == RULE_CLOSE_TEXT || id == RULE_CLOSE_SYMBOL || id == RULE_CLOSE_LETTER_X
 
     /** 这些内置 id 属于「开屏文本规则」，要过主界面闸（[NodeGates.looksLikeMainPage]） */
     fun isSplashTextRuleId(id: String): Boolean = alwaysAllowed(id) || closeNeedsEvidence(id)

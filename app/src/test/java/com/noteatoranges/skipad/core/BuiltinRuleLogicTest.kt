@@ -190,6 +190,7 @@ class BuiltinRuleLogicTest {
                 "splash-common-text",
                 "splash-close-text",
                 "splash-close-symbol",
+                "splash-close-letter-x",
                 "splash-countdown-regex",
                 "splash-countdown-num",
             ),
@@ -230,5 +231,53 @@ class BuiltinRuleLogicTest {
         // viewId / 正则命中没有确定短语，不该被相对闸误杀
         assertEquals(24, textLenLimit(maxTextLength = 24, byText = false, hitLen = 0, slack = 8))
         assertEquals(24, textLenLimit(maxTextLength = 24, byText = true, hitLen = 0, slack = 8))
+    }
+
+    // —— 0.18.34：ASCII 单字母 X / 倒计时全角数字 / 广告词证据 / 核验通道 ——
+
+    @Test
+    fun `ASCII 单字母 X 关闭钮只认整串`() {
+        val r = rule("splash-close-letter-x")
+        assertTrue(r.regex)
+        val re = r.patterns.single().toRegex()
+        assertTrue(re.matches("X"))
+        assertTrue(re.matches(" x "))
+        assertTrue(re.matches("Ｘ"))
+        assertFalse(re.matches("xx"))
+        assertFalse(re.matches("x2"))
+        assertFalse(re.matches("close"))
+        assertEquals(4, r.maxTextLength)
+    }
+
+    @Test
+    fun `倒计时规则认全角数字 邻词补 close 与韩文 位置放到顶部整幅`() {
+        val num = rule("splash-countdown-num")
+        val re = num.patterns.single().toRegex()
+        assertTrue(re.matches("５"))
+        assertTrue(re.matches("3秒"))
+        // Android RectF 在 JVM 单测里是空实现（字段不存值），zone 只钉非空；边界靠代码审查
+        assertTrue(num.zone != null)
+        assertTrue(num.neighborHints.containsAll(listOf("close", "건너뛰기")))
+        val cr = rule("splash-countdown-regex").patterns.single().toRegex()
+        assertTrue(cr.containsMatchIn("５秒后跳过"))
+        assertTrue(cr.containsMatchIn("3s后跳过"))
+    }
+
+    @Test
+    fun `广告词证据按词长放宽 英文长词不再被卡死`() {
+        assertTrue(BuiltinRules.adTextHint("广告"))
+        assertTrue(BuiltinRules.adTextHint("Sponsored"))
+        assertTrue(BuiltinRules.adTextHint("Advertisement"))
+        assertFalse(BuiltinRules.adTextHint(null))
+        assertFalse(BuiltinRules.adTextHint(""))
+        assertFalse(BuiltinRules.adTextHint("这是一段很长的正文里面提到了广告两个字超过十个字"))
+    }
+
+    @Test
+    fun `内置词表关闭后仍复核手输关键字`() {
+        assertTrue(BuiltinRules.scannerVerifyAllowed("kw", false))
+        assertTrue(BuiltinRules.scannerVerifyAllowed("kw:com.a", false))
+        assertFalse(BuiltinRules.scannerVerifyAllowed("splash-common-text", false))
+        assertTrue(BuiltinRules.scannerVerifyAllowed("splash-common-text", true))
     }
 }

@@ -2,6 +2,39 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.34 - 2026-12-23 · 开屏覆盖检查修复（F1–F11）：跨轮清页面名 / 纯图开屏进漏跳闭环 / 关键字复核与缓存 / 文档同步
+
+### 需求
+
+- 2026-12-23 晨哥要求修复 0.18.33 覆盖检查发现的 11 项问题（报告见 `G:\teleagent工作区\大小姐开屏识别检查_2026-12-23\`）。
+
+### 改法
+
+- **F1（P1）lastActivityClass 跨轮残留**：`onAppSwitched` 增加清 `lastActivityClass` / `stateActivity`（WSC freshSwitch 与 WCC 兜底共用；WSC 随后照常按 `realCn` 写回）。首条 WSC 无真实类名时不再沿用上一轮 Activity，页面限定规则按「不知道在哪个页面就不动」。
+- **F2（P1）纯图开屏不触发漏跳自动快照**：`NodeGates.fullScreenMedia`（图片 / 视频 / `*Splash*` 类名 + ≥50% 屏面积）；服务新增 `anyWindowHasImageSplashEvidence` / `treeHasFullScreenMedia`（≤`IMAGE_SPLASH_MAX_NODES`=200，要求窗口非主界面、同包最多 2 个其它窗口）；`scanAndAct` 的 `splash-evidence` 改为「广告证据 or 纯图开屏证据」。只用于回执 / 自动快照取证，不参与点击。代价：品牌页全屏图也算证据 → 每 App 24h 最多 1 次自动快照（沿用 MissCapture 限频）。
+- **F3（P2）内置开关关掉把手输关键字也免复核**：新增 `BuiltinRules.scannerVerifyAllowed(ruleId, builtinEnabled)`，`findBuiltinTarget` 改用它——开关关闭时只短路内置规则族，`kw` / 旧 `kw:` 照常复核。
+- **F4（P2）AD_WORDS 英文长词永不命中**：广告词表挪进 `BuiltinRules.AD_TEXT_WORDS` + `BuiltinRules.adTextHint`（按词长 +8 放宽；旧统一 `t.length<=6` 把 sponsored 9 字、advertisement 13 字卡死）；`treeHasAdEvidence` 改调用，删服务里的 `AD_WORDS`。
+- **F5（P2）文档漂移**：README 手输关键字行改「全局」、作用域句改为「快照规则按 App；手输关键字全 App 开屏」、X 符号行补「整串 X」、单测数 314→320；design.md §2 手输关键字注 0.18.32 全局；docs/TODO-0.18.26.md 词表变体项标部分完成。
+- **F6（P2）倒计时数字规则窄**：countdown-regex / countdown-num 认全角数字；countdown-num `zone` 从右 40% 起放宽到顶部整幅 45%（仍要求邻近跳过 / 关闭文案 + 主界面闸）；neighborHints 补 `close`、`건너뛰기`。
+- **F7（P2）主界面闸误伤面**：不放松；按「宁可漏跳」维持判定（F1 修复后真实开屏类 Activity 仍可翻案）。
+- **F8（P3）ASCII X 与关闭词**：新内置规则 `splash-close-letter-x`（regex `^\s*[xXｘＸ]\s*$`，maxTextLength 4）；`CornerGate.RULE_CLOSE_LETTER_X` 归入 `closeNeedsEvidence`（贴角须广告证据）；`BuiltinRules.ids` 8→9。复核 `Tap to close` 已被 `close` 的 endsWith 覆盖，未另加。
+- **F9（P3）续窗类名词表**：`RetryWindow.SPLASH_ACT_HINTS` 补 `loading`、`interstitial`（`start` 已含 startup）。
+- **F10（P3）词表扫描器按 pkg 重建**：`keywordScannerFor()` 去 pkg 参数与缓存键里的 pkg、删 `kwPkg`；手输关键字规则 id 改常量 `kw`（`BuiltinRules.KEYWORD_RULE_ID`，兼容旧 `kw:` 判断），规则闸仍按 `$pkg|kw` 分 App 记账 / 冷却。
+- **F11（P3）证据遍历上限**：`AD_EVIDENCE_MAX_NODES` 400→800，证据遍历子节点 20→64（与 NodeScanner 对齐）。
+- 版本 0.18.34 / versionCode 206。
+
+### 新增单测（314 → 320 条）
+
+- `BuiltinRuleLogicTest` +4：ASCII 单字母 X 整串正则；倒计时全角数字 + 邻词 + zone 非空（RectF 在 JVM 单测是空实现，不钉字段值）；`adTextHint` 词长放宽；`scannerVerifyAllowed`。内置规则 id 集合 8→9。
+- `NodeGatesTest` +2：`fullScreenMedia` 正例（整屏 ImageView / 3/4 屏 SplashImageView / SurfaceView / 正好 50% VideoView）与负例（少 1 像素、25% 面积、TextView、非法类名 / 尺寸）。
+- `CornerGateTest`：`splash-close-letter-x` 的贴角断言并入关闭 / X 两测试；`isSplashTextRuleId` 补第六种。
+- `RetryWindowTest`：`LoadingActivity` / `InterstitialAdActivity` 放行。
+
+### 验证
+
+- `:app:testDebugUnitTest` **320 条 0 失败**；`:app:lintRelease` No issues found；`:app:assembleRelease` 成功，APK **3,234,644 B**（`dist/daxiaojie-0.18.34-release.apk`），aapt2 核对 versionCode 206 / versionName 0.18.34，apksigner 验签通过。
+- 未上真机：F1 跨轮类名清理、F2 纯图开屏证据、F6 放宽倒计时 zone、F8 整串 X 四条需设备回归。
+
 ## 0.18.33 - 2026-12-23 · 开屏识别完善（审视后第一批：命中树取证 / 前置倒计时 / 续窗凭据 / 其它窗口证据）
 
 ### 需求

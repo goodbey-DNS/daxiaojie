@@ -49,9 +49,11 @@ enum class RetryDecision {
 object RetryWindow {
 
     /** 类名里出现这些片段（小写比较）就认为「像开屏 / 广告 / 启动页」 */
+    // 0.18.34：补 loading / interstitial —— 与 SplashExtend 的开屏词根对齐，
+    // 插屏 / 加载页的第二段广告也是续窗目标（"start" 已覆盖 startup）
     private val SPLASH_ACT_HINTS = listOf(
         "splash", "advert", "adactivity", "ad_", "_ad", "welcome", "launch",
-        "start", "recommend", "promo", "guide", "opening",
+        "start", "recommend", "promo", "guide", "opening", "loading", "interstitial",
     )
 
     /**

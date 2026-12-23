@@ -75,7 +75,6 @@ class SkipAccessibilityService : AccessibilityService() {
     /** 开屏窗口用的词表扫描器：内置默认词（可开关）+ 该 App 的命中词，带排除词 */
     private var kwScanner: NodeScanner? = null
     private var kwKey: String? = null
-    private var kwPkg: String? = null
     private var clicker: ClickPerformer? = null
     private var lastHandleAt = 0L
 
@@ -729,6 +728,11 @@ class SkipAccessibilityService : AccessibilityService() {
         matchFirstSeen.clear()
         resetRetryState(pkg)
         ruleGate.resetCounts("$pkg|")
+        // 0.18.34：跨轮清掉上一轮的页面名。首条 WSC 不带真实类名时（MIUI 首窗常报 FrameLayout）
+        // 之前会沿用上一轮 Activity：actSplashLike 翻案、页面限定规则、快照 act 归属都可能取错。
+        // 清掉后此时页面名未知：页面限定规则按源码口径「不知道在哪个页面就不动」。
+        lastActivityClass.remove(pkg)
+        stateActivity.remove(pkg)
     }
 
     /**
@@ -1163,7 +1167,7 @@ class SkipAccessibilityService : AccessibilityService() {
         // 开屏窗口内：用户规则优先，没命中再走词表（内置默认词 + 手输命中/排除词）；
         // 窗口外：只认用户快照规则（节点/路径/像素规则，0.18.14 起页内无自动通道）
         val userSc = userScanner?.takeIf { userScannerPkg == pkg }
-        val kwSc = if (splash) keywordScannerFor(pkg) else null
+        val kwSc = if (splash) keywordScannerFor() else null
         // 像素规则（0.18.12）：只对规则里的 App 生效，节点树里根本没节点的自绘弹窗走这条
         val pixelRules = RuleStore.pixelRules(this, pkg, act, splash)
         // 开屏窗口内即使两个扫描器都为空也要往下走：还要扫同包的其它窗口
@@ -1329,7 +1333,10 @@ class SkipAccessibilityService : AccessibilityService() {
             // 0.18.33：同包其它窗口也一起看（百度 mobads 把跳过钮放独立窗口、主窗口只有 1 个节点，
             // 只看主窗口会把「有广告没命中」当成「没广告」，漏跳回执与自动快照都不触发）。
             if (splash && isHot(now) && !hotAdEvidence && MissHint.shouldCheckEvidence(hotScanCount)) {
-                if (runCatching { anyWindowHasAdEvidence(pkg, root) }.getOrDefault(false)) {
+                val adLike = runCatching {
+                    anyWindowHasAdEvidence(pkg, root) || anyWindowHasImageSplashEvidence(pkg, root, w, h)
+                }.getOrDefault(false)
+                if (adLike) {
                     hotAdEvidence = true
                     traceV("splash-evidence $pkg scan=$hotScanCount")
                     // 0.18.30：有广告迹象、还没命中 → 窗口内自动抓一张快照给建规则用（每 App 24h 最多 1 次）
@@ -2270,15 +2277,16 @@ class SkipAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * 开屏窗口用的词表扫描器：内置默认词（可开关）+ 该 App 的命中词，带排除词。
+     * 开屏窗口用的词表扫描器：内置默认词（可开关）+ 手输命中词，带排除词。
      *
-     * 缓存键含词表版本、内置开关、包名；用户改词或拨开关，下一次事件就重建，不用重启服务。
+     * 缓存键只含词表版本与内置开关（0.18.34：0.18.32 关键字全局后去掉包名，
+     * 切 App 不再重建同一份扫描器）；改词或拨开关下一次事件就生效。
      * **只在开屏窗口内调用**——这是它不会在聊天页、信息流里动手的唯一保证。
      */
-    private fun keywordScannerFor(pkg: String): NodeScanner? {
+    private fun keywordScannerFor(): NodeScanner? {
         val kwVer = KeywordStore.version(this)
         val builtinOn = EnginePrefs.builtinWordsEnabled(this)
-        val key = "$kwVer|$builtinOn|$pkg"
+        val key = "$kwVer|$builtinOn"
         if (key != kwKey) {
             kwKey = key
             // 0.18.32：开屏关键字对所有 App 生效（activeWords）；只有页内规则才按 App 分
@@ -2291,15 +2299,15 @@ class SkipAccessibilityService : AccessibilityService() {
             // 不设冷却就会连着点第二下，所以给 3 秒
             if (hits.isNotEmpty()) {
                 rules.add(
-                    SkipRule(id = "kw:$pkg", patterns = hits, allowCenter = true, cooldownMs = 3000L),
+                    // 0.18.34：规则 id 用常量 kw（不再带包名）；不同 App 的计数/冷却由真实 gateKey "$pkg|kw" 分开
+                    SkipRule(id = BuiltinRules.KEYWORD_RULE_ID, patterns = hits, allowCenter = true, cooldownMs = 3000L),
                 )
             }
             kwScanner = if (rules.isEmpty()) null else NodeScanner(rules, factsCache, excludes).also {
                 it.verbose = true
             }
-            kwPkg = pkg
         }
-        return kwScanner?.takeIf { kwPkg == pkg }
+        return kwScanner
     }
 
     /**
@@ -2329,10 +2337,10 @@ class SkipAccessibilityService : AccessibilityService() {
      * 是不是内置词表 / 手输关键字这一类规则。
      *
      * 这两族都不在 [userScanner] 里（内置词表在 [kwScanner]，手输词也在同一个扫描器里，
-     * 规则 id 形如 `kw:<pkg>`），所以核验时不能用 findUserTargetInAnyWindow。
+     * 规则 id 是 [BuiltinRules.KEYWORD_RULE_ID]），所以核验时不能用 findUserTargetInAnyWindow。
      */
     private fun isBuiltinRuleId(ruleId: String): Boolean =
-        ruleId.startsWith("kw:") || ruleId in BuiltinRules.ids
+        ruleId == BuiltinRules.KEYWORD_RULE_ID || ruleId.startsWith("kw:") || ruleId in BuiltinRules.ids
 
     /**
      * 核验内置规则 / 手输关键字命中：用同一个扫描器在同一批窗口里再找一遍。
@@ -2346,9 +2354,10 @@ class SkipAccessibilityService : AccessibilityService() {
         ruleId: String,
         rectKey: String,
     ): Triple<AccessibilityNodeInfo, String, String>? {
-        // 内置词表被用户关掉时无从复核，退回旧行为（按已跳过处理）
-        if (!EnginePrefs.builtinWordsEnabled(this)) return null
-        val scanner = keywordScannerFor(pkg) ?: return null
+        // 0.18.34：内置词表开关关掉后，内置规则族无从复核（退回按已跳过）；
+        // 手输关键字仍在扫描器里，照常复核（旧实现一关开关把用户词也跳过了）
+        if (!BuiltinRules.scannerVerifyAllowed(ruleId, EnginePrefs.builtinWordsEnabled(this))) return null
+        val scanner = keywordScannerFor() ?: return null
         val (w, h) = realScreenPx()
         val roots = ArrayList<AccessibilityNodeInfo>(3)
         currentRootOf(pkg)?.let { roots.add(it) }
@@ -2523,17 +2532,18 @@ class SkipAccessibilityService : AccessibilityService() {
             visited++
             val t = runCatching { n.text?.toString() }.getOrNull()?.trim()
             if (t != null && (t.contains("跳过") || t.contains("关闭"))) skipLike = true
-            if (!t.isNullOrEmpty() && t.length <= 6) {
-                if (AD_WORDS.any { w -> t.contains(w, ignoreCase = true) }) return true
+            // 0.18.34：广告词按词长放宽（原来统一 t.length<=6，把 sponsored / advertisement 卡死）
+            if (BuiltinRules.adTextHint(t)) return true
+            if (t != null && t.length <= 3) {
                 // 0.18.6（codex 审查 P1-7）：1~3 位纯数字单独不算广告证据——页码、未读数、
                 // 价格、评分、时间都会命中，userfree 规则的主界面保护（!adEv）因此失效。
                 // 数字只有配合「跳过 / 关闭」类文案（倒计时语境）才算。
-                if (t.length <= 3 && t.all { it.isDigit() }) digit = true
+                if (t.all { it.isDigit() }) digit = true
             }
             val vid = runCatching { n.viewIdResourceName }.getOrNull()
             if (vid != null && hasAdPrefix(vid)) return true
             val c = runCatching { n.childCount }.getOrDefault(0)
-            for (i in 0 until minOf(c, 20)) {
+            for (i in 0 until minOf(c, 64)) {
                 runCatching { n.getChild(i) }.getOrNull()?.let { queue.add(it) }
             }
         }
@@ -2556,6 +2566,60 @@ class SkipAccessibilityService : AccessibilityService() {
             if (runCatching { r.packageName?.toString() }.getOrNull() != pkg) continue
             extra++
             if (treeHasAdEvidence(r)) return true
+        }
+        return false
+    }
+
+    /**
+     * 0.18.34：纯图开屏的取证（只读，不参与点击）。
+     *
+     * 纯图片开屏的树里没有广告词、没有倒计时数字、没有 SDK 前缀 viewId，旧证据三条全空 →
+     * 漏跳回执与自动快照都不触发。这里补一条「非主界面 + 有 ≥50% 屏面积的图片/视频节点」
+     * 的证据，让图片型开屏也能进「漏跳 → 自动快照 → 长按建像素规则」闭环。
+     * 代价：品牌页全屏图也算证据，每 App 24h 最多一次自动快照（限频沿用 MissCapture）。
+     */
+    private fun anyWindowHasImageSplashEvidence(
+        pkg: String,
+        root: AccessibilityNodeInfo,
+        w: Int,
+        h: Int,
+    ): Boolean {
+        fun check(r: AccessibilityNodeInfo): Boolean =
+            !inAppPage(r) && treeHasFullScreenMedia(r, w, h)
+        if (runCatching { check(root) }.getOrDefault(false)) return true
+        var extra = 0
+        val wins = runCatching { windows?.toList() ?: emptyList() }.getOrDefault(emptyList())
+        for (win in wins) {
+            if (extra >= MAX_EXTRA_WINDOWS) break
+            val r = runCatching { win.root }.getOrNull() ?: continue
+            if (sameRoot(r, root)) continue
+            if (runCatching { r.packageName?.toString() }.getOrNull() != pkg) continue
+            extra++
+            if (runCatching { check(r) }.getOrDefault(false)) return true
+        }
+        return false
+    }
+
+    /** 树里有没有 ≥50% 屏面积的图片 / 视频节点（判据在 NodeGates.fullScreenMedia） */
+    private fun treeHasFullScreenMedia(root: AccessibilityNodeInfo?, w: Int, h: Int): Boolean {
+        root ?: return false
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < IMAGE_SPLASH_MAX_NODES) {
+            val n = queue.removeFirst()
+            visited++
+            val cls = runCatching { n.className?.toString() }.getOrNull()
+            if (cls != null) {
+                val r = Rect()
+                if (runCatching { n.getBoundsInScreen(r) }.isSuccess &&
+                    NodeGates.fullScreenMedia(cls, r.width(), r.height(), w, h)
+                ) return true
+            }
+            val c = runCatching { n.childCount }.getOrDefault(0)
+            for (i in 0 until minOf(c, 64)) {
+                runCatching { n.getChild(i) }.getOrNull()?.let { queue.add(it) }
+            }
         }
         return false
     }
@@ -2910,16 +2974,16 @@ class SkipAccessibilityService : AccessibilityService() {
          */
         const val PLAIN_ACT_HITS = 2
 
-        /** 广告证据遍历的节点上限：开屏页再大也就几百个节点，这里是防呆 */
-        const val AD_EVIDENCE_MAX_NODES = 400
-
         /**
-         * 广告证据里的「广告」字样。
-         *
-         * 只用于统计口径（判这一页像不像广告），不参与点击，所以可以放宽。
-         * 不收单字母缩写 "AD"：它会命中 BAD / BADGE 之类的正文词。
+         * 广告证据遍历的节点上限（0.18.34：400 → 800，与 NodeScanner.MAX_NODES 对齐，
+         * 400 在大页面上可能半途截断，漏证据）。开屏页再大也就几百个节点，这里是防呆。
          */
-        val AD_WORDS = listOf("广告", "推广", "sponsored", "advertisement")
+        const val AD_EVIDENCE_MAX_NODES = 800
+
+        /** 0.18.34：纯图开屏证据的遍历上限（只找整屏媒体节点，无需扫全树） */
+        const val IMAGE_SPLASH_MAX_NODES = 200
+
+        // 0.18.34：AD_WORDS 挪进 BuiltinRules.adTextHint（advertisement 长词不再被 6 字上限卡死）
 
         // —— 开屏热窗口（与 SPLASH_WINDOW_MS 完全对齐，不引入新的时间边界）——
         // 系统事件合并窗口：平时 300ms 省电，热窗口内压到 50ms 抢时间。

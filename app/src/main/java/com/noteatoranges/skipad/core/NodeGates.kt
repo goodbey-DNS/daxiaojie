@@ -206,4 +206,24 @@ object NodeGates {
     /** 贴角按钮的尺寸上限：宽 ≤ 屏宽 40%、高 ≤ 屏高 16%（京东实测 21.9% × 10.9%） */
     const val CORNER_MAX_WIDTH_RATIO = 0.40f
     const val CORNER_MAX_HEIGHT_RATIO = 0.16f
+
+    /**
+     * 0.18.34：整屏图 / 视频节点证据——纯图开屏没有文字、没有数字、没有 SDK 前缀
+     * viewId，只剩 ≥ 50% 屏面积的图片/视频节点。只用于「漏跳回执 / 自动快照」取证
+     * （见服务里的 treeHasImageSplashEvidence），不参与点击。
+     */
+    fun fullScreenMedia(className: String?, w: Int, h: Int, screenW: Int, screenH: Int): Boolean {
+        if (className.isNullOrEmpty() || w <= 0 || h <= 0 || screenW <= 0 || screenH <= 0) return false
+        val c = className.lowercase(java.util.Locale.ROOT)
+        if (MEDIA_CLASS_HINTS.none { c.contains(it) }) return false
+        return w.toDouble() * h >= screenW.toDouble() * screenH * IMAGE_SPLASH_MIN_RATIO
+    }
+
+    /** 0.18.34：整屏媒体节点的类名片段（含自定义 *Splash*View 命名） */
+    val MEDIA_CLASS_HINTS = listOf(
+        "imageview", "imagebutton", "surfaceview", "textureview", "videoview", "splash",
+    )
+
+    /** 整屏媒体节点最小占比：50% 屏面积（半屏以上才当开屏主图，小图标不算） */
+    const val IMAGE_SPLASH_MIN_RATIO = 0.5
 }

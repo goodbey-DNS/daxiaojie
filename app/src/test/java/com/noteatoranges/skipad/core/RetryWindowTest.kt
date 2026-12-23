@@ -56,6 +56,9 @@ class RetryWindowTest {
         assertTrue(RetryWindow.looksLikeSplashAdActivity("com.a.ui.AdActivity"))
         assertTrue(RetryWindow.looksLikeSplashAdActivity("com.a.ui.Ad_sdk"))
         assertTrue(RetryWindow.looksLikeSplashAdActivity("com.a.ui.Banner_ad"))
+        // 0.18.34：补 loading / interstitial（与 SplashExtend 词根对齐）
+        assertTrue(RetryWindow.looksLikeSplashAdActivity("com.a.LoadingActivity"))
+        assertTrue(RetryWindow.looksLikeSplashAdActivity("com.a.AdInterstitialActivity"))
     }
 
     @Test

@@ -343,4 +343,26 @@ class NodeGatesTest {
         assertFalse(NodeGates.cornerSkipButton(937, 0, 1200, 285, 0, sh))
         assertFalse(NodeGates.cornerSkipButton(937, 0, 1200, 285, sw, 0))
     }
+
+    // —— 0.18.34：纯图开屏的整屏媒体证据（只用于漏跳回执 / 自动快照，不参与点击） ——
+
+    @Test
+    fun `整屏图片或视频节点算媒体证据`() {
+        assertTrue(NodeGates.fullScreenMedia("android.widget.ImageView", sw, sh, sw, sh))
+        assertTrue(NodeGates.fullScreenMedia("com.x.SplashImageView", sw * 3 / 4, sh * 3 / 4, sw, sh))
+        assertTrue(NodeGates.fullScreenMedia("android.view.SurfaceView", sw, sh, sw, sh))
+        // 半屏是边界：正好 50% 算，少 1 像素不算
+        assertTrue(NodeGates.fullScreenMedia("android.widget.VideoView", sw, sh / 2, sw, sh))
+    }
+
+    @Test
+    fun `半屏以下或非媒体节点不算媒体证据`() {
+        assertFalse(NodeGates.fullScreenMedia("android.widget.ImageView", sw, sh / 2 - 1, sw, sh))
+        // 宽高各一半只有 25%，不算
+        assertFalse(NodeGates.fullScreenMedia("android.widget.ImageView", sw / 2, sh / 2, sw, sh))
+        assertFalse(NodeGates.fullScreenMedia("android.widget.TextView", sw, sh, sw, sh))
+        assertFalse(NodeGates.fullScreenMedia("", sw, sh, sw, sh))
+        assertFalse(NodeGates.fullScreenMedia("android.widget.ImageView", 0, sh, sw, sh))
+        assertFalse(NodeGates.fullScreenMedia("android.widget.ImageView", sw, sh, 0, sh))
+    }
 }
