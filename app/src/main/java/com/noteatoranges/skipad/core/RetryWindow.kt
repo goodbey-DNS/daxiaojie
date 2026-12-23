@@ -19,8 +19,11 @@ enum class RetryDecision {
     /** 还是同一个页面（内容刷新不算换页） */
     SAME_PAGE,
 
-    /** 新页面类名不像开屏 / 广告 / 启动页：不给续窗（0.18.7，S1 误点修复） */
+    /** 新页面类名不像开屏 / 广告 / 启动页：不给续窗，并作废凭据（0.18.7，S1 误点修复） */
     NOT_SPLASH,
+
+    /** 这次 WSC 没带可用的 Activity 类名（空 / android.widget.* 这类控件类名），凭据保留，等下一次带类名的 WSC 再判（0.18.33） */
+    UNKNOWN_PAGE,
 
     /** 包在黑名单里 */
     BLACKLISTED,
@@ -91,6 +94,10 @@ object RetryWindow {
         if (now - hitAt > maxGapMs) return RetryDecision.EXPIRED
         // 同一个页面里刷新内容不算换页，交给正常的 onPageChanged 处理
         if (newAct.isNotEmpty() && newAct == hitAct) return RetryDecision.SAME_PAGE
+        // 0.18.33：没带可用的 Activity 类名（空 / android.widget.FrameLayout 这类控件类名）
+        // 不能当成「不像开屏」删凭据——部分 App 的 WSC 只报控件类名，真正类名在下一拍才到
+        // （0.17.54 实测坑）。凭据留着，等 6 秒时限内下一次带类名的 WSC 再判。
+        if (!usableAct(newAct)) return RetryDecision.UNKNOWN_PAGE
         if (!looksLikeSplashAdActivity(newAct)) return RetryDecision.NOT_SPLASH
         if (blacklisted) return RetryDecision.BLACKLISTED
         if (plainPage) return RetryDecision.PLAIN_PAGE

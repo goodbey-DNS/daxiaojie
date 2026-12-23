@@ -16,7 +16,7 @@ App 冷启动那几秒，把开屏广告上的「跳过 / 关闭 / X」按掉；
 
 | 层 | 手段 | 适用 |
 |---|---|---|
-| 1. 内置词表（开屏） | 「跳过 / 跳過 / Skip」、倒计时句式、`skip` viewId、常见广告 SDK 的关闭控件；关闭词「关闭 / 關閉 / close」；X 符号「× ✕ ✖ ╳ ✗ ✘」 | 常规开屏；主界面/列表页/输入框页一律不点（防误点闸） |
+| 1. 内置词表（开屏） | 「跳过 / 跳過 / Skip」、倒计时句式（含 `5s 跳过广告` / `3秒后跳过广告` 这类前置倒计时）、`skip` viewId、常见广告 SDK 的关闭控件；关闭词「关闭 / 關閉 / close」；X 符号「× ✕ ✖ ╳ ✗ ✘」 | 常规开屏；主界面/列表页/输入框页一律不点（防误点闸） |
 | 2. 手输关键字（开屏） | 按 App 生效的关键字 / 排除词 | 内置词认不出的写法 |
 | 3. 节点规则（快照点选） | 文字 / viewId / 结构路径；可加「锁父容器」收紧 | 任何读得到控件树的地方（开屏或页内，按快照阶段生效） |
 | 4. 像素规则（快照长按） | 取点周围 12×12 亮度签名；在记录点 ±10% 屏宽 / ±8% 屏高内比对，命中格 ≥ 0.90 才点 | 自绘弹窗 / 图片按钮——控件树里根本没有节点（如淘宝「超级吃货卡」弹窗的白色 X） |
@@ -82,7 +82,7 @@ App 冷启动那几秒，把开屏广告上的「跳过 / 关闭 / X」按掉；
 ```bash
 # JDK 21 + Android SDK（compileSdk 37 / minSdk 26 / targetSdk 34）
 ./gradlew :app:testDebugUnitTest :app:lintRelease :app:assembleRelease
-# 单测 242 条（JVM，不依赖设备）；lint 无问题；产物 app/build/outputs/apk/release/
+# 单测 314 条（JVM，不依赖设备）；lint 无问题；产物 app/build/outputs/apk/release/
 ```
 
 - 纯 Kotlin，零第三方 SDK；核心判定都在 `app/src/main/java/com/noteatoranges/skipad/core/`（有 JVM 单测）。

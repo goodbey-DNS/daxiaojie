@@ -347,17 +347,8 @@ class NodeScanner(
     private fun kwHit(c: Compiled, s: String, kw: String): Boolean {
         if (!s.contains(kw)) return false
         if (!c.rule.strictText) return true
-        val t = stripEdge(s)
-        return t.startsWith(kw) || t.endsWith(kw)
+        return strictKeywordHit(s, kw)
     }
-
-    /**
-     * 去掉首尾的标点与符号，只给首尾判定用。
-     *
-     * 「跳过。」「[跳过]」「跳过广告，」这类收尾带标点的写法，不该因为一个逗号
-     * 就被判成「关键字不在结尾」。
-     */
-    private fun stripEdge(s: String): String = s.replace(EDGE_TRIM, "")
 
     /**
      * 命中节点是否落在「用户点选时那个控件」的位置附近。
@@ -485,12 +476,6 @@ class NodeScanner(
         val SEPARATOR_RE =
             Regex("[\\s\\u200B-\\u200D\\uFEFF\\p{Z}·\\-_|/•\\[\\]()（）【】]+")
 
-        /**
-         * 首尾标点/符号裁剪，只给内置词的「关键字在首尾」判定用。
-         * 不动中间内容，所以不会把「广告跳过项目」误裁成以「跳过」结尾。
-         */
-        val EDGE_TRIM = Regex("^[\\p{P}\\p{S}\\s]+|[\\p{P}\\p{S}\\s]+\$")
-
         /** 负向关键词：出现即判定不是要点的按钮（宁可少点，不能误点引导页） */
         val NEGATIVE_HINTS = listOf(
             "教程", "引导", "新手", "跳过此步", "跳过本",
@@ -514,4 +499,38 @@ class NodeScanner(
 internal fun textLenLimit(maxTextLength: Int, byText: Boolean, hitLen: Int, slack: Int): Int {
     if (!byText || hitLen <= 0) return maxTextLength
     return minOf(maxTextLength, hitLen + slack)
+}
+
+/**
+ * 首尾标点/符号裁剪，只给内置词的「关键字在首尾」判定用。
+ * 不动中间内容，所以不会把「广告跳过项目」误裁成以「跳过」结尾。
+ */
+private val STRICT_EDGE_TRIM = Regex("^[\\p{P}\\p{S}\\s]+|[\\p{P}\\p{S}\\s]+\$")
+
+/**
+ * 前置倒计时：`5s ` / `3 秒 ` / `3秒后` / `5s之后，`。
+ *
+ * 数字只收 1~2 位（含全角），且后面只允许计时单位、后/之後 和一个分隔符——
+ * 「3步」「2026」这类普通文本不会被当成倒计时前缀。
+ */
+private val COUNTDOWN_LEAD = Regex(
+    "^\\s*[0-9０-９]{1,2}\\s*(?:s|S|秒)?\\s*(?:之?[后後])?\\s*[|｜/,，:：·\\-—]?\\s*"
+)
+
+/**
+ * 内置通用词（strictText）的首尾判定（0.18.33 从 NodeScanner 抽出，纯函数可单测）。
+ *
+ * 关键字要落在文本首或尾（去掉首尾标点/符号后），否则「广告跳过项目」「怎么跳过这一步」
+ * 这类正文会被当成按钮。额外放行「前置倒计时」写法：`5s 跳过广告`、`3秒后跳过广告`——
+ * 剥掉倒计时前缀后关键字在开头；倒计时本身就是开屏语境，其余闸（长度/面积/位置/主界面）
+ * 一个不少。
+ *
+ * 调用方约定：`text` 与 `kw` 都是小写（与 [NodeScanner] 的匹配口径一致）。
+ */
+internal fun strictKeywordHit(text: String, kw: String): Boolean {
+    if (!text.contains(kw)) return false
+    val t = text.replace(STRICT_EDGE_TRIM, "")
+    if (t.startsWith(kw) || t.endsWith(kw)) return true
+    val lead = COUNTDOWN_LEAD.find(t) ?: return false
+    return t.substring(lead.range.last + 1).startsWith(kw)
 }

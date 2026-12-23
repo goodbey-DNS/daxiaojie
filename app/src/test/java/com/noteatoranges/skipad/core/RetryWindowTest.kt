@@ -121,8 +121,17 @@ class RetryWindowTest {
     }
 
     @Test
-    fun `新页面类名拿不到_按不像开屏处理`() {
-        assertEquals(RetryDecision.NOT_SPLASH, decide(newAct = ""))
+    fun `新页面没有可用类名_保留凭据等下一个`() {
+        // 0.18.33：空类名 / 控件类名不当成「不像开屏」删凭据（部分 App 的 WSC 只报控件类名）
+        assertEquals(RetryDecision.UNKNOWN_PAGE, decide(newAct = ""))
+        assertEquals(RetryDecision.UNKNOWN_PAGE, decide(newAct = "android.widget.FrameLayout"))
+        assertEquals(RetryDecision.UNKNOWN_PAGE, decide(newAct = "androidx.recyclerview.widget.RecyclerView"))
+    }
+
+    @Test
+    fun `控件类名之后真正的开屏类名到了_照样续窗`() {
+        // 凭据没被 UNKNOWN_PAGE 删掉：同一轮下一次带类名的 WSC 仍可续窗
+        assertEquals(RetryDecision.REOPEN, decide(newAct = second))
     }
 
     @Test

@@ -130,6 +130,8 @@ class SplashAccountingTest {
         assertTrue(usableAct("com.noteatoranges.skiptest.MainOnlyActivity"))
         assertTrue(usableAct("com.qihoo.cleandroid_cn.SplashActivity"))
         assertFalse(usableAct("android.widget.FrameLayout"))
+        assertFalse(usableAct("androidx.recyclerview.widget.RecyclerView"))
+        assertFalse(usableAct("com.android.internal.policy.DecorView"))
         assertFalse(usableAct("java.lang.Object"))
         assertFalse(usableAct(""))
         assertFalse(usableAct("Main"))

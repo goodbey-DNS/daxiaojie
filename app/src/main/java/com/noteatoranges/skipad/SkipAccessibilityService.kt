@@ -793,6 +793,12 @@ class SkipAccessibilityService : AccessibilityService() {
                 lastHitAct.remove(pkg)
                 return
             }
+            RetryDecision.UNKNOWN_PAGE -> {
+                // 0.18.33：WSC 没带可用 Activity 类名（空 / 控件类名）时凭据留着，
+                // 等下一次带类名的 WSC 再判（不删 lastHitAt/lastHitAct）
+                traceV("retry-hold-unknown $pkg cls=${newAct.take(40)} 等下一次带类名的 WSC")
+                return
+            }
             RetryDecision.NOT_SPLASH -> {
                 traceV("retry-skip-not-splash $pkg act=${newAct.substringAfterLast('.')}")
                 lastHitAt.remove(pkg)
@@ -1319,9 +1325,11 @@ class SkipAccessibilityService : AccessibilityService() {
         if (hit == null && pixelRules.isNotEmpty()) schedulePixelCheck(pkg, splash)
         if (hit == null) {
             // 0.18.25 漏跳回执的取证：开屏窗口内没命中时，隔几轮看一眼这页有没有广告迹象。
-            // 只看最外层 root、只读不点；命中一次就不再查（hotAdEvidence 已是 true）
+            // 只读不点；命中一次就不再查（hotAdEvidence 已是 true）。
+            // 0.18.33：同包其它窗口也一起看（百度 mobads 把跳过钮放独立窗口、主窗口只有 1 个节点，
+            // 只看主窗口会把「有广告没命中」当成「没广告」，漏跳回执与自动快照都不触发）。
             if (splash && isHot(now) && !hotAdEvidence && MissHint.shouldCheckEvidence(hotScanCount)) {
-                if (runCatching { treeHasAdEvidence(root) }.getOrDefault(false)) {
+                if (runCatching { anyWindowHasAdEvidence(pkg, root) }.getOrDefault(false)) {
                     hotAdEvidence = true
                     traceV("splash-evidence $pkg scan=$hotScanCount")
                     // 0.18.30：有广告迹象、还没命中 → 窗口内自动抓一张快照给建规则用（每 App 24h 最多 1 次）
@@ -1372,13 +1380,14 @@ class SkipAccessibilityService : AccessibilityService() {
                 MatchTiming.Decision.Click -> matchFirstSeen.remove(tk)
             }
         }
-        // 广告证据必须在这一刻采：点完页面就换了
-        val adEv = hasAdEvidence(root, hit.first)
+        // 广告证据必须在这一刻采：点完页面就换了。
+        // 0.18.33：用命中所在的那棵树（同包其它窗口命中时 root 是主窗口，证据会算错）
+        val adEv = hasAdEvidence(hitRoot, hit.first)
         // 没绑定页面的用户规则（userfree:）在整个 App 生效，主界面同一位置也可能命中。
         // 但只凭「没有广告字样」就把点击拦掉会误伤：大量真实开屏页只有「跳过」二字，
         // 页面上根本没有「广告 / 推广」这类词。所以再要求「这一页明显不像开屏」——
         // 用节点规模做代理：开屏页通常只有几十个节点，主界面动辄上百。
-        if (rule.id.startsWith("userfree:") && !adEv && nodeCountOf(root) > USERFREE_MAINSCREEN_NODES) {
+        if (rule.id.startsWith("userfree:") && !adEv && nodeCountOf(hitRoot) > USERFREE_MAINSCREEN_NODES) {
             traceV("userfree-skip $pkg 「$detail」 无广告迹象且页面像主界面，不点")
             return false
         }
@@ -1393,7 +1402,7 @@ class SkipAccessibilityService : AccessibilityService() {
             traceV("match-dup $pkg 规则=${rule.id}")
             return false
         }
-        dumpTree(root, pkg, "match")
+        dumpTree(hitRoot, pkg, "match")
         val fired = when (rule.action) {
             SkipRule.ACTION_BACK -> performGlobalAction(GLOBAL_ACTION_BACK)
             else -> clickNodeOnce(hit.first)
@@ -2529,6 +2538,26 @@ class SkipAccessibilityService : AccessibilityService() {
             }
         }
         return digit && skipLike
+    }
+
+    /**
+     * 页面级广告迹象（0.18.33）：主窗口没看到时，再看同包其它窗口。
+     *
+     * 只读，只服务漏跳回执与自动快照取证（不参与点击）。最多看 [MAX_EXTRA_WINDOWS] 个同包窗口。
+     */
+    private fun anyWindowHasAdEvidence(pkg: String, root: AccessibilityNodeInfo): Boolean {
+        if (treeHasAdEvidence(root)) return true
+        var extra = 0
+        val wins = runCatching { windows?.toList() ?: emptyList() }.getOrDefault(emptyList())
+        for (w in wins) {
+            if (extra >= MAX_EXTRA_WINDOWS) break
+            val r = runCatching { w.root }.getOrNull() ?: continue
+            if (sameRoot(r, root)) continue
+            if (runCatching { r.packageName?.toString() }.getOrNull() != pkg) continue
+            extra++
+            if (treeHasAdEvidence(r)) return true
+        }
+        return false
     }
 
     private fun hasAdPrefix(vid: String): Boolean {

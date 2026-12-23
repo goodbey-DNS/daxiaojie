@@ -106,8 +106,11 @@ class PlainActTracker(private val threshold: Int) {
 }
 
 /**
- * 类名能不能当「页面」用：Activity 都是 `包名.类名`，控件的类名是 `android.widget.*`。
+ * 类名能不能当「页面」用：Activity 都是 `包名.类名`，控件的类名是 `android.widget.*`
+ * / `androidx.*`；`com.android.internal.` 是系统控件实现。窗口事件报控件类名时不能
+ * 拿它当页面标记（0.18.33 补 androidx / internal，之前 androidx.* 会被当成可用类名）。
  */
 fun usableAct(act: String): Boolean =
     act.length > 3 && act.contains('.') &&
-        !act.startsWith("android.") && !act.startsWith("java.")
+        !act.startsWith("android.") && !act.startsWith("androidx.") &&
+        !act.startsWith("com.android.internal.") && !act.startsWith("java.")

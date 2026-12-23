@@ -2,6 +2,33 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.33 - 2026-12-23 · 开屏识别完善（审视后第一批：命中树取证 / 前置倒计时 / 续窗凭据 / 其它窗口证据）
+
+### 需求
+
+- 2026-12-23 晨哥要求重新审视项目，先把开屏识别自动跳过做完善。
+
+### 改法
+
+- `SkipAccessibilityService.scanAndAct`：
+  - 广告证据改在命中所在的树 `hitRoot` 上算（原 `hitRoot` 只赋值未使用，同包其它窗口命中时 `hasAdEvidence(root, …)` 仍用主窗口树 → 贴角例外 / `userfree:` 闸 / 弱证据记号算错）；`userfree:` 节点数闸与 `dumpTree` 同步改用 `hitRoot`。
+  - no-hit 的页面级广告迹象改调新 `anyWindowHasAdEvidence(pkg, root)`：主窗口没看到时再看 ≤`MAX_EXTRA_WINDOWS` 个同包窗口（百度 mobads 这类跳过钮在独立窗口、主窗口只有 1 个节点的开屏，原先永远判「没广告」，漏跳回执与自动快照都不触发）。
+- `core/NodeScanner.kt`：内置通用词（strictText）的首尾判定抽成顶层纯函数 `strictKeywordHit(text, kw)`；额外放行「前置倒计时」写法——`5s 跳过广告`、`3秒后跳过广告`、`3秒后关闭广告`、`5s skip ad`（前缀只认 1~2 位数字（含全角）+ 可选 秒/s + 可选 后/之後 + 可选分隔符；`3步教你跳过广告`、`2026跳过广告`、`100s 跳过广告` 仍拒）。关键字首尾约束、长度 / 面积 / 位置 / 主界面闸一个未动。
+- `core/RetryWindow.kt`：新增 `RetryDecision.UNKNOWN_PAGE`——WSC 没带可用 Activity 类名（空 / `android.widget.FrameLayout` / `androidx.*` / `com.android.internal.*`）时不再按 `NOT_SPLASH` 删掉续窗凭据（`lastHitAt/lastHitAct`），凭据保留到下一次带类名的 WSC 再判；服务侧记 `retry-hold-unknown`。
+- `core/SplashAccounting.usableAct`：补 `androidx.*` 与 `com.android.internal.*` 不算可用页面名（原先只排 `android.` / `java.`，`androidx.recyclerview.widget.RecyclerView` 会被当成 Activity 名）。
+- 版本 0.18.33 / versionCode 205。
+
+### 新增单测（308 → 314 条）
+
+- 新 `core/StrictKeywordHitTest`（5）：首尾命中照旧 / 前置倒计时放行 / 放行仍要求关键字命中 / 正文夹带仍拒 / 非计时数字不放行。
+- `core/RetryWindowTest`（原 1 条改为 2 条，共 +1）：无可用类名 → `UNKNOWN_PAGE`（空 / FrameLayout / RecyclerView）；控件类名之后真正的开屏类名到了照样 `REOPEN`。
+- `core/SplashAccountingTest`：`usableAct` 补 `androidx.*` / `com.android.internal.*` 断言。
+
+### 验证
+
+- 单测 **314 条 0 失败**（`gradlew :app:testDebugUnitTest`）；`lintRelease` No issues found；`assembleRelease` 成功，APK **3,233,420 B**（`dist\daxiaojie-0.18.33-release.apk`）。
+- 未上真机：本轮为代码审视 + 纯逻辑单测 + 构建；开屏链路真机验收（多窗口 Ad / 前置倒计时文案 / 控件类名 WSC 续窗）待设备可用时用探针复跑。
+
 ## 0.18.32 - 2026-12-20 · 开屏关键字一律全局（所有 App 生效），不再按 App 分
 
 ### 需求
