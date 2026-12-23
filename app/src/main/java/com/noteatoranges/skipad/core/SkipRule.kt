@@ -367,7 +367,10 @@ object BuiltinRules {
  */
 internal fun SkipRule.viewIdHit(vid: String): Boolean {
     if (viewIds.isEmpty() || vid.isEmpty()) return false
-    val v = vid.lowercase(java.util.Locale.ROOT)
+    // 0.18.36：只认资源名本体（`id/` 之后那段），不含包名与资源类型。
+    // 完整资源名是 `包名:id/条目名`，包名里带 splash / gdt_ 等片段时会把普通控件误当证据
+    // （探针 com.test.splashprobe2:id/iv_close 被 splash-close-viewid 点掉，D2 回归翻红）。
+    val v = vid.substringAfterLast('/').lowercase(java.util.Locale.ROOT)
     if (viewIds.none { v.contains(it.lowercase(java.util.Locale.ROOT)) }) return false
     if (viewIdNeeds.isEmpty()) return true
     return viewIdNeeds.any { v.contains(it.lowercase(java.util.Locale.ROOT)) }

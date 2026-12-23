@@ -264,6 +264,20 @@ class BuiltinRuleLogicTest {
     }
 
     @Test
+    fun `viewId 只看资源名本体 包名里的 splash 或 gdt_ 不算证据`() {
+        // 0.18.36：完整资源名是 包名:id/条目名，包名片段不能当证据（探针 D2 回归）
+        val splash = rule("splash-close-viewid")
+        assertFalse(splash.viewIdHit("com.test.splashprobe2:id/iv_close"))
+        assertTrue(splash.viewIdHit("com.test.splashprobe2:id/splash_close"))
+        val sdk = rule("ad-sdk-viewid")
+        assertFalse(sdk.viewIdHit("com.gdt.e:id/btn_close"))
+        assertTrue(sdk.viewIdHit("com.gdt.e:id/gdt_btn_close"))
+        val skip = rule("ad-skip-viewid")
+        assertFalse(skip.viewIdHit("com.skip.e:id/btn_close"))
+        assertTrue(skip.viewIdHit("com.skip.e:id/skip_btn"))
+    }
+
+    @Test
     fun `广告词证据按词长放宽 英文长词不再被卡死`() {
         assertTrue(BuiltinRules.adTextHint("广告"))
         assertTrue(BuiltinRules.adTextHint("Sponsored"))

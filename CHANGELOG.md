@@ -2,6 +2,31 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.36 - 2026-12-23 · viewId 匹配只认资源名本体（真机探针 D2 回归修复）
+
+### 需求
+
+- 0.18.35 真机回归（ac250e7d）：开屏探针 16 场景 15 PASS / 1 FAIL——D2（页内卡片右上 `iv_close`，期望 STAY）被点；日志 `HIT「…com.test.splashprobe」120x120 规则=splash-close-viewid(viewId)`。
+
+### 根因
+
+- `SkipRule.viewIdHit` 拿完整 `viewIdResourceName`（`包名:id/条目名`）做 contains。探针包名 `com.test.splashprobe2` 自带 `splash`、`iv_close` 带 `close` → 同时满足 `splash-close-viewid` 的双条件。凡包名含 `splash` / SDK 前缀片段（如 `gdt_`）的 App 都会中招；0.18.24 起潜伏。
+
+### 改法
+
+- `SkipRule.viewIdHit`：先 `vid.substringAfterLast('/')` 只保留条目名，再小写并按原规则匹配 `viewIds` / `viewIdNeeds`（无 `/` 的输入原样）。`ad-skip-viewid` / `ad-sdk-viewid` / `splash-close-viewid` 三条 viewId 规则同时受益。
+- `BuiltinRuleLogicTest` +1：`com.test.splashprobe2:id/iv_close` 不中、`…:id/splash_close` 中；`com.gdt.e:id/btn_close` 不中、`…:id/gdt_btn_close` 中；`com.skip.e:id/btn_close` 不中、`…:id/skip_btn` 中。
+- 版本 0.18.36 / versionCode 208；README 单测 326→327。
+
+### 验证
+
+- `:app:testDebugUnitTest` **327 条 0 失败**；`:app:lintRelease` No issues found；`:app:assembleRelease` 成功，APK **3,237,672 B**（`dist/daxiaojie-0.18.36-release.apk`），aapt2 核对 versionCode 208 / versionName 0.18.36，apksigner 验签通过。
+- 真机 `ac250e7d`（Android 15，干净设备，0.18.35 全新安装 → 覆盖 0.18.36）：
+  - 旧探针 `probe2`（`com.test.splashprobe2`，无 SG1）手动按脚本场景口径跑：0.18.35 首次 **15/16**（D2 FAIL）；0.18.36 修复后 **开屏 16/16 PASS**（S1/S2/S3/S4/S6/C1/C2/D1/D3/D4/P7/J1 CLICKED，S5/D2/N3/N5 STAY）、**页内 14/14 STAY**（D1–D4/P1/P3/P5/P7/SD1/U1/B1/N1–N3）。
+  - 0.18.35 新日志真机实测出现：`retry-check`、`retry-hold-unknown`、`cooldown`、`retry-skip-not-splash`、`wcc-switch` 兜底开窗、`switch-blocked … reason=prev-unknown`。
+  - 另观察到：在桌面刚开无障碍（非开机 180s 内）直接起 App，首条 WSC `prev=null` → `switch-blocked reason=prev-unknown`、不开窗；按一次 Home 后恢复——属 0.18.22「平时重绑不认 prev==null」的已知口径，新日志首次让它可见，未改判据。
+  - 未测到真机广告样本（F2 纯图自动快照 / F6 放宽倒计时 / F8 整串 X 需带广告的 App 冷启动再验）。
+
 ## 0.18.35 - 2026-12-23 · 日志可维护性补齐：没开窗 / 被闸拦 / 续窗 / user-left 进结论日志 + 诊断翻译 + 原始日志全量
 
 ### 需求
