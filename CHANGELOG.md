@@ -2,6 +2,33 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.35 - 2026-12-23 · 日志可维护性补齐：没开窗 / 被闸拦 / 续窗 / user-left 进结论日志 + 诊断翻译 + 原始日志全量
+
+### 需求
+
+- 2026-12-23 晨哥问「没跳过能否通过日志检查维护」；按 0.18.34 检查里列出的盲区补日志与诊断（**不改任何点击 / 匹配判据**）。
+
+### 改法
+
+- 结论日志（`DECISION_PREFIXES`）新增：`switch-blocked `（切 App 被预热 / 上下文未知 / WCC 兜底 60s 限流挡住）、`gate-max `、`gate-cd `、`cooldown `、`match-dup `、`click-dup `、`hot-budget `、`delay-wait `、`delay-timeout `、`retry-check `、`retry-window `、`retry-hold-unknown `、`retry-skip-not-splash `、`retry-skip-plain `、`user-left `。
+- 服务侧：
+  - `handleEvent` 的 WSC 分支：`freshSwitch=false` 且是「真切 App 被拦」（`warmingUp` 或 `prev=null` 且不在开机窗口）时写结论行 `switch-blocked <pkg> reason=warmup|prev-unknown prev=…`（以前只有 traceV 的 `wsc` 行）。
+  - WCC 兜底的 `!gatesPass` 分支不再静默：写 `switch-blocked … reason=warmup|fallback-gap`，同 App 同原因 15 秒最多一条（内容事件密集，`WCC_BLOCK_TRACE_GAP_MS`）。
+  - 新增 `blockedTrace(key, now, msg, gapMs=2000)`：`gate-max` / `gate-cd` / `cooldown` / `match-dup` / `click-dup` / `delay-wait` / `delay-timeout` 同键 2 秒最多一条，防热窗口 120ms 扫描刷爆 400 行结论日志。
+- `Diagnosis` 新增翻译：`switch-blocked`（3 种 reason）、`wcc-switch`（兜底开窗 / 自证在场判为滞后）、`gate-cd`、`gate-max`、`cooldown`、`match-dup`、`click-dup`、`hot-budget`、`delay-wait`、`delay-timeout`、`retry-check`、`retry-window`、`retry-hold-unknown`、`retry-skip-not-splash`、`retry-skip-plain`、`user-left`、`action-fail`、`match-only`、`ad-evidence`、`no-ad-evidence`、`splash-text-in-app`；`reasonOf` 补 父容器不符 / 可点祖先不像按钮 / 祖先过大且自身不可点 / 屏幕方向与记录不一致 / splash-text-in-app。诊断时间线现在能直接看到「为什么没开窗」「命中后为什么没点」「为什么没续窗」。
+- `DiagnosisActivity.showRawLog` 改走 `EngineTrace.exportText()`（滚动 + connect + decision + 内存），在后台线程拼好再弹框；与 README「可复制全部」一致（以前只读内存 400 条 / 最新滚动文件尾 200）。
+- 版本 0.18.35 / versionCode 207；README 日志与诊断段同步。
+
+### 新增单测（320 → 326 条）
+
+- `DiagnosisTest` +5：`switch-blocked` 三种原因 + `wcc-switch` 两行；命中被闸 8 类（gate-cd / gate-max / cooldown / match-dup / click-dup / hot-budget / delay-wait / delay-timeout）；续窗 5 行；`user-left` / `action-fail` / `match-only` / `ad-evidence` / `no-ad-evidence` / `splash-text-in-app`；`miss` 的父容器 / 按钮级 / 主界面闸 / 方向翻译。原「噪声行」删掉 `gate-max`（现在算结论）。
+- `EngineTraceDecisionTest` +1：15 个新前缀全部进结论日志；`cooldown` / `gate-cd` 从「高频噪音」移入结论口径。
+
+### 验证
+
+- `:app:testDebugUnitTest` **326 条 0 失败**；`:app:lintRelease` No issues found；`:app:assembleRelease` 成功，APK **3,237,648 B**（`dist/daxiaojie-0.18.35-release.apk`），aapt2 核对 versionCode 207 / versionName 0.18.35，apksigner 验签通过。
+- 未上真机：本轮只改日志与诊断文案，未动匹配 / 点击判据；真机回归与 0.18.34 清单合并跑。
+
 ## 0.18.34 - 2026-12-23 · 开屏覆盖检查修复（F1–F11）：跨轮清页面名 / 纯图开屏进漏跳闭环 / 关键字复核与缓存 / 文档同步
 
 ### 需求

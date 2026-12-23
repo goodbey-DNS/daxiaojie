@@ -152,7 +152,6 @@ class DiagnosisTest {
         val noise = listOf(
             "10:20:30.123 scan com.sina.weibo 18ms: 「跳过」在中央区域(cx=1,cy=2) reject=「跳过」",
             "10:20:30.123 wsc com.sina.weibo prev=com.miui.home fresh=true cls=com.sina.weibo.MainActivity",
-            "10:20:30.123 gate-max com.sina.weibo|user:12 1/1",
             "这一行根本没有时间戳",
             "",
         )
@@ -315,5 +314,140 @@ class DiagnosisTest {
         requireNotNull(mac)
         assertEquals(Diagnosis.Kind.CAPTURE, mac.kind)
         assertEquals("淘宝 开屏没跳过，已自动抓一张快照", mac.title)
+    }
+
+    // —— 0.18.35：没开窗 / 命中被闸 / 续窗 / 用户切走 的诊断翻译 ——
+
+    @Test
+    fun `switch-blocked 三种原因各有说法`() {
+        val warm = one("10:20:30.123 switch-blocked com.sina.weibo reason=warmup prev=com.miui.home")
+        requireNotNull(warm)
+        assertEquals(Diagnosis.Kind.MISS, warm.kind)
+        assertEquals("微博 这次没有开窗", warm.title)
+        assertTrue(warm.detail.contains("20 秒预热"))
+
+        val prev = one("10:20:31.123 switch-blocked com.sina.weibo reason=prev-unknown prev=null")
+        requireNotNull(prev)
+        assertTrue(prev.detail.contains("还认不出上一个 App"))
+
+        val gap = one("10:20:32.123 switch-blocked com.sina.weibo reason=fallback-gap prev=com.miui.home")
+        requireNotNull(gap)
+        assertTrue(gap.detail.contains("60 秒"))
+
+        val self = one("10:20:33.123 wcc-switch com.sina.weibo self=820ms 自证在场，判为滞后不切窗")
+        requireNotNull(self)
+        assertTrue(self.title.contains("判为滞后"))
+        assertTrue(self.detail.contains("820ms"))
+
+        val open = one("10:20:34.123 wcc-switch com.sina.weibo prev=com.miui.home")
+        requireNotNull(open)
+        assertTrue(open.title.contains("靠兜底开了开屏窗口"))
+        assertTrue(open.detail.contains("com.miui.home"))
+    }
+
+    @Test
+    fun `命中被闸拦下的几种原因都能翻译`() {
+        val cd = one("10:20:30.123 gate-cd com.sina.weibo|splash-common-text 300ms/1200ms")
+        requireNotNull(cd)
+        assertEquals(Diagnosis.Kind.MISS, cd.kind)
+        assertTrue(cd.title.contains("规则在冷却中"))
+        assertTrue(cd.detail.contains("splash-common-text"))
+        assertTrue(cd.detail.contains("300ms"))
+
+        val max = one("10:20:31.123 gate-max com.sina.weibo|user:12 2/2")
+        requireNotNull(max)
+        assertTrue(max.title.contains("次数到上限"))
+        assertTrue(max.detail.contains("2/2"))
+
+        val cooldown = one("10:20:32.123 cooldown com.sina.weibo 367ms")
+        requireNotNull(cooldown)
+        assertTrue(cooldown.detail.contains("367ms"))
+
+        val dup = one("10:20:33.123 match-dup com.sina.weibo 规则=splash-common-text")
+        requireNotNull(dup)
+        assertTrue(dup.title.contains("已经点过"))
+
+        val clickDup = one("10:20:34.123 click-dup 121|10|151|19")
+        requireNotNull(clickDup)
+        assertTrue(clickDup.title.contains("已经点过"))
+
+        val budget = one("10:20:35.123 hot-budget com.sina.weibo 40")
+        requireNotNull(budget)
+        assertTrue(budget.title.contains("扫描次数用完"))
+        assertTrue(budget.detail.contains("40"))
+
+        val dw = one("10:20:36.123 delay-wait com.sina.weibo 规则=user:1 30ms/150ms")
+        requireNotNull(dw)
+        assertTrue(dw.title.contains("等界面稳定"))
+
+        val dt = one("10:20:37.123 delay-timeout com.sina.weibo 规则=user:1 9000ms>5000ms")
+        requireNotNull(dt)
+        assertEquals(Diagnosis.Tone.WARN, dt.tone)
+        assertTrue(dt.title.contains("时序闸超时"))
+    }
+
+    @Test
+    fun `续窗链路四行能翻译`() {
+        val chk = one("10:20:30.123 retry-check com.sina.weibo new=SplashRecommendActivity lastHit=SplashActivity age=500 retried=null")
+        requireNotNull(chk)
+        assertTrue(chk.title.contains("续窗检查"))
+        assertTrue(chk.detail.contains("retried=null"))
+
+        val win = one("10:20:31.123 retry-window com.sina.weibo act=SplashRecommendActivity after=493ms")
+        requireNotNull(win)
+        assertTrue(win.title.contains("续开了一次开屏窗口"))
+        assertTrue(win.detail.contains("493ms"))
+
+        val hold = one("10:20:32.123 retry-hold-unknown com.sina.weibo cls=android.widget.FrameLayout 等下一次带类名的 WSC")
+        requireNotNull(hold)
+        assertTrue(hold.title.contains("续窗暂缓"))
+        assertTrue(hold.detail.contains("FrameLayout"))
+
+        val ns = one("10:20:33.123 retry-skip-not-splash com.sina.weibo act=MainActivity")
+        requireNotNull(ns)
+        assertTrue(ns.title.contains("不续窗"))
+
+        val plain = one("10:20:34.123 retry-skip-plain com.sina.weibo act=MainActivity")
+        requireNotNull(plain)
+        assertTrue(plain.title.contains("空窗页"))
+    }
+
+    @Test
+    fun `用户切走 命中未点 这些结果也有翻译`() {
+        val u = one("10:20:30.123 user-left com.sina.weibo → com.miui.home（用户切走），不拉黑不记账")
+        requireNotNull(u)
+        assertEquals(Diagnosis.Kind.SKIP, u.kind)
+        assertTrue(u.title.contains("点完你切走了"))
+        assertTrue(u.detail.contains("com.miui.home"))
+
+        val af = one("10:20:31.123 action-fail com.sina.weibo click 规则=splash-common-text")
+        requireNotNull(af)
+        assertTrue(af.title.contains("点击没发出去"))
+        assertEquals(Diagnosis.Tone.WARN, af.tone)
+
+        val mo = one("10:20:32.123 match-only com.sina.weibo 「跳过」 规则=user:1")
+        requireNotNull(mo)
+        assertTrue(mo.title.contains("只记录"))
+
+        val ae = one("10:20:33.123 ad-evidence com.sina.weibo 「跳过」 规则=splash-common-text")
+        requireNotNull(ae)
+        assertEquals(Diagnosis.Kind.SKIP, ae.kind)
+        assertTrue(ae.title.contains("采到广告证据"))
+
+        val nae = one("10:20:34.123 no-ad-evidence com.sina.weibo 「跳过」 规则=splash-common-text")
+        requireNotNull(nae)
+        assertTrue(nae.title.contains("没广告迹象"))
+
+        val st = one("10:20:35.123 splash-text-in-app com.sina.weibo 规则=splash-common-text 页面像主界面，不点")
+        requireNotNull(st)
+        assertTrue(st.title.contains("主界面闸拦下"))
+    }
+
+    @Test
+    fun `miss 拒绝理由补齐 父容器 按钮级 主界面闸 方向`() {
+        assertTrue(one("10:20:30.123 miss com.sina.weibo reject=「跳过」父容器不符")!!.detail.contains("父容器"))
+        assertTrue(one("10:20:31.123 miss com.sina.weibo reject=「跳过」可点祖先不像按钮(1080x180)")!!.detail.contains("横幅或卡片"))
+        assertTrue(one("10:20:32.123 miss com.sina.weibo reject=splash-text-in-app 规则=splash-common-text")!!.detail.contains("主界面/列表/输入框"))
+        assertTrue(one("10:20:33.123 miss com.sina.weibo reject=「跳过」屏幕方向与记录不一致，规则停用")!!.detail.contains("屏幕方向"))
     }
 }

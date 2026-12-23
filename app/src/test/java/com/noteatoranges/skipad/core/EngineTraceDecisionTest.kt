@@ -64,8 +64,25 @@ class EngineTraceDecisionTest {
     fun `高频噪音行不进结论日志`() {
         assertFalse(EngineTrace.isDecisionLine("scan com.sina.weibo 8ms: no-match nodes=3"))
         assertFalse(EngineTrace.isDecisionLine("wsc com.sina.weibo prev=com.miui.home fresh=true cls=x"))
-        assertFalse(EngineTrace.isDecisionLine("cooldown com.sina.weibo 367ms"))
-        assertFalse(EngineTrace.isDecisionLine("gate-cd k 300ms/4000ms"))
         assertFalse(EngineTrace.isDecisionLine("match com.sina.weibo 5ms: HIT「跳过」 规则=splash-common-text"))
+    }
+
+    @Test
+    fun `0_18_35 未开窗 被闸拦 续窗 用户切走进结论日志`() {
+        assertTrue(EngineTrace.isDecisionLine("switch-blocked com.sina.weibo reason=warmup prev=com.miui.home"))
+        assertTrue(EngineTrace.isDecisionLine("gate-cd com.sina.weibo|splash-common-text 300ms/1200ms"))
+        assertTrue(EngineTrace.isDecisionLine("gate-max com.sina.weibo|user:12 1/1"))
+        assertTrue(EngineTrace.isDecisionLine("cooldown com.sina.weibo 367ms"))
+        assertTrue(EngineTrace.isDecisionLine("match-dup com.sina.weibo 规则=splash-common-text"))
+        assertTrue(EngineTrace.isDecisionLine("click-dup 121|10|151|19"))
+        assertTrue(EngineTrace.isDecisionLine("hot-budget com.sina.weibo 40"))
+        assertTrue(EngineTrace.isDecisionLine("delay-wait com.sina.weibo 规则=user:1 30ms/150ms"))
+        assertTrue(EngineTrace.isDecisionLine("delay-timeout com.sina.weibo 规则=user:1 9000ms>5000ms"))
+        assertTrue(EngineTrace.isDecisionLine("retry-check com.sina.weibo new=Second lastHit=First age=500 retried=null"))
+        assertTrue(EngineTrace.isDecisionLine("retry-window com.sina.weibo act=Second after=493ms"))
+        assertTrue(EngineTrace.isDecisionLine("retry-hold-unknown com.sina.weibo cls= 等下一次带类名的 WSC"))
+        assertTrue(EngineTrace.isDecisionLine("retry-skip-not-splash com.sina.weibo act=MainActivity"))
+        assertTrue(EngineTrace.isDecisionLine("retry-skip-plain com.sina.weibo act=MainActivity"))
+        assertTrue(EngineTrace.isDecisionLine("user-left com.sina.weibo → com.miui.home（用户切走），不拉黑不记账"))
     }
 }

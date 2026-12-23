@@ -214,6 +214,9 @@ class SkipAccessibilityService : AccessibilityService() {
     /** bad-page 日志的节流时间戳：静默期内事件密集，同一条日志一秒一次足够 */
     private val lastBadPageTrace = HashMap<String, Long>()
 
+    /** 0.18.35：命中被闸门拦下的结论行节流（key → 上次时间） */
+    private val lastBlockTrace = HashMap<String, Long>()
+
     /** 「事件没有包名」诊断日志的节流时间戳 */
     private var lastNoPkgTrace = 0L
 
@@ -568,6 +571,20 @@ class SkipAccessibilityService : AccessibilityService() {
         Log.d(TAG, msg)
     }
 
+    /**
+     * 0.18.35：命中被闸门拦下的结论行（同一键 [BLOCK_TRACE_GAP_MS] 内只记一条）。
+     *
+     * 热窗口里事件 + 主动扫描会把同一条 gate-cd / cooldown 刷几十遍，不节流会把
+     * 400 行的结论日志冲掉；诊断页只需要知道「为什么没点」。
+     */
+    private fun blockedTrace(key: String, now: Long, msg: String, gapMs: Long = BLOCK_TRACE_GAP_MS) {
+        val last = lastBlockTrace[key] ?: 0L
+        if (last > 0L && now - last < gapMs) return
+        if (lastBlockTrace.size > 200) lastBlockTrace.clear()
+        lastBlockTrace[key] = now
+        traceD(msg)
+    }
+
     // ———————— 规则记账 ————————
 
     /** 记账已排队，避免一次跳转连开多个延迟任务 */
@@ -672,11 +689,15 @@ class SkipAccessibilityService : AccessibilityService() {
         when (ruleGate.check(key, cooldownMs, maxCount, now)) {
             GateVerdict.OK -> true
             GateVerdict.MAXED -> {
-                traceV("gate-max $key ${ruleGate.countOf(key)}/$maxCount")
+                blockedTrace("gate-max|$key", now, "gate-max $key ${ruleGate.countOf(key)}/$maxCount")
                 false
             }
             GateVerdict.COOLDOWN -> {
-                traceV("gate-cd $key ${now - ruleGate.lastAtOf(key)}ms/${cooldownMs}ms")
+                blockedTrace("gate-cd|$key", now, "gate-cd $key ${now - ruleGate.lastAtOf(key)}ms/${cooldownMs}ms")
+                false
+            }
+            GateVerdict.COOLDOWN -> {
+                blockedTrace("gate-cd|$key", now, "gate-cd $key ${now - ruleGate.lastAtOf(key)}ms/${cooldownMs}ms")
                 false
             }
         }
@@ -707,7 +728,7 @@ class SkipAccessibilityService : AccessibilityService() {
     private fun clickNodeOnce(node: AccessibilityNodeInfo): Boolean {
         val key = rectKeyOf(node)
         if (key in clickedRects) {
-            traceV("click-dup $key")
+            blockedTrace("click-dup|$key", SystemClock.elapsedRealtime(), "click-dup $key")
             return false
         }
         val ok = clicker?.click(node) == true
@@ -950,6 +971,36 @@ class SkipAccessibilityService : AccessibilityService() {
                     // 桌面/系统界面不进热窗口：它们没有开屏广告，但右上角全是图标，
                     // 进了热窗口就会被主动扫描当"跳过按钮"点掉——实测点中了桌面上的大小姐图标
                     if (ep !in blacklist) enterHotWindow(ep)
+                } else if (prevShown != ep) {
+                    // 0.18.35：切 App 被拦住也留一条结论行（以前只有 traceV 的 wsc 行，
+                    // 诊断页看不到「为什么这次没开窗」）。同一 App 同原因 2 秒一条。
+                    val why = when {
+                        warmingUp && !warmupExempt(ep) -> "warmup"
+                        prevShown == null -> "prev-unknown"
+                        else -> null
+                    }
+                    if (why != null) {
+                        blockedTrace(
+                            "switch-blocked|$ep|$why",
+                            SystemClock.elapsedRealtime(),
+                            "switch-blocked $ep reason=$why prev=${prevShown ?: "null"}",
+                        )
+                    }
+                } else if (prevShown != ep) {
+                    // 0.18.35：切 App 被拦住也留一条结论行（以前只有 traceV 的 wsc 行，
+                    // 诊断页看不到「为什么这次没开窗」）。同一 App 同原因 2 秒一条。
+                    val why = when {
+                        warmingUp && !warmupExempt(ep) -> "warmup"
+                        prevShown == null -> "prev-unknown"
+                        else -> null
+                    }
+                    if (why != null) {
+                        blockedTrace(
+                            "switch-blocked|$ep|$why",
+                            SystemClock.elapsedRealtime(),
+                            "switch-blocked $ep reason=$why prev=${prevShown ?: "null"}",
+                        )
+                    }
                 }
                 // className 不一定就是 Activity：弹浮层 / 列表刷新时 WSC 事件报的是
                 // android.widget.PopupWindow、androidx...RecyclerView 这类系统控件类名。
@@ -1006,7 +1057,15 @@ class SkipAccessibilityService : AccessibilityService() {
                     val last = splashFallbackAt[ep] ?: 0L
                     val gatesPass = (!warmingUp || warmupExempt(ep)) && now - last > SPLASH_FALLBACK_GAP_MS
                     if (!gatesPass) {
-                        // 节流不过本来就不开窗，连日志都不必打
+                        // 0.18.35：预热 / 60s 限流挡住兜底开窗也留结论行；内容事件很密，
+                        // 同一 App 同原因 15 秒最多一条（不消耗额度、不改变行为）
+                        val why = if (warmingUp && !warmupExempt(ep)) "warmup" else "fallback-gap"
+                        blockedTrace(
+                            "switch-blocked|wcc|$ep|$why",
+                            now,
+                            "switch-blocked $ep reason=$why prev=${lastShownPkg ?: "null"}",
+                            WCC_BLOCK_TRACE_GAP_MS,
+                        )
                     } else if (selfScan != null && now - selfScan < FALLBACK_SELF_EVIDENCE_MS) {
                         // 判为「自证在场」也消耗这一次额度：画中画/分屏持续在场时
                         // 内容事件每秒都来，不消耗额度的话这行 trace 每秒都会刷一遍
@@ -1123,7 +1182,7 @@ class SkipAccessibilityService : AccessibilityService() {
         // 具体控件类，跳到新页面后键必然变化，冷却等于没设。改成按包名记——
         // 「刚点掉一个广告，4 秒内不在同一个 App 里再动手」才是这条闸的本意。
         if (lastSkipPkg == pkg && now - lastSkipAt < COOLDOWN_MS) {
-            traceV("cooldown $pkg ${now - lastSkipAt}ms")
+            blockedTrace("cooldown|$pkg", now, "cooldown $pkg ${now - lastSkipAt}ms")
             return false
         }
 
@@ -1371,17 +1430,17 @@ class SkipAccessibilityService : AccessibilityService() {
             if (first == null) {
                 if (matchFirstSeen.size > 64) matchFirstSeen.clear()
                 matchFirstSeen[tk] = now
-                traceV("delay-wait $pkg 规则=${rule.id} delay=${rule.matchDelayMs}ms")
+                blockedTrace("delay|$gateKey", now, "delay-wait $pkg 规则=${rule.id} delay=${rule.matchDelayMs}ms")
                 return false
             }
             when (MatchTiming.decide(now - first, rule.matchDelayMs, rule.matchTimeMs)) {
                 MatchTiming.Decision.Wait -> {
-                    traceV("delay-wait $pkg 规则=${rule.id} ${now - first}ms/${rule.matchDelayMs}ms")
+                    blockedTrace("delay|$gateKey", now, "delay-wait $pkg 规则=${rule.id} ${now - first}ms/${rule.matchDelayMs}ms")
                     return false
                 }
                 MatchTiming.Decision.Timeout -> {
                     matchFirstSeen.remove(tk)
-                    traceV("delay-timeout $pkg 规则=${rule.id} ${now - first}ms>${rule.matchTimeMs}ms")
+                    blockedTrace("delay|$gateKey", now, "delay-timeout $pkg 规则=${rule.id} ${now - first}ms>${rule.matchTimeMs}ms")
                     return false
                 }
                 MatchTiming.Decision.Click -> matchFirstSeen.remove(tk)
@@ -1406,7 +1465,7 @@ class SkipAccessibilityService : AccessibilityService() {
         // 都会重写一份诊断树，并且走到 action-fail 把自己的日志污染成「点击失败」
         val hitRectKey = rectKeyOf(hit.first)
         if (hitRectKey in clickedRects) {
-            traceV("match-dup $pkg 规则=${rule.id}")
+            blockedTrace("match-dup|$pkg|${rule.id}", now, "match-dup $pkg 规则=${rule.id}")
             return false
         }
         dumpTree(hitRoot, pkg, "match")
@@ -2931,6 +2990,12 @@ class SkipAccessibilityService : AccessibilityService() {
 
         /** 未命中原因的最小记录间隔：信息流里一秒能扫十几次，不节流会把日志刷满 */
         const val MISS_TRACE_GAP_MS = 3000L
+
+        /** 0.18.35：命中被闸拦下的结论行，同一键最小间隔（热窗口 120ms 扫描不刷屏） */
+        const val BLOCK_TRACE_GAP_MS = 2000L
+
+        /** 0.18.35：WCC 兜底被预热 / 限流挡住时的结论行间隔（内容事件密集） */
+        const val WCC_BLOCK_TRACE_GAP_MS = 15_000L
 
         /**
          * 开屏窗口：App 从别的 App 切到前台后的这段时间，只在这段时间里允许词表（内置 + 手输）。

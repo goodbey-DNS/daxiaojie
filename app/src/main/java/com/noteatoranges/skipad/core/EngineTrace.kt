@@ -75,14 +75,22 @@ object EngineTrace {
      */
     private val DECISION_PREFIXES = arrayOf(
         // —— 开屏跳过链路 ——
-        "verified ", "giveup ", "landing ", "off-app ", "userfree-skip ", "demote-page-skip ",
+        "verified ", "giveup ", "landing ", "off-app ", "user-left ", "userfree-skip ", "demote-page-skip ",
         "miss ", "hot-open ", "hot-hit ", "hot-close ", "hot-skip ",
         // 兜底开窗与其被自证闸压掉的原因（0.18.21）：画中画/分屏场景下
         // 「开屏为什么没跳」的第一现场，否则诊断页只看得到「窗口从来没开过」
         "wcc-switch ",
+        // 0.18.35：切 App 被预热 / 上下文未知 / 60s 限流挡住，窗口没开的原因
+        "switch-blocked ",
+        // 0.18.35：续窗链路（第二段开屏没跳过时，诊断页能看出为什么没续）
+        "retry-check ", "retry-window ", "retry-hold-unknown ",
+        "retry-skip-not-splash ", "retry-skip-plain ",
         // —— 规则命中了但没点 / 被闸门拦下的原因 ——
         "match-only ", "no-ad-evidence ", "ad-evidence ", "action-fail ",
         "splash-text-corner ", "splash-text-in-app ",
+        // 0.18.35：命中被闸 / 冷却 / 去重 / 时序 / 预算拦下（WCC 阻塞以外的「没点」原因）
+        "gate-max ", "gate-cd ", "cooldown ", "match-dup ", "click-dup ",
+        "hot-budget ", "delay-wait ", "delay-timeout ",
         // —— 开屏 Activity 作用域 / 窗口自适应 / 漏跳回执（0.18.26 补：以前只走 logcat，App 诊断看不到）——
         "splash-act-allow ", "splash-evidence ", "splash-miss ", "splash-extend ", "splash-window ",
         // 0.18.30：漏跳现场自动抓一张

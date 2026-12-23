@@ -193,22 +193,29 @@ class DiagnosisActivity : AppCompatActivity() {
     /**
      * 原始日志：保持完整的原文，不是诊断页这份筛过的。
      *
-     * 排查时 `grep verified`、看 `scan ... reject=` 的上下文都要靠它；
-     * 用户要把问题贴给别人时，原文也比转述可靠。
+     * 0.18.35：改用 [EngineTrace.exportText]（滚动日志 + connect + decision + 内存），
+     * 以前只读内存 400 条（为空才退回最新滚动文件尾 200），`decision.log` 与其它滚动
+     * 文件都不在里面，跟 README 写的「可复制全部」不符。拼文本会 flush 队列与读文件，
+     * 放到后台线程做，弹窗回主线程。
      */
     private fun showRawLog() {
-        val lines = EngineTrace.lines().ifEmpty { lastDiskLines() }
-        if (lines.isEmpty()) {
-            Toast.makeText(this, "还没有记录", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val text = lines.asReversed().joinToString("\n")
-        AlertDialog.Builder(this)
-            .setTitle("原始日志（最近 ${lines.size} 条）")
-            .setMessage(text)
-            .setPositiveButton("好", null)
-            .setNeutralButton("复制全部") { _, _ -> copyToClipboard(text) }
-            .show()
+        Thread {
+            val text = EngineTrace.exportText().trim()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (text.isEmpty()) {
+                    Toast.makeText(this, "还没有记录", Toast.LENGTH_SHORT).show()
+                    return@runOnUiThread
+                }
+                val count = text.lines().size
+                AlertDialog.Builder(this)
+                    .setTitle("原始日志（全部，${count} 行）")
+                    .setMessage(text)
+                    .setPositiveButton("好", null)
+                    .setNeutralButton("复制全部") { _, _ -> copyToClipboard(text) }
+                    .show()
+            }
+        }.start()
     }
 
     private fun copyToClipboard(text: String) {

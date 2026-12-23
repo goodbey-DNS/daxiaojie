@@ -70,6 +70,30 @@ object Diagnosis {
     private val SPLASH_ACT_ALLOW = Regex("""^splash-act-allow (\S+) act=(\S+) 规则=(\S+) """)
     private val MISS_AUTO_CAPTURE = Regex("""^miss-auto-capture (\S+)$""")
 
+    // —— 0.18.35：切 App 被拦 / 命中被闸 / 续窗 / 用户切走 ——
+    private val SWITCH_BLOCKED = Regex("""^switch-blocked (\S+) reason=(\S+) prev=(\S+)$""")
+    private val WCC_SWITCH_SELF = Regex("""^wcc-switch (\S+) self=(\d+)ms 自证在场，判为滞后不切窗$""")
+    private val WCC_SWITCH_OPEN = Regex("""^wcc-switch (\S+) prev=(\S+)$""")
+    private val GATE_CD = Regex("""^gate-cd (\S+) (\d+)ms/(\d+)ms$""")
+    private val GATE_MAX = Regex("""^gate-max (\S+) (\d+)/(\d+)$""")
+    private val COOLDOWN = Regex("""^cooldown (\S+) (\d+)ms$""")
+    private val MATCH_DUP = Regex("""^match-dup (\S+) 规则=(\S+)$""")
+    private val CLICK_DUP = Regex("""^click-dup (.+)$""")
+    private val HOT_BUDGET = Regex("""^hot-budget (\S+) (.+)$""")
+    private val DELAY_WAIT = Regex("""^delay-wait (\S+) 规则=(\S+) (.+)$""")
+    private val DELAY_TIMEOUT = Regex("""^delay-timeout (\S+) 规则=(\S+) (.+)$""")
+    private val RETRY_CHECK = Regex("""^retry-check (\S+) (.+)$""")
+    private val RETRY_WINDOW = Regex("""^retry-window (\S+) act=(\S+) after=(\d+)ms$""")
+    private val RETRY_HOLD = Regex("""^retry-hold-unknown (\S+) cls=(\S*)""")
+    private val RETRY_NOT_SPLASH = Regex("""^retry-skip-not-splash (\S+) act=(\S*)$""")
+    private val RETRY_PLAIN = Regex("""^retry-skip-plain (\S+) act=(\S*)$""")
+    private val USER_LEFT = Regex("""^user-left (\S+) → ([^\s（]+)""")
+    private val ACTION_FAIL = Regex("""^action-fail (\S+) (\S+) 规则=(\S+)$""")
+    private val MATCH_ONLY = Regex("""^match-only (\S+) 「(.*)」 规则=(\S+)$""")
+    private val AD_EVIDENCE_LINE = Regex("""^ad-evidence (\S+) 「(.*)」 规则=(\S+)$""")
+    private val NO_AD_EVIDENCE_LINE = Regex("""^no-ad-evidence (\S+) 「(.*)」 规则=(\S+)$""")
+    private val SPLASH_TEXT_IN_APP = Regex("""^splash-text-in-app (\S+) 规则=(\S+)""")
+
     // —— 像素规则链路（0.18.20 补翻译，没电脑时在诊断页直接能看懂）——
     private val PIXEL_HIT = Regex("""^pixel-hit (\S+) id=\S+ score=([\d.]+) at=\((-?\d+),(-?\d+)\)(?: tpl=(\d+))?$""")
     private val PIXEL_VERIFY_OK = Regex("""^pixel-verify ok (\S+) id=\S+""")
@@ -101,6 +125,11 @@ object Diagnosis {
         raw.contains("面积上限") -> "面积太大，像整块内容"
         raw.contains("no-root") -> "系统没给出这个页面的内容，读不到按钮"
         raw.contains("no-rule-in-hot") -> "这一页不是开屏页，不用处理"
+        raw.contains("splash-text-in-app") -> "页面像主界面/列表/输入框页，文本命中被拦下"
+        raw.contains("父容器不符") -> "父容器和记录时不一样（App 可能改版了）"
+        raw.contains("可点祖先不像按钮") -> "可点的祖先太大、像横幅或卡片而不是按钮"
+        raw.contains("祖先过大且自身不可点") -> "可点的容器太大，且文字本身不可点"
+        raw.contains("方向与记录不一致") -> "屏幕方向与记录时不一致，这条规则本轮停用"
         raw.contains("EXCLUDE") -> "页面里有被排除的词"
         else -> raw
     }
@@ -178,6 +207,165 @@ object Diagnosis {
             return Event(
                 time, Tone.WARN, Kind.SKIP, r.groupValues[1], "$app 看到「${r.groupValues[2]}」但没敢点",
                 "这一页看着像主页，不像开屏广告"
+            )
+        }
+        SWITCH_BLOCKED.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            val reason = when (r.groupValues[2]) {
+                "warmup" -> "无障碍服务刚连上，20 秒预热期内不处理切 App"
+                "prev-unknown" -> "服务重连后还认不出上一个 App（重启后 180 秒内除外）"
+                "fallback-gap" -> "内容变化兜底 60 秒内只开一次窗，这次跳过"
+                else -> r.groupValues[2]
+            }
+            return Event(time, Tone.INFO, Kind.MISS, r.groupValues[1], "$app 这次没有开窗", reason)
+        }
+        WCC_SWITCH_SELF.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.INFO, Kind.MISS, r.groupValues[1], "$app 判为滞后，没有重开窗",
+                "这个 App 最近 ${r.groupValues[2]}ms 内刚被扫过，内容变化不算切 App"
+            )
+        }
+        WCC_SWITCH_OPEN.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.INFO, Kind.MISS, r.groupValues[1], "$app 靠兜底开了开屏窗口",
+                "上一个前台是 ${r.groupValues[2]}；这个 App 启动时没发窗口切换，靠内容变化兜底"
+            )
+        }
+        GATE_CD.matchEntire(msg)?.let { r ->
+            val key = r.groupValues[1]
+            val pkg = key.substringBefore('|')
+            val rule = key.substringAfter('|', key)
+            val app = labelOf(pkg)
+            return Event(
+                time, Tone.INFO, Kind.MISS, pkg, "$app 规则在冷却中，先不点",
+                "规则 $rule 距上次动作 ${r.groupValues[2]}ms，未到 ${r.groupValues[3]}ms 冷却"
+            )
+        }
+        GATE_MAX.matchEntire(msg)?.let { r ->
+            val key = r.groupValues[1]
+            val pkg = key.substringBefore('|')
+            val rule = key.substringAfter('|', key)
+            val app = labelOf(pkg)
+            return Event(
+                time, Tone.INFO, Kind.MISS, pkg, "$app 规则次数到上限，先不点",
+                "规则 $rule 已动作 ${r.groupValues[2]}/${r.groupValues[3]} 次；换页后计数归零"
+            )
+        }
+        COOLDOWN.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.INFO, Kind.MISS, r.groupValues[1], "$app 刚点过，4 秒冷却内先不动",
+                "距上次动作 ${r.groupValues[2]}ms，同 App 冷却期内本次扫描不动作"
+            )
+        }
+        MATCH_DUP.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.INFO, Kind.MISS, r.groupValues[1], "$app 这个位置本轮已经点过",
+                "规则 ${r.groupValues[2]} 命中同一矩形，跳过重复点击"
+            )
+        }
+        CLICK_DUP.matchEntire(msg)?.let { r ->
+            return Event(time, Tone.INFO, Kind.MISS, "", "这个位置已经点过，跳过重复点击", r.groupValues[1])
+        }
+        HOT_BUDGET.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.INFO, Kind.MISS, r.groupValues[1], "$app 本次开屏扫描次数用完",
+                "达到扫描预算（${r.groupValues[2]}），后面不再扫"
+            )
+        }
+        DELAY_WAIT.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.INFO, Kind.MISS, r.groupValues[1], "$app 命中后还在等界面稳定",
+                "规则 ${r.groupValues[2]}：${r.groupValues[3]}"
+            )
+        }
+        DELAY_TIMEOUT.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.WARN, Kind.MISS, r.groupValues[1], "$app 时序闸超时，本次匹配作废",
+                "规则 ${r.groupValues[2]}：${r.groupValues[3]}"
+            )
+        }
+        RETRY_CHECK.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(time, Tone.INFO, Kind.MISS, r.groupValues[1], "$app 续窗检查", r.groupValues[2])
+        }
+        RETRY_WINDOW.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.INFO, Kind.MISS, r.groupValues[1], "$app 续开了一次开屏窗口",
+                "点完 ${r.groupValues[3]}ms 后出现开屏类页面 ${r.groupValues[2]}，再扫 4 秒"
+            )
+        }
+        RETRY_HOLD.find(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            val cls = r.groupValues[2].ifEmpty { "空" }
+            return Event(
+                time, Tone.INFO, Kind.MISS, r.groupValues[1], "$app 续窗暂缓：拿不到页面类名",
+                "新窗口只报 $cls，保留凭据等下一次带 Activity 类名的事件"
+            )
+        }
+        RETRY_NOT_SPLASH.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            val act = r.groupValues[2].ifEmpty { "空" }
+            return Event(
+                time, Tone.INFO, Kind.MISS, r.groupValues[1], "$app 不续窗：新页面不像开屏",
+                "新页面 $act 不像开屏 / 广告页"
+            )
+        }
+        RETRY_PLAIN.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.INFO, Kind.MISS, r.groupValues[1], "$app 不续窗：这个页面是学过的空窗页",
+                "${r.groupValues[2]} 连续两次续窗都没命中，不再为它续窗"
+            )
+        }
+        USER_LEFT.find(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            val to = labelOf(r.groupValues[2])
+            return Event(
+                time, Tone.INFO, Kind.SKIP, r.groupValues[1], "$app 点完你切走了",
+                "前台变成 $to；判断不了是否跳过成功，不记账、不拉黑"
+            )
+        }
+        ACTION_FAIL.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.WARN, Kind.MISS, r.groupValues[1], "$app 命中但点击没发出去",
+                "规则 ${r.groupValues[3]}（动作 ${r.groupValues[2]}）失败：控件失效或手势被拒"
+            )
+        }
+        MATCH_ONLY.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.INFO, Kind.MISS, r.groupValues[1], "$app 命中「${r.groupValues[2]}」但规则只记录",
+                "规则 ${r.groupValues[3]} 的动作是 none，只看不点"
+            )
+        }
+        AD_EVIDENCE_LINE.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.INFO, Kind.SKIP, r.groupValues[1], "$app 命中并采到广告证据",
+                "点的是「${r.groupValues[2]}」（规则 ${r.groupValues[3]}），计入广告证据"
+            )
+        }
+        NO_AD_EVIDENCE_LINE.matchEntire(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.INFO, Kind.SKIP, r.groupValues[1], "$app 命中但页面没广告迹象",
+                "点的是「${r.groupValues[2]}」（规则 ${r.groupValues[3]}），按弱证据记账"
+            )
+        }
+        SPLASH_TEXT_IN_APP.find(msg)?.let { r ->
+            val app = labelOf(r.groupValues[1])
+            return Event(
+                time, Tone.INFO, Kind.MISS, r.groupValues[1], "$app 文本命中被主界面闸拦下",
+                "规则 ${r.groupValues[2]}：这一页像主界面 / 列表 / 输入框页，不点"
             )
         }
         DEMOTE.find(msg)?.let { r ->
