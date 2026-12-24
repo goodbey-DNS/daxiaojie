@@ -1626,6 +1626,7 @@ class SkipAccessibilityService : AccessibilityService() {
                         try {
                             val lum = autoRuleLum(bitmap) ?: return
                             val dims = autoRuleDims(bitmap)
+                            traceV("auto-rule-shot $pkg n=${shots + 1} " + AutoRuleCapture.statLine(prev, lum, dims.first, dims.second))
                             if (prev != null && prev.size == lum.size) {
                                 val pt = AutoRuleCapture.locate(prev, lum, dims.first, dims.second)
                                 if (pt != null) {

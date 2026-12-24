@@ -99,4 +99,40 @@ object AutoRuleCapture {
         if (n == 0) return 0
         return abs(sa - sb) / n
     }
+
+    /**
+     * 0.18.40 诊断：一帧的平均亮度 + 两帧全屏差统计（变化块数 / 最大块差 / 变化区包围盒占屏比）。
+     * 用来分辨「帧全白（没画面）」还是「有变化但被区域/包围盒闸拒了」。
+     */
+    fun statLine(prev: IntArray?, cur: IntArray, w: Int, h: Int): String {
+        if (cur.isEmpty() || w <= 0 || h <= 0) return "empty"
+        var sum = 0L
+        for (v in cur) sum += v
+        val mean = sum / cur.size
+        if (prev == null || prev.size != cur.size) return "mean=$mean"
+        var cnt = 0
+        var maxd = 0
+        var minX = Int.MAX_VALUE; var minY = Int.MAX_VALUE; var maxX = -1; var maxY = -1
+        var by = 0
+        while (by + BLOCK <= h) {
+            var bx = 0
+            while (bx + BLOCK <= w) {
+                val d = blockDiff(prev, cur, w, bx, by)
+                if (d > maxd) maxd = d
+                if (d >= DIFF_MIN) {
+                    cnt++
+                    if (bx < minX) minX = bx; if (by < minY) minY = by
+                    if (bx + BLOCK > maxX) maxX = bx + BLOCK; if (by + BLOCK > maxY) maxY = by + BLOCK
+                }
+                bx += BLOCK
+            }
+            by += BLOCK
+        }
+        if (cnt == 0) return "mean=$mean blk=0 maxd=$maxd"
+        val bw = (maxX - minX) * 100 / w
+        val bh = (maxY - minY) * 100 / h
+        val bx0 = minX * 100 / w; val by0 = minY * 100 / h
+        return "mean=$mean blk=$cnt maxd=$maxd bbox=${bw}%x${bh}% at ${bx0}%,${by0}%"
+    }
+
 }
