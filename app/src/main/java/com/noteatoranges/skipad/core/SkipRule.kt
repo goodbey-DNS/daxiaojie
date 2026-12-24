@@ -263,10 +263,15 @@ object BuiltinRules {
         // 只可能是开屏页的关闭/跳过按钮，不会是首页业务控件（首页不会有 splash_*_close）。
         // viewId 规则不走主界面闸（名字本身就是强证据），与文本规则互补：
         // 按钮是纯图、无文字无 desc 时，文本规则够不着，只能靠这一条。
+        //
+        // 0.18.38：关闭语义加 hide。迅雷实测（2026-12-24 pass2）开屏会员推广页的关闭控件叫
+        // com.xunlei.downloadprovider:id/splash_member_ad_hide_view（无文字、无 desc），
+        // 旧词表（close/dismiss/skip/cancel/关闭/跳过）一条都不沾，30 次扫描零命中。
+        // 加 hide 后仍然要求 id 同时含 splash——首页没有 splash_*_hide 这种名字。
         SkipRule(
             id = "splash-close-viewid",
             viewIds = listOf("splash"),
-            viewIdNeeds = listOf("close", "dismiss", "skip", "cancel", "关闭", "跳过"),
+            viewIdNeeds = listOf("close", "dismiss", "skip", "cancel", "hide", "关闭", "跳过"),
             cooldownMs = BUILTIN_COOLDOWN_MS,
             maxCount = BUILTIN_MAX_COUNT,
         ),

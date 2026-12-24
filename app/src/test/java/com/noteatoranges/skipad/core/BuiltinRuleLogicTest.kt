@@ -179,6 +179,18 @@ class BuiltinRuleLogicTest {
     }
 
     @Test
+    fun `开屏会员推广页的 hide_view 关闭钮（迅雷实测）也命中`() {
+        // 0.18.38：迅雷 2026-12-24 实测 viewId = splash_member_ad_hide_view，无文字无 desc，
+        // 旧关闭语义词表（close/dismiss/skip/cancel）一条都不沾 → 30 次扫描零命中。
+        val r = rule("splash-close-viewid")
+        assertTrue(r.viewIdHit("com.xunlei.downloadprovider:id/splash_member_ad_hide_view"))
+        assertTrue(r.viewIdHit("com.x:id/splash_ad_hide"))
+        assertTrue(r.viewIdHit("com.x:id/splashHideView"))
+        // hide 只在 splash-close-viewid 生效，SDK 前缀规则（ad-sdk-viewid）不跟着放宽
+        assertFalse(rule("ad-sdk-viewid").viewIdHit("com.qq.e:id/gdt_btn_hide"))
+    }
+
+    @Test
     fun `内置规则 id 集合覆盖核验依赖的全部条目`() {
         // 核验靠这个集合判断「这条命中该用内置扫描器复核」。规则改名而这里没跟上，
         // 结果就是又退回「点完就记账」——统计重新开始说谎，且没有任何报错。

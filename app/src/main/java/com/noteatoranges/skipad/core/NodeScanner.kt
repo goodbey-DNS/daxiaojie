@@ -128,11 +128,9 @@ class NodeScanner(
                 // 0.17.33 起同时查 viewId：新手引导页的按钮文本常写「跳过」，而资源名是
                 // skip_intro / skip_guide 这类——只查文本等于只挡了一半，而引导页被点掉
                 // 用户看到的是功能全丢，比漏跳一个广告严重得多。
-                val negative = listOfNotNull(text, vid).any { src ->
-                    NEGATIVE_HINTS.any { src.contains(it, ignoreCase = true) }
-                }
+                val negative = listOfNotNull(text, vid).any { negativeHintHit(it) }
                 if (negative) {
-                    reject = "「${(text ?: vid)?.take(12)}」疑似教程/引导"
+                    reject = "「${(text ?: vid)?.take(12)}」疑似教程/引导/登录类"
                 } else if (tooLong) {
                     // tooLong 的初始化里已经含 `text != null`，K2 会把这条信息带进分支，
                     // 所以这里不必再判一次（再判编译器会报「Condition is always true」）
@@ -475,13 +473,28 @@ class NodeScanner(
          */
         val SEPARATOR_RE =
             Regex("[\\s\\u200B-\\u200D\\uFEFF\\p{Z}·\\-_|/•\\[\\]()（）【】]+")
-
-        /** 负向关键词：出现即判定不是要点的按钮（宁可少点，不能误点引导页） */
-        val NEGATIVE_HINTS = listOf(
-            "教程", "引导", "新手", "跳过此步", "跳过本",
-            "tutorial", "guide", "walkthrough", "intro", "onboard",
-        )
     }
+}
+
+/**
+ * 负向关键词：出现即判定不是要点的按钮（宁可少点，不能误点引导页 / 登录浮层）。
+ *
+ * 0.18.38 从 NodeScanner 伴生对象挪到文件顶层并抽 [negativeHintHit]，为了能在 JVM 单测里
+ * 钉死词表。新增的是登录/注册族：2026-12-24 迅雷实测，首页登录浮层 LoginContainerActivity
+ * 的关闭按钮 contentDescription 叫「关闭登录」（144x144），被 `splash-close-text` 的前缀
+ * 「关闭」命中并点掉，还被记了一次 verified。登录浮层不是广告，这类关闭钮一律不碰。
+ */
+internal val NEGATIVE_HINTS = listOf(
+    "教程", "引导", "新手", "跳过此步", "跳过本",
+    "tutorial", "guide", "walkthrough", "intro", "onboard",
+    // 登录 / 注册族：关闭按钮的文案或 desc 常写「关闭登录」「关闭登录页」
+    "登录", "登陆", "login", "sign in", "signin", "sign up", "signup", "注册", "register",
+)
+
+/** 0.18.38：负向词命中判定（文本或 viewId 任一处出现即算）。空串不算。 */
+internal fun negativeHintHit(text: String?): Boolean {
+    if (text.isNullOrEmpty()) return false
+    return NEGATIVE_HINTS.any { text.contains(it, ignoreCase = true) }
 }
 
 /**

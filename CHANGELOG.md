@@ -2,6 +2,30 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.38 - 2026-12-24 · 迅雷开屏会员推广页跳过 + 登录浮层「关闭登录」误点拦截
+
+### 需求
+
+- 2026-12-24 补充测试新装 6 个 App（360清理大师、迅雷、抖音、淘宝、小米社区、拼多多），迅雷（`com.xunlei.downloadprovider`）两条：
+  - **开屏会员推广页漏跳**：蓝鸟启动页 + 右上「会员去广告 >」，控件树 5 个节点，viewId `com.xunlei.downloadprovider:id/splash_member_ad_hide_view`，文字只有「图片描述」「会员去广告 >」；pass2 `hot-close scans=30 hits=0`，全轮无 HIT。
+  - **登录浮层误点**：pass1 20:44:13.943 `match HIT「关闭登录」144x144 规则=splash-close-text` → `no-ad-evidence` → `wsc cls=…member.login.ui.LoginContainerActivity` → `retry-skip-not-splash act=LoginContainerActivity` → 20:44:14.795 `verified「关闭登录」`。点的是首页登录浮层的关闭钮，不是广告，却记了一次已跳过。
+
+### 改法
+
+- `BuiltinRules` 的 `splash-close-viewid`：`viewIdNeeds` 加 `hide`（仍要求资源名同时含 `splash`）→ `splash_member_ad_hide_view` 命中。`ad-sdk-viewid` 的 `viewIdNeeds` 不动（SDK 前缀下 `gdt_btn_hide` 之类仍不进点击面）。首页没有 `splash_*_hide` 这种名字，误点面不扩。
+- `NodeScanner` 的负向词 `NEGATIVE_HINTS` 从伴生对象挪到文件顶层、抽纯函数 `negativeHintHit(text)`：新增登录/注册族「登录 / 登陆 / login / sign in / signin / sign up / signup / 注册 / register」。文本或 viewId 任一处出现即整屏放弃。拒绝日志文案改「疑似教程/引导/登录类」。头条系开屏关闭钮「关闭提示按钮」、去哪儿「关闭 3」不在词表内，照旧命中。
+- 单测 329→332：新增 `NegativeHintTest` 2 条（登录浮层关闭钮被拦 / 真正的关闭词与跳过词不被误拦）；`BuiltinRuleLogicTest` +1（迅雷 `splash_member_ad_hide_view` 命中，`ad-sdk-viewid` 不跟着放宽）。
+- 版本 0.18.38 / versionCode 210；README 单测 329→332。
+
+### 验证
+
+- `:app:testDebugUnitTest` **332 条 0 失败**；`:app:lintRelease` 无 issue；`:app:assembleRelease` 成功（APK 3,238,412 B，`dist/daxiaojie-0.18.38-release.apk`，aapt2 核对 versionCode 210 / versionName 0.18.38）。
+- 真机 ac250e7d 覆盖安装 0.18.37 → 0.18.38，迅雷冷启动 3 轮（20:57–20:58）：
+  - round3：20:58:08.938 `hot-open` → 20:58:10.627 `match HIT「com.xunlei.downloadp」314x72 规则=splash-close-viewid(viewId)` → `ad-evidence「…splash_member_ad_hide_view」` → `hot-hit 1632ms` → `retry-check new=MainTabActivity lastHit=LaunchActivity age=457` → 20:58:11.538 `verified「…splash_member_ad_hide_view」(attempts=0)`；截图第 7 帧已是迅雷首页。
+  - round2：窗口内只有蓝鸟启动页（`splash-evidence scan=3`，未出现 hide_view 节点），未命中 —— 该轮本就没有会员推广页。
+  - round1：`switch-blocked reason=prev-unknown prev=null`（安装后首启 prev 未知，既有口径）。
+  - 3 轮均未再出现「关闭登录」命中（0.18.37 pass1 同场景记了一条 verified）。
+
 ## 0.18.37 - 2026-12-24 · 无文字开屏页取证（UC 实测）+ 预热期放行「从桌面冷启动」
 
 ### 需求
