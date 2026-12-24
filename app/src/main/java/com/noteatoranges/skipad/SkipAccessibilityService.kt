@@ -131,6 +131,8 @@ class SkipAccessibilityService : AccessibilityService() {
     /** 0.18.39：自动规则采集 / 点击的时刻（同 App 30 分钟采一次、2.5 秒点一次） */
     private val autoRuleTryAt = HashMap<String, Long>()
     private val autoRuleClickAt = HashMap<String, Long>()
+    /** 0.18.40：自动采集的截止时刻（不跟开屏窗口一起关，采集只截图不点击） */
+    private val autoRuleUntil = HashMap<String, Long>()
 
     /** 截图预算窗口起点与次数：每 App 每 [PIXEL_BUDGET_WINDOW_MS] 最多 [PIXEL_BUDGET_MAX] 张 */
     private val pixelBudgetStart = HashMap<String, Long>()
@@ -1403,16 +1405,17 @@ class SkipAccessibilityService : AccessibilityService() {
             // 只看主窗口会把「有广告没命中」当成「没广告」，漏跳回执与自动快照都不触发）。
             if (splash && isHot(now) && !hotAdEvidence && MissHint.shouldCheckEvidence(hotScanCount)) {
                     val bareLike = runCatching { anyWindowBareSplash(pkg, root, w, h) }.getOrDefault(false)
-                    val adLike = bareLike || runCatching {
-                        anyWindowHasAdEvidence(pkg, root) || anyWindowHasImageSplashEvidence(pkg, root, w, h)
-                    }.getOrDefault(false)
+                    val imgLike = runCatching { anyWindowHasImageSplashEvidence(pkg, root, w, h) }.getOrDefault(false)
+                    val adEv = runCatching { anyWindowHasAdEvidence(pkg, root) }.getOrDefault(false)
+                    val adLike = bareLike || imgLike || adEv
                 if (adLike) {
                     hotAdEvidence = true
-                    traceV("splash-evidence $pkg scan=$hotScanCount")
+                    traceV("splash-evidence $pkg scan=$hotScanCount bare=$bareLike img=$imgLike ad=$adEv")
                     // 0.18.30：有广告迹象、还没命中 → 窗口内自动抓一张快照给建规则用（每 App 24h 最多 1 次）
                     maybeMissAutoCapture(pkg)
-                    // 0.18.39：无文字开屏页 → 两帧差自动采集成点击点（下次开屏直接用）
-                    if (bareLike) maybeAutoRuleCapture(pkg)
+                    // 0.18.40：任一证据成立就进入自动采集待命（0.18.39 只挂 bareLike；UC 白页阶段的
+                    // splash-evidence 常来自整屏媒体证据，那时根本不进采集）
+                    maybeArmAutoRule(pkg)
                 }
             }
             // 0.18.39：已采集到自动点 → 无文字开屏页上直接点它（1.2 秒后核验，失败自动停用）
@@ -1580,24 +1583,35 @@ class SkipAccessibilityService : AccessibilityService() {
         }, AUTO_CAPTURE_DELAY_MS)
     }
 
-    /**
-     * 0.18.39：无文字开屏页的自动采集——隔 0.8 秒连截两帧，两帧差找右上角倒计时数字块，
-     * 把它的中心存成该 App 的点击点（[EnginePrefs.autoClickPoint]）。同一 App 30 分钟内只试一次。
-     */
-    private fun maybeAutoRuleCapture(pkg: String) {
+    /** 0.18.40：证据成立后进入「自动采集」待命（同 App 30 分钟只试一次，且还没有存下的点） */
+    private fun maybeArmAutoRule(pkg: String) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         if (EnginePrefs.autoClickPoint(this, pkg) != null) return
         val now = SystemClock.elapsedRealtime()
         val last = autoRuleTryAt[pkg] ?: 0L
-        if (now - last < AUTO_RULE_TRY_GAP_MS) return
+        // 0.18.40：last=0 是「本进程还没试过」——不能拿 elapsedRealtime 去减（开机 30 分钟内必被拦）
+        if (last > 0L && now - last < AUTO_RULE_TRY_GAP_MS) return
         autoRuleTryAt[pkg] = now
+        // 0.18.40：采集截止时间——证据常在热窗口末段才成立（UC +3.6s），窗口只剩 0.4s，连两帧都来不及
+        autoRuleUntil[pkg] = now + AUTO_RULE_CAPTURE_WINDOW_MS
         traceV("auto-rule-try $pkg")
-        autoRuleShot(pkg, 0, null)
+        autoRuleShot(pkg, null, 0)
     }
 
-    /** 自动采集的一帧：stage 0 存下亮度图再排第二帧；stage 1 两帧做差出点 */
-    private fun autoRuleShot(pkg: String, stage: Int, prev: IntArray?) {
+    /**
+     * 0.18.40：连拍找变化——每 ~400ms 拍一帧，和上一帧比。
+     *
+     * 0.18.39 只拍两帧就收（证据刚成立时页面还是白屏，两帧差为 0，永远采不到）；UC 实测广告
+     * 在热窗口末段才渲染出来（hot-open 后约 3.7 秒）。现在只要 [isSplashNow] 窗口还开着就继续拍：
+     * 哪次帧间在右上角出现小变化块（倒计时数字）立刻存点；窗口关了还没等到就记 auto-rule-nopoint。
+     * 帧间整屏换页（白页 → 广告）会因包围盒过大被 [AutoRuleCapture.locate] 拒掉，只认小按钮。
+     */
+    private fun autoRuleShot(pkg: String, prev: IntArray?, shots: Int) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        if (shots >= AUTO_RULE_MAX_SHOTS) {
+            traceV("auto-rule-nopoint $pkg shots=$shots")
+            return
+        }
         try {
             takeScreenshot(
                 android.view.Display.DEFAULT_DISPLAY,
@@ -1610,31 +1624,20 @@ class SkipAccessibilityService : AccessibilityService() {
                     override fun onShot(bitmap: Bitmap?) {
                         if (bitmap == null) return
                         try {
-                            val step = AUTO_RULE_DOWNSCALE
-                            val w2 = bitmap.width / step
-                            val h2 = bitmap.height / step
-                            if (w2 <= 0 || h2 <= 0) return
-                            val px = IntArray(w2 * h2)
-                            val sw = bitmap.width
-                            val full = IntArray(sw * bitmap.height)
-                            bitmap.getPixels(full, 0, sw, 0, 0, sw, bitmap.height)
-                            for (y in 0 until h2) {
-                                val row = (y * step) * sw
-                                for (x in 0 until w2) {
-                                    px[y * w2 + x] = full[row + x * step]
-                                }
-                            }
-                            val lum = AutoRuleCapture.lumOf(px)
-                            if (stage == 0) {
-                                mainHandler.postDelayed({ autoRuleShot(pkg, 1, lum) }, AUTO_RULE_SHOT_GAP_MS)
-                            } else if (prev != null && prev.size == lum.size) {
-                                val pt = AutoRuleCapture.locate(prev, lum, w2, h2)
+                            val lum = autoRuleLum(bitmap) ?: return
+                            val dims = autoRuleDims(bitmap)
+                            if (prev != null && prev.size == lum.size) {
+                                val pt = AutoRuleCapture.locate(prev, lum, dims.first, dims.second)
                                 if (pt != null) {
                                     EnginePrefs.setAutoClickPoint(this@SkipAccessibilityService, pkg, pt.cx, pt.cy)
-                                    traceD("auto-rule-captured $pkg cx=${pt.cx} cy=${pt.cy}")
-                                } else {
-                                    traceV("auto-rule-nopoint $pkg")
+                                    traceD("auto-rule-captured $pkg cx=${pt.cx} cy=${pt.cy} shots=${shots + 1}")
+                                    return
                                 }
+                            }
+                            if (SystemClock.elapsedRealtime() < (autoRuleUntil[pkg] ?: 0L)) {
+                                mainHandler.postDelayed({ autoRuleShot(pkg, lum, shots + 1) }, AUTO_RULE_SHOT_GAP_MS)
+                            } else {
+                                traceV("auto-rule-nopoint $pkg shots=${shots + 1}")
                             }
                         } catch (t: Throwable) {
                             traceW("auto-rule-shot-fail $pkg", t)
@@ -1647,6 +1650,27 @@ class SkipAccessibilityService : AccessibilityService() {
         } catch (t: Throwable) {
             traceW("auto-rule-shot-fail $pkg request-threw", t)
         }
+    }
+
+    /** 下采样后的亮度图尺寸（与 [autoRuleLum] 同一步长） */
+    private fun autoRuleDims(bitmap: Bitmap): Pair<Int, Int> =
+        (bitmap.width / AUTO_RULE_DOWNSCALE) to (bitmap.height / AUTO_RULE_DOWNSCALE)
+
+    /** 整屏 getPixels → 按步长抽样 → 亮度数组 */
+    private fun autoRuleLum(bitmap: Bitmap): IntArray? {
+        val step = AUTO_RULE_DOWNSCALE
+        val w2 = bitmap.width / step
+        val h2 = bitmap.height / step
+        if (w2 <= 0 || h2 <= 0) return null
+        val sw = bitmap.width
+        val full = IntArray(sw * bitmap.height)
+        bitmap.getPixels(full, 0, sw, 0, 0, sw, bitmap.height)
+        val px = IntArray(w2 * h2)
+        for (y in 0 until h2) {
+            val row = (y * step) * sw
+            for (x in 0 until w2) px[y * w2 + x] = full[row + x * step]
+        }
+        return AutoRuleCapture.lumOf(px)
     }
 
     /** 0.18.39：有自动点且当前是无文字开屏页 → 点它；1.2 秒后 [verifyAutoRule] 核验 */
@@ -3157,11 +3181,17 @@ class SkipAccessibilityService : AccessibilityService() {
     const val AUTO_CAPTURE_POLL_MAX = 4
 
     /** 0.18.39：自动规则采集——两帧间隔 / 下采样步长 / 同 App 重试间隔（30 分钟） / 点后核验延迟 / 点击冷却 */
-    const val AUTO_RULE_SHOT_GAP_MS = 800L
+    const val AUTO_RULE_SHOT_GAP_MS = 400L
     const val AUTO_RULE_DOWNSCALE = 4
     const val AUTO_RULE_TRY_GAP_MS = 30 * 60 * 1000L
     const val AUTO_RULE_VERIFY_DELAY_MS = 1200L
     const val AUTO_RULE_CLICK_GAP_MS = 2500L
+
+    /** 0.18.40：一次采集最多连拍几帧（400ms × 14 ≈ 5.6s，覆盖开屏窗口） */
+    const val AUTO_RULE_MAX_SHOTS = 8
+
+    /** 0.18.40：自动采集从「证据成立」起的截止时长（takeScreenshot 一帧约 450ms，3 秒够 3~4 帧） */
+    const val AUTO_RULE_CAPTURE_WINDOW_MS = 4000L
 
         /**
          * 「刚更新过」的判定窗口。

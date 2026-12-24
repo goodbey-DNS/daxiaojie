@@ -2,6 +2,28 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.40 - 2026-12-25 · 自动采集修正：证据来源放开 + 首试闸 + 窗口外续拍
+
+### 查到的原因（2026-12-25 07:07–07:08 实测）
+
+- UC 冷启 4 秒白屏后才渲染广告（`adtemplatewebview` / `ptgadvertlayout` 节点在 hot-open 后 ~3.7s，hot-close 在同一秒），`auto-rule` 0.18.39 在 evidence 一刻（+1.2s）拍两帧皆白 → nopoint。
+- `splash-evidence` 来源实测是 `ad=true`（广告前缀 viewId），`bare=false`：0.18.39 只挂 `bareLike` 的采集根本不进。
+- `autoRuleTryAt` 首试判定用 `now - 0 < 30min`（elapsedRealtime 减 0）→ 开机 30 分钟内永远被拦（07:07/07:08 两次没有 auto-rule-try 的原因）。
+
+### 改法
+
+- 证据日志：`splash-evidence $pkg scan=$hotScanCount bare=$bareLike img=$imgLike ad=$adEv` 三个来源分别算。
+- 采集入口：`maybeArmAutoRule(pkg)`（原 maybeAutoRuleCapture）在任一证据成立时进入，不再要求 bareLike。
+- 首试闸修正：`if (last > 0L && now - last < AUTO_RULE_TRY_GAP_MS) return`。
+- 采集时长：`autoRuleUntil[pkg] = now + AUTO_RULE_CAPTURE_WINDOW_MS (4000ms)`，采集循环以它为准（不再用 `isSplashNow`，只截图不点击）；`AUTO_RULE_SHOT_GAP_MS 800→400`、`AUTO_RULE_MAX_SHOTS=8`；逐帧与上一帧比（0.18.39 只比两帧）。
+- 版本 0.18.40 / versionCode 212；单测仍 335（判据未动）；README 不变。
+
+### 验证
+
+- `:app:testDebugUnitTest` 335 0 失败；lint 无 issue；assembleRelease 成功（APK 3,243,104 B，`dist/daxiaojie-0.18.40-release.apk`，versionCode 212 / 0.18.40）。装 ac250e7d 成功。
+- 真机 UC 5 轮（07:16–07:17）：round3 `hot-open 11.267` → `splash-evidence 13.486 bare=false img=false ad=true` → `auto-rule-try` → `hot-close 15.435` → `auto-rule-nopoint 17.588 shots=7`（4 秒拍了 7 帧仍没找到右上角变化块）；其余轮无证据或无广告。
+- **仍未采到点**：`auto-rule-captured` 未出现。下一步需查这 7 帧：是全白（截图 API 与 screencap 差异）还是帧间变化块被包围盒/区域闸拒。
+
 ## 0.18.39 - 2026-12-24 · 无文字开屏页「下次自动采集点」+ 抓快照等开屏迹象
 
 ### 需求
