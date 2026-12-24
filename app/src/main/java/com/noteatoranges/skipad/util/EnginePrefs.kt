@@ -236,4 +236,29 @@ object EnginePrefs {
             putFloat(KEY_PIXEL_THRESHOLD, t.threshold)
         }
     }
+
+    // ———————— 0.18.39：漏跳无文字开屏页的「自动采集点」（每 App 一个归一化坐标） ————————
+
+    private const val KEY_AUTO_PT = "auto_pt_"
+
+    /** 该 App 有没有自动采集到的点击点；没有返回 null */
+    fun autoClickPoint(context: Context, pkg: String): Pair<Float, Float>? {
+        val v = context.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(KEY_AUTO_PT + pkg, null) ?: return null
+        val i = v.indexOf(',')
+        if (i <= 0) return null
+        val cx = v.substring(0, i).toFloatOrNull() ?: return null
+        val cy = v.substring(i + 1).toFloatOrNull() ?: return null
+        if (cx !in 0f..1f || cy !in 0f..1f) return null
+        return cx to cy
+    }
+
+    fun setAutoClickPoint(context: Context, pkg: String, cx: Float, cy: Float) {
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit {
+            putString(KEY_AUTO_PT + pkg, "$cx,$cy")
+        }
+    }
+
+    fun clearAutoClickPoint(context: Context, pkg: String) {
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit { remove(KEY_AUTO_PT + pkg) }
+    }
 }

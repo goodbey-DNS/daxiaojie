@@ -2,6 +2,28 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.39 - 2026-12-24 · 无文字开屏页「下次自动采集点」+ 抓快照等开屏迹象
+
+### 需求
+
+- 2026-12-24 21:35 真机实测：UC 浏览器登记「下次开屏自动抓快照」后冷启动，`auto-capture com.UCMobile` 成功落盘（快照 21:35 · 0 节点），但截图整张白屏（抓在 hot-open 后 650ms 的白屏过渡帧）→ 没法在快照上长按建像素规则。
+- 用户要求：没有跳过的（无文字开屏页）下次自动采集规则，不再靠人工。
+
+### 改法
+
+- `core/AutoRuleCapture`（新增，纯 JVM）：两帧亮度差，8px 块、块均差 ≥40 算变化；只看右上区域（右 55% × 上 25%）；变化块包围盒 ≤ 30% 屏宽 × 10% 屏高（整屏换图不算）；返回归一化中心点。`lumOf` 与 `PixelMatcher.luminanceOf` 同口径。
+- 服务：`splash-evidence` 且 bare 成立 → `maybeAutoRuleCapture(pkg)`（同 App 30 分钟一次）→ 连截两帧（间隔 800ms、4px 下采样；`getPixels` 取整屏后按步长抽样）→ `AutoRuleCapture.locate` → 命中 `auto-rule-captured $pkg cx=… cy=…`，点存 `EnginePrefs.autoClickPoint`（`auto_pt_<pkg>`）。
+- 使用：开屏窗口内 bare 页 + 已有点 → `auto-rule-click $pkg x,y`（2.5s 冷却）→ 1.2s 后 `verifyAutoRule`：已离开该 App → `auto-rule-verified`；仍在 bare 页 → `auto-rule-failed`，清掉该点（不重试）。
+- 抓帧时机：`enterHotWindow` 里登记的「下次开屏自动抓一张」从固定 650ms 改为 `armPendingCapture` 轮询 `hotAdEvidence`（650ms × 最多 5 次 ≈ 3.2s）再拍，避免抓白屏帧。
+- 单测 332→335：`AutoRuleCaptureTest` 3 条（右上角小块给出中心 / 无变化或左下角不认 / 变化块过大不算）。
+- 版本 0.18.39 / versionCode 211；README 单测 332→335。
+
+### 验证
+
+- `:app:testDebugUnitTest` 335 条 0 失败；`:app:lintRelease` 无 issue（中途 `UseKtx` 拦截 `bitmap.getPixel` 一次，已改 `getPixels` 整屏数组抽样）；`:app:assembleRelease` 成功（APK 3,242,420 B，`dist/daxiaojie-0.18.39-release.apk`，versionCode 211 / 0.18.39）。安装 ac250e7d 成功（`versionName=0.18.39`）。
+- 真机 UC 冷启动 3 轮（安装后等 25s 预热）：round1 `splash-evidence com.UCMobile scan=3` → `auto-rule-try com.UCMobile` → `auto-rule-nopoint com.UCMobile` → `hot-close scans=18 hits=0`；round2/3 只有 `splash-evidence` + `hot-close`（30 分钟间隔内不再 try）。
+- **未验证成功**：自动采集成点没采到（两帧差无变化——那几帧截图仍白屏/未变）；`auto-rule-captured` / `auto-rule-click` / `auto-rule-verified` 在真机上还没出现过，待续。
+
 ## 0.18.38 - 2026-12-24 · 迅雷开屏会员推广页跳过 + 登录浮层「关闭登录」误点拦截
 
 ### 需求
