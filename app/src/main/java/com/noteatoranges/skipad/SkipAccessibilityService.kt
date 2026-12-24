@@ -945,6 +945,8 @@ class SkipAccessibilityService : AccessibilityService() {
                 // 服务重连 3 秒后词表在这张正常页面上命中了一次「跳过」并点了下去。
                 // 预热期内只更新 lastShownPkg、不开任何窗口，20 秒后判据才可信。
                 val warmingUp = SystemClock.elapsedRealtime() - connectedAt < SERVICE_WARMUP_MS
+                // 0.18.37：上一个窗口是桌面 = 从桌面冷启动这个 App，预热期内也放行
+                val prevIsHome = prevShown != null && prevShown in homePkgs
                 // 「切到这个 App」：前一个出现在屏幕上的是**已知的**别的包（含桌面）才算。
                 // 0.18.22：重启后服务在桌面/锁屏时绑定，prev 一直是 null → 开机窗口内这次绑定把 prev==null
                 // 当作「刚从桌面切来」；平时重绑不放开（见 [SwitchFreshness]）。
@@ -954,6 +956,7 @@ class SkipAccessibilityService : AccessibilityService() {
                     boundNearBoot = boundNearBoot,
                     warmingUp = warmingUp,
                     warmupExempt = warmupExempt(ep),
+                    prevIsHome = prevIsHome,
                 )
                 lastShownPkg = ep
                 traceV("wsc $ep prev=$prevShown fresh=$freshSwitch cls=${event.className}")
@@ -970,7 +973,7 @@ class SkipAccessibilityService : AccessibilityService() {
                     onAppSwitched(ep)
                     // 桌面/系统界面不进热窗口：它们没有开屏广告，但右上角全是图标，
                     // 进了热窗口就会被主动扫描当"跳过按钮"点掉——实测点中了桌面上的大小姐图标
-                    if (ep !in blacklist) enterHotWindow(ep)
+                    if (ep !in blacklist) enterHotWindow(ep, fromHome = prevIsHome)
                 } else if (prevShown != ep) {
                     // 0.18.35：切 App 被拦住也留一条结论行（以前只有 traceV 的 wsc 行，
                     // 诊断页看不到「为什么这次没开窗」）。同一 App 同原因 2 秒一条。
@@ -1055,11 +1058,13 @@ class SkipAccessibilityService : AccessibilityService() {
                     // 同一 App 一分钟内只补一次：内容变化事件比窗口事件密集得多，
                     // 不卡额度就会把「App 内换页」当成「刚切进来」，开屏窗反复重开
                     val last = splashFallbackAt[ep] ?: 0L
-                    val gatesPass = (!warmingUp || warmupExempt(ep)) && now - last > SPLASH_FALLBACK_GAP_MS
+                    // 0.18.37：兜底路径同样放行「从桌面冷启动」
+                    val prevIsHome = lastShownPkg != null && lastShownPkg in homePkgs
+                    val gatesPass = (!warmingUp || warmupExempt(ep) || prevIsHome) && now - last > SPLASH_FALLBACK_GAP_MS
                     if (!gatesPass) {
                         // 0.18.35：预热 / 60s 限流挡住兜底开窗也留结论行；内容事件很密，
                         // 同一 App 同原因 15 秒最多一条（不消耗额度、不改变行为）
-                        val why = if (warmingUp && !warmupExempt(ep)) "warmup" else "fallback-gap"
+                        val why = if (warmingUp && !warmupExempt(ep) && !prevIsHome) "warmup" else "fallback-gap"
                         blockedTrace(
                             "switch-blocked|wcc|$ep|$why",
                             now,
@@ -1087,7 +1092,7 @@ class SkipAccessibilityService : AccessibilityService() {
                         // 换成 onAppSwitched 而不是只加一行，是为了让两个入口永远同步：
                         // 以后往「新一轮」里加状态，改这一处就够了
                         onAppSwitched(ep)
-                        enterHotWindow(ep)
+                        enterHotWindow(ep, fromHome = prevIsHome)
                     }
                 }
             }
@@ -1392,9 +1397,10 @@ class SkipAccessibilityService : AccessibilityService() {
             // 0.18.33：同包其它窗口也一起看（百度 mobads 把跳过钮放独立窗口、主窗口只有 1 个节点，
             // 只看主窗口会把「有广告没命中」当成「没广告」，漏跳回执与自动快照都不触发）。
             if (splash && isHot(now) && !hotAdEvidence && MissHint.shouldCheckEvidence(hotScanCount)) {
-                val adLike = runCatching {
-                    anyWindowHasAdEvidence(pkg, root) || anyWindowHasImageSplashEvidence(pkg, root, w, h)
-                }.getOrDefault(false)
+                    val adLike = runCatching {
+                        anyWindowHasAdEvidence(pkg, root) || anyWindowHasImageSplashEvidence(pkg, root, w, h) ||
+                            anyWindowBareSplash(pkg, root, w, h)
+                    }.getOrDefault(false)
                 if (adLike) {
                     hotAdEvidence = true
                     traceV("splash-evidence $pkg scan=$hotScanCount")
@@ -1576,11 +1582,11 @@ class SkipAccessibilityService : AccessibilityService() {
      * 只在「真的切到某个 App」时调用。重复切同一个 App 会重开窗口，
      * 但主动扫描任务每次都先停旧的，不会叠出两条链。
      */
-    private fun enterHotWindow(pkg: String) {
+    private fun enterHotWindow(pkg: String, fromHome: Boolean = false) {
         val now = SystemClock.elapsedRealtime()
         // 服务刚连上时屏幕上停的可能是一张正常页面，不是开屏页：这段预热期一律不开热窗口。
-        // 系统广告容器是唯一例外（见 [warmupExempt]），否则重连后 20 秒内的容器开屏必然漏跳
-        if (now - connectedAt < SERVICE_WARMUP_MS && !warmupExempt(pkg)) {
+        // 系统广告容器（见 [warmupExempt]）与「从桌面冷启动」（fromHome，0.18.37）是例外
+        if (now - connectedAt < SERVICE_WARMUP_MS && !warmupExempt(pkg) && !fromHome) {
             traceV("hot-skip $pkg warmup=${now - connectedAt}ms")
             // 没开成窗就不该留下「续窗落点」，否则下一轮正常退出时会拿这个陈旧值去学习
             retryAct.remove(pkg)
@@ -2681,6 +2687,72 @@ class SkipAccessibilityService : AccessibilityService() {
             }
         }
         return false
+    }
+
+    /**
+     * 0.18.37：无文字开屏页的取证（只读，不参与点击）。
+     *
+     * UC 浏览器实测（2026-12-24）：开屏广告页只有 2 个节点、没有任何文字，「跳过 4」是自绘的。
+     * 文本/viewId/整屏媒体三条证据都不成立 → 漏跳回执与自动快照都不触发。这里给「节点极少 +
+     * 无文字 + 根节点铺满屏幕」的页补一条证据，让这类广告也能进「漏跳 → 自动快照 → 建像素规则」闭环。
+     * 代价同整屏图证据：空白的过渡页也可能算证据，每 App 24h 最多一次自动快照（限频沿用 MissCapture）。
+     */
+    private fun anyWindowBareSplash(
+        pkg: String,
+        root: AccessibilityNodeInfo,
+        w: Int,
+        h: Int,
+    ): Boolean {
+        if (runCatching { treeIsBareFullscreen(root, w, h) }.getOrDefault(false)) return true
+        var extra = 0
+        val wins = runCatching { windows?.toList() ?: emptyList() }.getOrDefault(emptyList())
+        for (win in wins) {
+            if (extra >= MAX_EXTRA_WINDOWS) break
+            val r = runCatching { win.root }.getOrNull() ?: continue
+            if (sameRoot(r, root)) continue
+            if (runCatching { r.packageName?.toString() }.getOrNull() != pkg) continue
+            extra++
+            if (runCatching { treeIsBareFullscreen(r, w, h) }.getOrDefault(false)) return true
+        }
+        return false
+    }
+
+    /** 节点极少、没有任何文字、根节点铺满屏幕（判据在 NodeGates.bareFullscreenSplash） */
+    private fun treeIsBareFullscreen(root: AccessibilityNodeInfo?, w: Int, h: Int): Boolean {
+        root ?: return false
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var count = 0
+        var hasText = false
+        var rootW = 0
+        var rootH = 0
+        while (queue.isNotEmpty() && count <= NodeGates.BARE_MAX_NODES) {
+            val n = queue.removeFirst()
+            if (count == 0) {
+                val r = Rect()
+                if (runCatching { n.getBoundsInScreen(r) }.isSuccess) {
+                    rootW = r.width()
+                    rootH = r.height()
+                }
+            }
+            count++
+            val t = runCatching { n.text?.toString() }.getOrNull()?.trim()
+            val d = runCatching { n.contentDescription?.toString() }.getOrNull()?.trim()
+            if (!t.isNullOrEmpty() || !d.isNullOrEmpty()) hasText = true
+            val c = runCatching { n.childCount }.getOrDefault(0)
+            for (i in 0 until minOf(c, 64)) {
+                runCatching { n.getChild(i) }.getOrNull()?.let { queue.add(it) }
+            }
+        }
+        return NodeGates.bareFullscreenSplash(
+            nodeCount = count,
+            hasText = hasText,
+            rootW = rootW,
+            rootH = rootH,
+            screenW = w,
+            screenH = h,
+            looksLikeMainPage = inAppPage(root),
+        )
     }
 
     private fun hasAdPrefix(vid: String): Boolean {

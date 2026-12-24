@@ -54,17 +54,39 @@ class SwitchFreshnessTest {
     }
 
     @Test
-    fun `预热窗内不认 只有豁免包例外`() {
+    fun `预热窗内不认 从桌面切来和豁免包例外`() {
         assertFalse(
             SwitchFreshness.isFreshSwitch(
                 prevShown = null, ep = "com.taobao.taobao",
                 boundNearBoot = true, warmingUp = true, warmupExempt = false,
             )
         )
+        // 0.18.37：预热期内从别的 App / 未知页面切来仍不认
         assertFalse(
             SwitchFreshness.isFreshSwitch(
+                prevShown = "com.sina.weibo", ep = "com.taobao.taobao",
+                boundNearBoot = false, warmingUp = true, warmupExempt = false, prevIsHome = false,
+            )
+        )
+        // 0.18.37：预热期内从桌面切进 App 放行（真实的冷启动）
+        assertTrue(
+            SwitchFreshness.isFreshSwitch(
                 prevShown = "com.miui.home", ep = "com.taobao.taobao",
-                boundNearBoot = false, warmingUp = true, warmupExempt = false,
+                boundNearBoot = false, warmingUp = true, warmupExempt = false, prevIsHome = true,
+            )
+        )
+        // 不是预热期时，桌面切来原本就放行
+        assertTrue(
+            SwitchFreshness.isFreshSwitch(
+                prevShown = "com.miui.home", ep = "com.taobao.taobao",
+                boundNearBoot = false, warmingUp = false, warmupExempt = false, prevIsHome = true,
+            )
+        )
+        // 同包不算，哪怕 prevIsHome 传了 true 也不影响「同包」这一条
+        assertFalse(
+            SwitchFreshness.isFreshSwitch(
+                prevShown = "com.taobao.taobao", ep = "com.taobao.taobao",
+                boundNearBoot = true, warmingUp = true, warmupExempt = false, prevIsHome = true,
             )
         )
         assertTrue(

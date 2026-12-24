@@ -226,4 +226,39 @@ object NodeGates {
 
     /** 整屏媒体节点最小占比：50% 屏面积（半屏以上才当开屏主图，小图标不算） */
     const val IMAGE_SPLASH_MIN_RATIO = 0.5
+
+    /**
+     * 0.18.37：无文字开屏页的证据（UC 浏览器实测，2026-12-24）。
+     *
+     * 实测：UC 开屏广告页「SHOPPING DAYS 爆品大热卖」（右上角「跳过 4」）在无障碍树里只有
+     * 2 个节点、没有任何文字。文本/倒计时证据没有、SDK 前缀 viewId 没有、也不是
+     * ImageView/SurfaceView 这类整屏媒体节点，于是「有广告迹象」的三条判据全部落空：
+     * 漏跳回执不记、自动快照也不抓，用户连建像素规则的机会都没有。
+     *
+     * 判据（只做漏跳回执 / 自动快照取证，不参与点击）：
+     * - 不是主界面；
+     * - 节点数 1..[BARE_MAX_NODES]，且所有节点都没有文字；
+     * - 根节点铺满 ≥ [BARE_MIN_SCREEN_RATIO] 屏面积。
+     */
+    fun bareFullscreenSplash(
+        nodeCount: Int,
+        hasText: Boolean,
+        rootW: Int,
+        rootH: Int,
+        screenW: Int,
+        screenH: Int,
+        looksLikeMainPage: Boolean,
+    ): Boolean {
+        if (looksLikeMainPage) return false
+        if (hasText) return false
+        if (nodeCount < 1 || nodeCount > BARE_MAX_NODES) return false
+        if (rootW <= 0 || rootH <= 0 || screenW <= 0 || screenH <= 0) return false
+        return rootW.toDouble() * rootH >= screenW.toDouble() * screenH * BARE_MIN_SCREEN_RATIO
+    }
+
+    /** 无文字开屏页允许的最大节点数（UC 实测 2；多一两个容器节点也留余量） */
+    const val BARE_MAX_NODES = 4
+
+    /** 无文字开屏页根节点最小铺屏占比：90% */
+    const val BARE_MIN_SCREEN_RATIO = 0.9
 }

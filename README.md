@@ -81,7 +81,7 @@ App 冷启动那几秒，把开屏广告上的「跳过 / 关闭 / X」按掉；
 ```bash
 # JDK 21 + Android SDK（compileSdk 37 / minSdk 26 / targetSdk 34）
 ./gradlew :app:testDebugUnitTest :app:lintRelease :app:assembleRelease
-# 单测 327 条（JVM，不依赖设备）；lint 无问题；产物 app/build/outputs/apk/release/
+# 单测 329 条（JVM，不依赖设备）；lint 无问题；产物 app/build/outputs/apk/release/
 ```
 
 - 纯 Kotlin，零第三方 SDK；核心判定都在 `app/src/main/java/com/noteatoranges/skipad/core/`（有 JVM 单测）。

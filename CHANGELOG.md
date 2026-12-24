@@ -2,6 +2,30 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.37 - 2026-12-24 · 无文字开屏页取证（UC 实测）+ 预热期放行「从桌面冷启动」
+
+### 需求
+
+- 2026-12-24 真机实测 22 个可桌面启动的第三方 App（每 App 2–3 轮冷启动）：7 个出现开屏广告，6 个命中并 `verified`（百度 / 去哪儿 / 美团外卖 / 今日头条极速版 / 今日头条 / 腾讯新闻）。
+- **UC 浏览器**（包 `com.UCMobile`）开屏广告「SHOPPING DAYS 爆品大热卖」右上角有「跳过 4」，但无障碍树只有 **2 个节点且没有任何文字**：3 次 scan 全部 `no-match nodes=2 texts=[]`，`splash-evidence` / `miss-auto-capture` 都没出现，4 秒后广告自动跳到第三方（红果免费短剧 / 小米应用商店）。文本 / viewId / ≥50% 整屏媒体三条旧证据都不成立。
+- 同批测试里另有 **4 次** 热窗口整轮没开：服务重连（`service-unbind` 后重绑）20 秒预热期内启动的 App 被判 `switch-blocked <pkg> reason=warmup`，零扫描——高德 2 次、作业帮 1 次、大众点评 1 次；日志里 `prev=com.miui.home`（从桌面冷启动）也照样被挡。
+
+### 改法
+
+- `NodeGates.bareFullscreenSplash(nodeCount, hasText, rootW, rootH, screenW, screenH, looksLikeMainPage)`（新增，纯函数）：非主界面 + 节点数 1..4（`BARE_MAX_NODES`）+ 所有节点无 text/desc + 根节点铺满 ≥90%（`BARE_MIN_SCREEN_RATIO`）屏面积 → 无文字开屏页证据。只用于漏跳回执与自动快照取证，**不参与点击**（宁可漏跳不误点）。
+- 服务端 `treeIsBareFullscreen` / `anyWindowBareSplash`（同包多窗口一并看）接入 scanAndAct 的 no-hit 取证点：`anyWindowHasAdEvidence || anyWindowHasImageSplashEvidence || anyWindowBareSplash` → 命中即 `splash-evidence` + `maybeMissAutoCapture` → 退出时 `splash-miss` 记回执。
+- `SwitchFreshness.isFreshSwitch` 新增 `prevIsHome: Boolean = false`：预热期 `warmOk = !warmingUp || warmupExempt || prevIsHome`。`handleEvent` 的 WSC 分支计算 `prevIsHome = prevShown in homePkgs` 后传入，`enterHotWindow(pkg, fromHome = false)` 预热闸加 `!fromHome`；WCC 兜底路径按同一口径放行（`prevIsHome = lastShownPkg in homePkgs`）。预热期防的是「重绑后停在某个正常页、prev 未知或别的 App」，从桌面切进 App 是真实冷启动。
+- 单测 327→329：`NodeGatesTest` +2（无文字证据的节点数 / 无文字 / 铺屏 90% 边界，以及有文字 / 像主界面 / 零尺寸不算）；`SwitchFreshnessTest` 改 1 条 + 增断言（预热期 prev=桌面放行、prev=别的 App 仍拒、同包仍拒）。
+- 版本 0.18.37 / versionCode 209；README 单测 327→329。
+
+### 验证
+
+- `:app:testDebugUnitTest` **329 条 0 失败**；`:app:lintRelease` 无 issue；`:app:assembleRelease` 成功（APK 3,238,480 B，`dist/daxiaojie-0.18.37-release.apk`，aapt2 核对 versionCode 209 / versionName 0.18.37）。
+- 真机 ac250e7d 覆盖安装 0.18.36 → 0.18.37：
+  - **预热放行**：重新启用无障碍后（服务重连、预热期内）按 Home 再冷启动去哪儿：`wsc com.miui.home ... switch-blocked com.miui.home reason=warmup` → `wcc-switch com.Qunar prev=com.miui.home` → `hot-open com.Qunar` → `hot-close scans=29 hits=0`（0.18.36 同样场景会是 `switch-blocked com.Qunar reason=warmup`，整轮零扫描）。
+  - **UC 无文字页取证**：20:31:06 `wcc-switch com.UCMobile prev=com.miui.home` → 多次 `scan ... no-match nodes=2 texts=[]` → `splash-evidence com.UCMobile scan=3` → `hot-close scans=10 hits=0` → `splash-miss com.UCMobile scans=10`（0.18.36 的 run5 同页没有 splash-evidence / splash-miss）。
+  - 自动快照 `miss-auto-capture` 本轮未再出现：UC 当天 19:52 已自动抓过一次（24h/App 限频，MissCapture 生效），不是证据没命中。
+
 ## 0.18.36 - 2026-12-23 · viewId 匹配只认资源名本体（真机探针 D2 回归修复）
 
 ### 需求

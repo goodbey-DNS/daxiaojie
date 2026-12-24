@@ -365,4 +365,29 @@ class NodeGatesTest {
         assertFalse(NodeGates.fullScreenMedia("android.widget.ImageView", 0, sh, sw, sh))
         assertFalse(NodeGates.fullScreenMedia("android.widget.ImageView", sw, sh, 0, sh))
     }
+
+    // —— 0.18.37：无文字开屏页证据（UC 实测 nodes=2 texts=[]） ——
+
+    @Test
+    fun `节点极少无文字铺满屏幕算无文字开屏证据`() {
+        // UC 实测形态：2 个节点、无文字、根节点铺满
+        assertTrue(NodeGates.bareFullscreenSplash(2, false, sw, sh, sw, sh, false))
+        // 边界：4 个节点算，5 个不算
+        assertTrue(NodeGates.bareFullscreenSplash(4, false, sw, sh, sw, sh, false))
+        assertFalse(NodeGates.bareFullscreenSplash(5, false, sw, sh, sw, sh, false))
+        // 铺屏 90% 算，89% 不算（+1 向上取整避免 2712*0.9 的小数截断）
+        assertTrue(NodeGates.bareFullscreenSplash(2, false, sw, (sh * 0.9 + 1).toInt(), sw, sh, false))
+        assertFalse(NodeGates.bareFullscreenSplash(2, false, sw, (sh * 0.89).toInt(), sw, sh, false))
+    }
+
+    @Test
+    fun `有文字 像主界面 或零尺寸不算无文字开屏证据`() {
+        // 任何节点有文字（哪怕只是「关闭」）就不走这条证据
+        assertFalse(NodeGates.bareFullscreenSplash(2, true, sw, sh, sw, sh, false))
+        // 像主界面一律不算
+        assertFalse(NodeGates.bareFullscreenSplash(2, false, sw, sh, sw, sh, true))
+        assertFalse(NodeGates.bareFullscreenSplash(0, false, sw, sh, sw, sh, false))
+        assertFalse(NodeGates.bareFullscreenSplash(2, false, 0, sh, sw, sh, false))
+        assertFalse(NodeGates.bareFullscreenSplash(2, false, sw, 0, sw, sh, false))
+    }
 }
