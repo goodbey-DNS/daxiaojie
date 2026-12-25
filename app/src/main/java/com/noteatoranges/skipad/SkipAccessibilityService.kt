@@ -1596,6 +1596,8 @@ class SkipAccessibilityService : AccessibilityService() {
 
     /** 0.18.40：证据成立后进入「自动采集」待命（同 App 30 分钟只试一次，且还没有存下的点） */
     private fun maybeArmAutoRule(pkg: String) {
+        // 0.18.50：无文字开屏页自动采集验不到正例（两次都是误采）→ 默认关闭，只保留漏跳回执 + 自动快照 + 用户建规则闭环
+        if (!AUTO_RULE_ENABLED) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         // 0.18.43：ROI 外的旧自动点（如作业帮误采的状态栏 (932,64) cy=2.4%）读到就清掉
         val oldPt = EnginePrefs.autoClickPoint(this, pkg)
@@ -3241,6 +3243,9 @@ class SkipAccessibilityService : AccessibilityService() {
 
     /** 0.18.40：一次采集最多连拍几帧（400ms × 14 ≈ 5.6s，覆盖开屏窗口） */
     const val AUTO_RULE_MAX_SHOTS = 10
+
+    /** 0.18.50：自动采集默认关闭（无正例、有两次误采）；改 true 才启用 */
+    const val AUTO_RULE_ENABLED = false
 
     /** 0.18.40：自动采集从「证据成立」起的截止时长（takeScreenshot 一帧约 450ms，3 秒够 3~4 帧） */
     const val AUTO_RULE_CAPTURE_WINDOW_MS = 4000L
