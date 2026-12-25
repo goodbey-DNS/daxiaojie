@@ -267,8 +267,9 @@ object EnginePrefs {
     fun clearLegacyAutoPointsOnce(context: Context) {
         val p = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
         if (p.getInt(KEY_AUTO_PT_VER, 0) >= 3) return
-        val e = p.edit()
-        for (k in p.all.keys) if (k.startsWith(KEY_AUTO_PT)) e.remove(k)
-        e.putInt(KEY_AUTO_PT_VER, 3).apply()
+        p.edit {
+            for (k in p.all.keys) if (k.startsWith(KEY_AUTO_PT)) remove(k)
+            putInt(KEY_AUTO_PT_VER, 3).apply()
+        }
     }
 }

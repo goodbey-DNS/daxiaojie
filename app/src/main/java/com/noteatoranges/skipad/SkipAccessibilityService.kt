@@ -131,6 +131,9 @@ class SkipAccessibilityService : AccessibilityService() {
     /** 0.18.39：自动规则采集 / 点击的时刻（同 App 30 分钟采一次、2.5 秒点一次） */
     private val autoRuleTryAt = HashMap<String, Long>()
     private val autoRuleClickAt = HashMap<String, Long>()
+
+    /** 0.18.51：页内自动命中时刻（同 App 60s 冷却） */
+    private val pageHitAt = HashMap<String, Long>()
     /** 0.18.40：自动采集的截止时刻（不跟开屏窗口一起关，采集只截图不点击） */
     private val autoRuleUntil = HashMap<String, Long>()
 
@@ -1308,6 +1311,27 @@ class SkipAccessibilityService : AccessibilityService() {
                     }
                 }
                 hit = kwHit
+            }
+        }
+
+        // 0.18.51：页内自动通道（只认证据：升级标题词 / 横幅容器语义；文字规则不进页内）
+        if (hit == null && !splash) {
+            val pageHit = findPageInAutoTarget(root, w, h)
+            if (pageHit != null) {
+                val (pNode, pRule) = pageHit
+                val gateKey = "page|$pkg|${pRule}"
+                val nowP = SystemClock.elapsedRealtime()
+                val lastP = pageHitAt[pkg] ?: 0L
+                if (lastP > 0L && nowP - lastP < PAGE_HIT_COOLDOWN_MS) {
+                    traceV("page-cd $pkg 规则=$pRule")
+                } else if (gate(gateKey, 1200L, 2, nowP)) {
+                    commitGate(gateKey, nowP)
+                    pageHitAt[pkg] = nowP
+                    val detail = runCatching { pNode.text?.toString() ?: pNode.contentDescription?.toString() ?: pNode.viewIdResourceName }.getOrNull() ?: pRule
+                    traceD("page-hit $pkg 「$detail」 规则=$pRule")
+                    dumpTree(root, pkg, "page-hit")
+                    clickNodeOnce(pNode)
+                }
             }
         }
 
@@ -3034,6 +3058,75 @@ class SkipAccessibilityService : AccessibilityService() {
 
     // ———————— ————————
 
+
+    /** 0.18.51：页内自动目标——升级弹窗（标题词 + 页面关闭钮）/ 横幅广告（容器语义 + 子树唯一关闭钮） */
+    private fun findPageInAutoTarget(root: AccessibilityNodeInfo, w: Int, h: Int): Pair<AccessibilityNodeInfo, String>? {
+        val q = ArrayDeque<AccessibilityNodeInfo>(); q.add(root); var visited = 0
+        var upgradeTitle: AccessibilityNodeInfo? = null
+        while (q.isNotEmpty() && visited++ < 400) {
+            val n = q.removeFirst()
+            val t = runCatching { n.text?.toString() }.getOrNull()?.trim()
+            if (t != null && (t.contains("有新版本") || t.contains("发现新版本"))) { upgradeTitle = n; break }
+            for (i in 0 until minOf(runCatching { n.childCount }.getOrDefault(0), 32)) runCatching { n.getChild(i) }.getOrNull()?.let { q.add(it) }
+        }
+        if (upgradeTitle != null) {
+            val close = findCloseNear(root, upgradeTitle)
+            if (close != null) return close to "page-upgrade-close"
+        }
+        val bq = ArrayDeque<AccessibilityNodeInfo>(); bq.add(root); var bv = 0
+        while (bq.isNotEmpty() && bv++ < 400) {
+            val n = bq.removeFirst()
+            val vid = runCatching { n.viewIdResourceName }.getOrNull()?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT) ?: ""
+            val tokens = vid.split('_')
+            val isAdContainer = tokens.any { it == "ad" || it.startsWith("ad") || it.contains("banner") }
+            if (isAdContainer) {
+                val closes = collectClosesIn(n)
+                if (closes.size == 1) {
+                    val c = closes[0]
+                    val r = Rect(); runCatching { c.getBoundsInScreen(r) }.isSuccess
+                    if (r.width() > 0 && r.height() > 0 && NodeGates.areaAllowed(r.width(), r.height(), w, h, 0.15f)) {
+                        return c to "page-banner-close"
+                    }
+                }
+            }
+            for (i in 0 until minOf(runCatching { n.childCount }.getOrDefault(0), 32)) runCatching { n.getChild(i) }.getOrNull()?.let { bq.add(it) }
+        }
+        return null
+    }
+
+    /** 0.18.51：容器子树里的关闭钮（viewId close/dismiss/skip 或 关闭/×/✕ 文案） */
+    private fun collectClosesIn(container: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
+        val out = ArrayList<AccessibilityNodeInfo>()
+        val q = ArrayDeque<AccessibilityNodeInfo>(); q.add(container); var v = 0
+        while (q.isNotEmpty() && v++ < 120) {
+            val n = q.removeFirst()
+            val vid = runCatching { n.viewIdResourceName }.getOrNull()?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT) ?: ""
+            val t = runCatching { n.text?.toString() }.getOrNull()?.trim() ?: ""
+            val d = runCatching { n.contentDescription?.toString() }.getOrNull()?.trim() ?: ""
+            if (vid.split('_').any { it == "close" || it == "dismiss" || it == "skip" } || t == "关闭" || t == "×" || t == "✕" || d == "关闭") {
+                out.add(n)
+            }
+            for (i in 0 until minOf(runCatching { n.childCount }.getOrDefault(0), 32)) runCatching { n.getChild(i) }.getOrNull()?.let { q.add(it) }
+        }
+        return out
+    }
+
+    /** 0.18.51：页面里找关闭钮（viewId close/dismiss 或 关闭 文案，可点祖先） */
+    private fun findCloseNear(root: AccessibilityNodeInfo, title: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val q = ArrayDeque<AccessibilityNodeInfo>(); q.add(root); var v = 0
+        while (q.isNotEmpty() && v++ < 300) {
+            val n = q.removeFirst()
+            val vid = runCatching { n.viewIdResourceName }.getOrNull()?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT) ?: ""
+            val d = runCatching { n.contentDescription?.toString() }.getOrNull()?.trim() ?: ""
+            val t = runCatching { n.text?.toString() }.getOrNull()?.trim() ?: ""
+            if (vid.split('_').any { it == "close" || it == "dismiss" } || d == "关闭" || t == "关闭") {
+                if (runCatching { n.isClickable }.getOrDefault(false)) return n
+            }
+            for (i in 0 until minOf(runCatching { n.childCount }.getOrDefault(0), 32)) runCatching { n.getChild(i) }.getOrNull()?.let { q.add(it) }
+        }
+        return null
+    }
+
     private fun dumpTree(root: AccessibilityNodeInfo?, pkg: String, tag: String) {
         root ?: return
         try {
@@ -3246,6 +3339,9 @@ class SkipAccessibilityService : AccessibilityService() {
 
     /** 0.18.50：自动采集默认关闭（无正例、有两次误采）；改 true 才启用 */
     const val AUTO_RULE_ENABLED = false
+
+    /** 0.18.51：页内自动命中的冷却（同 App 60s 一次） */
+    const val PAGE_HIT_COOLDOWN_MS = 60_000L
 
     /** 0.18.40：自动采集从「证据成立」起的截止时长（takeScreenshot 一帧约 450ms，3 秒够 3~4 帧） */
     const val AUTO_RULE_CAPTURE_WINDOW_MS = 4000L
