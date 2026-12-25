@@ -1425,7 +1425,8 @@ class SkipAccessibilityService : AccessibilityService() {
                     maybeMissAutoCapture(pkg)
                     // 0.18.40：任一证据成立就进入自动采集待命（0.18.39 只挂 bareLike；UC 白页阶段的
                     // splash-evidence 常来自整屏媒体证据，那时根本不进采集）
-                    maybeArmAutoRule(pkg)
+                    // 0.18.48：只对不像主界面的页面采集（360 实测：首页被采到顶部细条）
+                    if (!inAppPage(root)) maybeArmAutoRule(pkg) else traceV("auto-rule-skip-mainpage $pkg")
                 }
             }
             // 0.18.39：已采集到自动点 → 无文字开屏页上直接点它（1.2 秒后核验，失败自动停用）

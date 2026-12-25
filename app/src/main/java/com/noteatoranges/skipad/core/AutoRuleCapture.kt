@@ -89,6 +89,8 @@ object AutoRuleCapture {
         val bw = maxX - minX
         val bh = maxY - minY
         if (bw > w * MAX_BBOX_W || bh > h * MAX_BBOX_H) return null
+        // 0.18.48：按钮级最小尺寸——宽高都要 ≥2 块（360 实测首页顶部 18%x2% 的细条被采）
+        if (bw < BLOCK * 2 || bh < BLOCK * 2) return null
         return Point(((minX + maxX) / 2f) / w, ((minY + maxY) / 2f) / h)
     }
 
