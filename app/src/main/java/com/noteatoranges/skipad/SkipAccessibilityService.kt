@@ -1655,7 +1655,15 @@ class SkipAccessibilityService : AccessibilityService() {
                                 val pt = AutoRuleCapture.locate(prev, lum, dims.first, dims.second)
                                 if (pt != null) {
                                     EnginePrefs.setAutoClickPoint(this@SkipAccessibilityService, pkg, pt.cx, pt.cy)
-                                    traceD("auto-rule-captured $pkg cx=${pt.cx} cy=${pt.cy} shots=${shots + 1}")
+                                    // 0.18.45：采到点那一刻把当前帧存到手机可读目录（真凭实据：确认「跳过」按钮在不在那里）
+                                    val evid = runCatching {
+                                        val dir = File(getExternalFilesDir(null), "auto-rule")
+                                        dir.mkdirs()
+                                        val f = File(dir, "cap_${System.currentTimeMillis()}_$pkg.jpg")
+                                        f.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+                                        f.absolutePath
+                                    }.getOrNull()
+                                    traceD("auto-rule-captured $pkg cx=${pt.cx} cy=${pt.cy} shots=${shots + 1} evid=$evid")
                                     return
                                 }
                             }
@@ -1724,8 +1732,11 @@ class SkipAccessibilityService : AccessibilityService() {
     /** 0.18.39：自动规则核验——已经不在原页 = 成功；仍在无文字开屏页 = 停用这条自动点（不重试） */
     private fun verifyAutoRule(pkg: String, clickedAt: Long) {
         if (autoRuleClickAt[pkg] != clickedAt) return
+        // 0.18.46：点了之后前台换成别的 App（=跳进了广告落地页/别的应用）→ 这不是跳过，停用这个点
         if (foregroundPackage() != pkg) {
-            traceD("auto-rule-verified $pkg 已离开")
+            EnginePrefs.clearAutoClickPoint(this, pkg)
+            autoRuleClickAt.remove(pkg)
+            traceD("auto-rule-failed $pkg 已离开（点了跳走），已停用")
             return
         }
         val root = currentRootOf(pkg)
