@@ -2,6 +2,22 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.42 - 2026-12-25 · 爱奇艺「关闭」被主界面闸拒的放行条件
+
+### 需求
+
+- 2026-12-25 08:07 爱奇艺 3 轮：round2/3 开屏「关闭」240x108 命中后被 `splash-text-in-app` 主界面闸拒（同屏 splash-evidence ad=true）→ 漏跳。原因是开屏广告在 MainActivity（首页容器树，像主界面）里，只有贴角例外 / 开屏类 Activity / 贴角+广告证据能翻案，都没成立。
+
+### 改法
+
+- `scanAndAct` 主窗口与同包其它窗口两处：`evAllow = splash && hotAdEvidence && CornerGate.closeNeedsEvidence(ruleId)`，`mainLike && !cornerOk && !actSplashLike && !evAllow` 才拒；命中放行时记 `splash-evidence-allow`。只对「关闭」词族（closeNeedsEvidence）生效，跳过/倒计时词不受影响。
+- 版本 0.18.42 / versionCode 214；单测 335 不变（新判据是服务内联条件，未抽单测函数）。
+
+### 验证
+
+- testDebugUnitTest 335 0 失败；lintRelease 无 issue；assembleRelease 成功（APK 3,244,956 B，`dist/daxiaojie-0.18.42-release.apk`，versionCode 214），已装 ac250e7d。
+- 爱奇艺复测 4 轮（08:26）：r2 HIT「关闭」240x108 → verified；r3 无命中（`auto-rule-try` 连拍 7 帧 mean=139，变化块在 44%,74% / 39%,74% 被区域拒）；r4 `hot-close scans=37 hits=0`；r1 无广告。**没有复现主界面闸拒的场景**，`splash-evidence-allow` 尚未在真机出现。
+
 ## 0.18.41 - 2026-12-25 · 自动采集：命中停采 + 截图限流退避重试
 
 ### 需求

@@ -1286,12 +1286,17 @@ class SkipAccessibilityService : AccessibilityService() {
             // 证据翻案（日志 splash-act-allow）。只对「原本就会被 inAppPage 拒」的文本命中生效；
             // 后面的长度/面积/中央区/排除词闸一个不少。非开屏类 Activity 维持原拒绝。
             val actSplashLike = ActivityScope.isSplashLike(lastActivityClass[pkg])
-            if (mainLike && kwHit != null && !cornerOk && !actSplashLike) {
+            // 0.18.42：本开屏窗口已有广告证据（hotAdEvidence，任一来源）时，「关闭」词族也放行主界面闸
+            // ——爱奇艺实测：开屏「关闭」240x108 在 MainActivity（首页容器）里，被 splash-text-in-app 拒了 2/3 轮
+            val evAllow = splash && hotAdEvidence && kwHit != null && CornerGate.closeNeedsEvidence(kwHit.second.id)
+            if (mainLike && kwHit != null && !cornerOk && !actSplashLike && !evAllow) {
                 traceD("splash-text-in-app $pkg 规则=${kwHit.second.id} 页面像主界面，不点")
                 dbg = "reject=splash-text-in-app 规则=${kwHit.second.id}"
             } else {
                 if (mainLike && kwHit != null) {
-                    if (cornerOk) {
+                    if (evAllow) {
+                        traceD("splash-evidence-allow $pkg 规则=${kwHit.second.id} 开屏窗口有广告证据，主界面闸放行")
+                    } else if (cornerOk) {
                         traceD("splash-text-corner $pkg 规则=${kwHit.second.id} 贴角跳过钮，主界面闸放行")
                     } else {
                         traceD(
@@ -1345,12 +1350,15 @@ class SkipAccessibilityService : AccessibilityService() {
                         cornerExceptionAllowed(h2.second.id, r0, h2.first)
                     // 0.18.26：同主窗口一样，开屏类 Activity 可给「像主界面」的其它窗口文本命中翻案
                     val h2ActOk = ActivityScope.isSplashLike(lastActivityClass[pkg])
-                    if (h2Main && h2 != null && !h2CornerOk && !h2ActOk) {
+                    val h2EvOk = splash && hotAdEvidence && h2 != null && CornerGate.closeNeedsEvidence(h2.second.id)
+                    if (h2Main && h2 != null && !h2CornerOk && !h2ActOk && !h2EvOk) {
                         traceD("splash-text-in-app $pkg 规则=${h2.second.id} 页面像主界面，不点(win#${w0.id})")
                         dbg = "reject=splash-text-in-app 规则=${h2.second.id}"
                     } else if (h2 != null) {
                         if (h2Main) {
-                            if (h2CornerOk) {
+                            if (h2EvOk) {
+                                traceD("splash-evidence-allow $pkg 规则=${h2.second.id} 开屏窗口有广告证据，主界面闸放行(win#${w0.id})")
+                            } else if (h2CornerOk) {
                                 traceD("splash-text-corner $pkg 规则=${h2.second.id} 贴角跳过钮，主界面闸放行(win#${w0.id})")
                             } else {
                                 traceD(
