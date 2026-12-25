@@ -1619,11 +1619,20 @@ class SkipAccessibilityService : AccessibilityService() {
                 object : QuietScreenshotCallback() {
                     override fun onFail(errorCode: Int) {
                         traceV("auto-rule-shot-fail $pkg code=$errorCode")
+                        // 0.18.41：截图被系统限流（code=3 间隔太短）或瞬时失败 → 退避重试，不白丢这次采集
+                        if (hotHitCount == 0 && SystemClock.elapsedRealtime() < (autoRuleUntil[pkg] ?: 0L)) {
+                            mainHandler.postDelayed({ autoRuleShot(pkg, prev, shots) }, AUTO_RULE_FAIL_BACKOFF_MS)
+                        }
                     }
 
                     override fun onShot(bitmap: Bitmap?) {
                         if (bitmap == null) return
                         try {
+                            // 0.18.41：已经命中/点掉了就停采（不再白拍，也不跟核验抢截图配额）
+                            if (hotHitCount > 0) {
+                                traceV("auto-rule-stop $pkg hit")
+                                return
+                            }
                             val lum = autoRuleLum(bitmap) ?: return
                             val dims = autoRuleDims(bitmap)
                             traceV("auto-rule-shot $pkg n=${shots + 1} " + AutoRuleCapture.statLine(prev, lum, dims.first, dims.second))
@@ -3183,13 +3192,16 @@ class SkipAccessibilityService : AccessibilityService() {
 
     /** 0.18.39：自动规则采集——两帧间隔 / 下采样步长 / 同 App 重试间隔（30 分钟） / 点后核验延迟 / 点击冷却 */
     const val AUTO_RULE_SHOT_GAP_MS = 400L
+
+    /** 0.18.41：截图失败（code=3 限流/瞬时）后的退避间隔 */
+    const val AUTO_RULE_FAIL_BACKOFF_MS = 900L
     const val AUTO_RULE_DOWNSCALE = 4
     const val AUTO_RULE_TRY_GAP_MS = 30 * 60 * 1000L
     const val AUTO_RULE_VERIFY_DELAY_MS = 1200L
     const val AUTO_RULE_CLICK_GAP_MS = 2500L
 
     /** 0.18.40：一次采集最多连拍几帧（400ms × 14 ≈ 5.6s，覆盖开屏窗口） */
-    const val AUTO_RULE_MAX_SHOTS = 8
+    const val AUTO_RULE_MAX_SHOTS = 10
 
     /** 0.18.40：自动采集从「证据成立」起的截止时长（takeScreenshot 一帧约 450ms，3 秒够 3~4 帧） */
     const val AUTO_RULE_CAPTURE_WINDOW_MS = 4000L
