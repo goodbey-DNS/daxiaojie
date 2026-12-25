@@ -1594,7 +1594,14 @@ class SkipAccessibilityService : AccessibilityService() {
     /** 0.18.40：证据成立后进入「自动采集」待命（同 App 30 分钟只试一次，且还没有存下的点） */
     private fun maybeArmAutoRule(pkg: String) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        if (EnginePrefs.autoClickPoint(this, pkg) != null) return
+        // 0.18.43：ROI 外的旧自动点（如作业帮误采的状态栏 (932,64) cy=2.4%）读到就清掉
+        val oldPt = EnginePrefs.autoClickPoint(this, pkg)
+        if (oldPt != null) {
+            if (oldPt.second < AutoRuleCapture.REGION_TOP_START || oldPt.first < AutoRuleCapture.REGION_LEFT) {
+                EnginePrefs.clearAutoClickPoint(this, pkg)
+                traceV("auto-rule-stale-clear $pkg ${oldPt.first},${oldPt.second}")
+            } else return
+        }
         val now = SystemClock.elapsedRealtime()
         val last = autoRuleTryAt[pkg] ?: 0L
         // 0.18.40：last=0 是「本进程还没试过」——不能拿 elapsedRealtime 去减（开机 30 分钟内必被拦）
@@ -1694,7 +1701,12 @@ class SkipAccessibilityService : AccessibilityService() {
     /** 0.18.39：有自动点且当前是无文字开屏页 → 点它；1.2 秒后 [verifyAutoRule] 核验 */
     private fun maybeAutoRuleClick(pkg: String, root: AccessibilityNodeInfo, w: Int, h: Int, splash: Boolean, now: Long) {
         if (!splash || !isHot(now)) return
-        val pt = EnginePrefs.autoClickPoint(this, pkg) ?: return
+        var pt = EnginePrefs.autoClickPoint(this, pkg) ?: return
+        if (pt.second < AutoRuleCapture.REGION_TOP_START || pt.first < AutoRuleCapture.REGION_LEFT) {
+            EnginePrefs.clearAutoClickPoint(this, pkg)
+            traceV("auto-rule-stale-clear $pkg ${pt.first},${pt.second}")
+            return
+        }
         val bare = runCatching { anyWindowBareSplash(pkg, root, w, h) }.getOrDefault(false)
         if (!bare) return
         val last = autoRuleClickAt[pkg] ?: 0L

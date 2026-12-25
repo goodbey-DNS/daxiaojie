@@ -2,6 +2,24 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.43 - 2026-12-25 · 自动采集 ROI 去状态栏 + 整页变化拒判 + 清旧误采点（作业帮误采）
+
+### 需求
+
+- 08:40–08:57 31 App × 3 轮全量扫描：作业帮 r2 `bare=true` → 自动采集把「白屏→黑屏整页切换」时状态栏角上的变化当成倒计时块 → `auto-rule-captured cx=0.764 cy=0.0236`（屏幕 (932,64) 状态栏高度），r3 `auto-rule-click 932,64` → `auto-rule-verified` —— 误采。
+
+### 改法
+
+- `AutoRuleCapture.locate`：ROI 顶边从屏高 5%（`REGION_TOP_START=0.05`）往下起，避开状态栏；区域内变化块总数 > `MAX_REGION_HITS=80` 直接 null（整页换图在区域内也会大片变化）。
+- 服务 `maybeArmAutoRule` / `maybeAutoRuleClick`：读到的旧 `autoClickPoint` 若在 ROI 外（cy<0.05 或 cx<0.45）→ `EnginePrefs.clearAutoClickPoint` + 日志 `auto-rule-stale-clear`。
+- 版本 0.18.43 / versionCode 215；单测仍 335。
+
+### 验证
+
+- 单测 335 0 失败；lint 无 issue；APK 3,244,984 B（`dist/daxiaojie-0.18.43-release.apk`），已装 ac250e7d（09:51:20）。
+- 作业帮 2 轮：r2 `auto-rule-stale-clear com.baidu.homework 0.7639,0.0236`（旧误采点被清），之后无 click / 无 captured；误采复现被止。
+- UC 4 轮（09:49）：r1 `bare=true` → try → n2/n3/n4 `blk=396~2073 bbox=99%x80~99%`（整页切换，全被拒）→ nopoint；其余轮无证据/无广告。仍没等到广告画面。
+
 ## 0.18.42 - 2026-12-25 · 爱奇艺「关闭」被主界面闸拒的放行条件
 
 ### 需求

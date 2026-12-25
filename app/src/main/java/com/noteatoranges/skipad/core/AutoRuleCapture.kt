@@ -27,6 +27,12 @@ object AutoRuleCapture {
     const val DIFF_MIN = 40
 
     /** 只看右上区域：x ≥ W × LEFT、y ≤ H × TOP */
+    /** 0.18.43：ROI 顶边避开状态栏（顶部 5% 屏高：时间/电量/信号图标会变，作业帮误采就是这里） */
+    const val REGION_TOP_START = 0.05f
+
+    /** 0.18.43：区域内变化块上限——整页换图（白→黑）在区域内也会大片变化，超过就是页面切换不是倒计时数字 */
+    const val MAX_REGION_HITS = 80
+
     const val REGION_LEFT = 0.45f
     const val REGION_TOP = 0.25f
 
@@ -62,11 +68,13 @@ object AutoRuleCapture {
         var minY = Int.MAX_VALUE
         var maxX = -1
         var maxY = -1
-        var by = 0
+        var by = (h * REGION_TOP_START).toInt()
+        var hits = 0
         while (by + BLOCK <= y1) {
             var bx = x0
             while (bx + BLOCK <= w) {
                 if (blockDiff(a, b, w, bx, by) >= DIFF_MIN) {
+                    hits++
                     if (bx < minX) minX = bx
                     if (by < minY) minY = by
                     if (bx + BLOCK > maxX) maxX = bx + BLOCK
@@ -77,6 +85,7 @@ object AutoRuleCapture {
             by += BLOCK
         }
         if (maxX < 0) return null
+        if (hits > MAX_REGION_HITS) return null
         val bw = maxX - minX
         val bh = maxY - minY
         if (bw > w * MAX_BBOX_W || bh > h * MAX_BBOX_H) return null
