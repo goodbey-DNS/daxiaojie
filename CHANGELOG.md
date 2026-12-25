@@ -2,6 +2,25 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.47 - 2026-12-25 · 白屏/黑屏帧不采自动点 + 服务启动清旧自动点
+
+### 需求
+
+- 0.18.46 下 UC 3 轮高频截图（0.25s × 14 帧，`.temp\splashtest\uc46`）：唯一有内容的帧是 UC 首页，全程无广告页；`auto-rule-click 1108,228` 每次都在白屏帧上点 → `auto-rule-verified`，属「白屏页自己跳首页」造成的假成功。
+- 根因：0.18.44 的 (1108,228) 是 0.18.42 时期在 `mean=254` 白屏帧上采到的（n5 `blk=16` 噪声），一直被沿用；采集时没检查帧亮度。
+
+### 改法
+
+- `autoRuleShot.onShot`：`locate` 出点后再看整帧平均亮度 `meanLum`，`≥245`（白屏）或 `≤20`（黑屏）→ 不存点，记 `auto-rule-blank-skip $pkg mean=…`。
+- `EnginePrefs.clearLegacyAutoPointsOnce`：服务 `onServiceConnected` 调用一次；`auto_pt_ver < 2` 时清掉所有 `auto_pt_*` 并写 `auto_pt_ver=2`（一次性清旧点，清掉 UC 误采点）。
+- 版本 0.18.47 / versionCode 219；单测仍 335。
+
+### 验证
+
+- `:app:testDebugUnitTest` 335 0 失败、`:app:assembleRelease` 成功（提交 af47336），已装 ac250e7d。
+- UC 2 轮（17:40）：r2 `bare=true` → `auto-rule-try` → 9 帧 `mean=252~254 blk=0~24` → `auto-rule-nopoint shots=9`，**无 auto-rule-click**（旧点已清、白屏不采点）；r1 无日志。
+- 重装后 UC 8 轮（17:43）：r3 try → 7 帧全白 → nopoint；其余轮无证据/白窗；无 captured/evid。UC 仍缺截图实证。
+
 ## 0.18.44 / 0.18.45 / 0.18.46 - 2026-12-25 · UC 自动点点击放行 + 证据帧落盘 + 点走即停用
 
 ### 需求
