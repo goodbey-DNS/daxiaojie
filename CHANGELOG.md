@@ -6,6 +6,12 @@
 
 - 21:34 复测：360清理大师 `auto-rule-click 612,196` 仍在（0.18.47 的 `auto_pt_ver=2` 一次性清理没清掉它，因为它是在 0.18.47 之后采的）→ `clearLegacyAutoPointsOnce` 版本号 2→3，服务启动再清一次。versionCode 221。
 
+## 0.18.52 - 2026-12-25 · 页内自动通道修「死代码」：不再被无规则早退挡掉
+
+- 0.18.51 的 `findPageInAutoTarget` 写在 `scanAndAct` 的「无用户规则/像素规则就早退」之后 → 页内没用户规则的 App 永远跑不到（22:38 复测 page-hit=0 的原因）。
+- 改：把页内自动检查挪进早退分支里（`pageAutoScanAt` 400ms 节流、60s 命中冷却、gate 1200ms/2 次）；ad 容器判定收紧为 token == "ad" 或含 "banner"（去掉 startsWith("ad")，防 adapter/address）。
+- 版本 0.18.52 / versionCode 224。真机复测 微博/百度/美团外卖/得物/豆包 各 1 轮：**仍 0 条 page-hit**（豆包 1 条 `auto-rule-skip-mainpage` 属自动采集门控日志，正常）→ 待查页内事件是否流到 scanAndAct / 目标是否找到。
+
 ## 0.18.51 - 2026-12-25 · 页内自动通道（升级弹窗 + 横幅关闭；只认证据，文字规则不进页内）
 
 ### 需求

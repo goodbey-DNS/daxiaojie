@@ -134,6 +134,9 @@ class SkipAccessibilityService : AccessibilityService() {
 
     /** 0.18.51：页内自动命中时刻（同 App 60s 冷却） */
     private val pageHitAt = HashMap<String, Long>()
+
+    /** 0.18.52：页内自动扫描节流（同 App 400ms 一次） */
+    private val pageAutoScanAt = HashMap<String, Long>()
     /** 0.18.40：自动采集的截止时刻（不跟开屏窗口一起关，采集只截图不点击） */
     private val autoRuleUntil = HashMap<String, Long>()
 
@@ -1248,10 +1251,28 @@ class SkipAccessibilityService : AccessibilityService() {
         val pixelRules = RuleStore.pixelRules(this, pkg, act, splash)
         // 开屏窗口内即使两个扫描器都为空也要往下走：还要扫同包的其它窗口
         if (userSc == null && kwSc == null && !splash && pixelRules.isEmpty()) {
+            // 0.18.52：页内自动通道（升级弹窗 / 横幅）不受「无规则就早退」限制
+            // （0.18.51 把它写在早退之后，页内没有用户规则的 App 永远跑不到 → 1 个 page-hit 都没有）
+            val nowP = SystemClock.elapsedRealtime()
+            if (nowP - (pageAutoScanAt[pkg] ?: 0L) >= PAGE_SCAN_GAP_MS) {
+                pageAutoScanAt[pkg] = nowP
+                val (w0, h0) = realScreenPx()
+                val pageHit = runCatching { findPageInAutoTarget(root, w0, h0) }.getOrNull()
+                if (pageHit != null) {
+                    val (pNode, pRule) = pageHit
+                    val gateKey = "page|$pkg|$pRule"
+                    val lastP = pageHitAt[pkg] ?: 0L
+                    if (!(lastP > 0L && nowP - lastP < PAGE_HIT_COOLDOWN_MS) && gate(gateKey, 1200L, 2, nowP)) {
+                        commitGate(gateKey, nowP)
+                        pageHitAt[pkg] = nowP
+                        val detail = runCatching { pNode.text?.toString() ?: pNode.contentDescription?.toString() ?: pNode.viewIdResourceName }.getOrNull() ?: pRule
+                        traceD("page-hit $pkg 「$detail」 规则=$pRule")
+                        dumpTree(root, pkg, "page-hit")
+                        clickNodeOnce(pNode)
+                    }
+                }
+            }
             // 0.17.50：热窗口开着、却因为「这个包没有规则、也不在开屏窗口」而放过时留一行。
-            // 0.17.48 之前的系统广告容器漏跳就是这个形态：hot-open 打的是宿主，
-            // 真正承载广告的却是另一个包名，它没规则也不在开屏窗口 → 静默放过，
-            // 日志只剩 `scans=0`。记下包名，一眼就能看出「热窗口里混进了谁」。
             if (isHot(now)) traceMiss(pkg, "reject=no-rule-in-hot")
             return false
         }
@@ -3078,7 +3099,7 @@ class SkipAccessibilityService : AccessibilityService() {
             val n = bq.removeFirst()
             val vid = runCatching { n.viewIdResourceName }.getOrNull()?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT) ?: ""
             val tokens = vid.split('_')
-            val isAdContainer = tokens.any { it == "ad" || it.startsWith("ad") || it.contains("banner") }
+            val isAdContainer = tokens.any { it == "ad" || it.contains("banner") }
             if (isAdContainer) {
                 val closes = collectClosesIn(n)
                 if (closes.size == 1) {
@@ -3342,6 +3363,9 @@ class SkipAccessibilityService : AccessibilityService() {
 
     /** 0.18.51：页内自动命中的冷却（同 App 60s 一次） */
     const val PAGE_HIT_COOLDOWN_MS = 60_000L
+
+    /** 0.18.52：页内自动扫描节流间隔 */
+    const val PAGE_SCAN_GAP_MS = 400L
 
     /** 0.18.40：自动采集从「证据成立」起的截止时长（takeScreenshot 一帧约 450ms，3 秒够 3~4 帧） */
     const val AUTO_RULE_CAPTURE_WINDOW_MS = 4000L
