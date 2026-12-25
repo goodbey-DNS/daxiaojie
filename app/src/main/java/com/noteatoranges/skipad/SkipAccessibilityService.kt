@@ -1708,7 +1708,8 @@ class SkipAccessibilityService : AccessibilityService() {
             return
         }
         val bare = runCatching { anyWindowBareSplash(pkg, root, w, h) }.getOrDefault(false)
-        if (!bare) return
+        // 0.18.44：点击不再只认 bare——UC 广告页证据走 ad=true（bare=false），采集到了也不点
+        if (!bare && !hotAdEvidence) return
         val last = autoRuleClickAt[pkg] ?: 0L
         if (now - last < AUTO_RULE_CLICK_GAP_MS) return
         val x = pt.first * w
