@@ -2,6 +2,26 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.41 - 2026-12-25 · 自动采集：命中停采 + 截图限流退避重试
+
+### 需求
+
+- 2026-12-25 07:44–07:47 六个新装 App（微博 / 墨迹天气 / 爱奇艺 / 知乎 / 得物 / 去哪儿）各 3 个有效轮：微博 3/3、墨迹天气 3/3、知乎 3/3、去哪儿 2/3、爱奇艺 2/3 命中并 verified；得物 3 轮无广告；爱奇艺第 3 轮开屏「关闭」240x108 被 `splash-text-in-app` 主界面闸拒 → 漏跳。
+- 同批首次看到 0.18.40 自动采集真实日志：`auto-rule-shot-fail code=3`（takeScreenshot 间隔太短被系统限流）出现在知乎 / 微博 / 爱奇艺；去哪儿命中后采集还多拍 5 帧（n2–n6）。
+
+### 改法
+
+- `autoRuleShot.onFail`：记 `auto-rule-shot-fail $pkg code=…` 后，没命中且在 `autoRuleUntil` 内 → 按 `AUTO_RULE_FAIL_BACKOFF_MS=900ms` 退避重试（`shots` 不涨）。
+- `onShot` 开头：`hotHitCount > 0` → `auto-rule-stop $pkg hit` 直接停采。
+- `AUTO_RULE_MAX_SHOTS 8→10`；版本 0.18.41 / versionCode 213；单测仍 335。
+
+### 验证
+
+- `testDebugUnitTest` 335 0 失败；lintRelease 无 issue；assembleRelease 成功（APK 3,244,764 B，`dist/daxiaojie-0.18.41-release.apk`，versionCode 213 / 0.18.41），已装 ac250e7d。
+- UC 6 轮（08:06–08:07）：round3 `splash-evidence ad=true` → `auto-rule-try` → 8 帧 `auto-rule-shot … mean=202 blk=0`（全白，该轮无广告画面）→ 未采到；其余轮无证据或无广告。
+- 爱奇艺 3 轮：round1 命中「关闭」240x108 verified；round2/3 同一位置被 `splash-text-in-app` 主界面闸拒（复现前一轮的漏跳）。
+- **未验证成功**：`auto-rule-captured` 真机仍未出现（各轮 UC 都没出现广告画面）；`code=3` 退避与命中停采已改，本轮 UC round3 没再报 code=3。
+
 ## 0.18.40 - 2026-12-25 · 自动采集修正：证据来源放开 + 首试闸 + 窗口外续拍
 
 ### 查到的原因（2026-12-25 07:07–07:08 实测）
