@@ -2,6 +2,26 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.44 / 0.18.45 / 0.18.46 - 2026-12-25 · UC 自动点点击放行 + 证据帧落盘 + 点走即停用
+
+### 需求
+
+- 10:46 UC 10 轮：r1 `bare=true` → `auto-rule-try` → n5 `blk=16 maxd=115 bbox=89%x46% at 5%,7%` → `auto-rule-captured cx=0.9082 cy=0.0841`（≈ (1108,228)，右上「跳过」区）；后续 r7/r9 只 `ad=true`（bare=false），`maybeAutoRuleClick` 只认 bare → 不点。
+- 11:38（0.18.44）UC r3：`ad=true` → `auto-rule-click 1108,228` → `auto-rule-verified`；但 0.5s 截图未拍到广告页，无视觉证据。12:21（0.18.45 装后）r1 旧点被点两次 → `auto-rule-verified 已离开`（前台换成别的 App，点了跳走）。
+
+### 改法
+
+- 0.18.44：`maybeAutoRuleClick` 放行条件 `bare` → `bare || hotAdEvidence`（UC 广告页证据 ad=true 也能点）。
+- 0.18.45：`auto-rule-captured` 时把当前帧存 `getExternalFilesDir/auto-rule/cap_<ts>_<pkg>.jpg`，日志带 `evid=<path>`。
+- 0.18.46：`verifyAutoRule` 里点击后前台已离开（=跳进广告落地页）→ 不再记 verified，`EnginePrefs.clearAutoClickPoint` + `auto-rule-failed … 已离开（点了跳走），已停用`。
+- 版本 0.18.44/45/46 → versionCode 216/217/218；单测仍 335。
+
+### 验证
+
+- 各次 `:app:testDebugUnitTest` 335 0 失败、`:app:assembleRelease` 成功；0.18.46 APK 3,245,188 B（`dist/daxiaojie-0.18.46-release.apk`），已装 ac250e7d。
+- 17:24 UC 3 轮（0.18.46）：r2 `splash-evidence ad=true` → `auto-rule-click 1108,228` → `auto-rule-verified`（前台仍 UC、页面已非开屏页）；r1/r3 无日志。
+- 证据帧：`files/auto-rule/` 目录尚不存在（0.18.45 之后没有新的 auto-rule-captured）→ **UC 的 (1108,228) 是否真「跳过」钮仍无截图实证**。
+
 ## 0.18.43 - 2026-12-25 · 自动采集 ROI 去状态栏 + 整页变化拒判 + 清旧误采点（作业帮误采）
 
 ### 需求
