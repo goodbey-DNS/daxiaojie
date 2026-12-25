@@ -428,6 +428,8 @@ class SkipAccessibilityService : AccessibilityService() {
         val ver = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()
         // 连接记录单独留档：常规滚动日志容纳不下，而「什么时候重连过」是排查预热期漏跳的唯一线索
         EngineTrace.addConnect("service-connected $ver")
+        // 0.18.47：一次性清掉旧的自动点（0.18.47 之前采的可能是白屏误采）
+        runCatching { EnginePrefs.clearLegacyAutoPointsOnce(this) }
         clicker = ClickPerformer(this)
         connectedAt = SystemClock.elapsedRealtime()
         boundNearBoot = SwitchFreshness.boundNearBoot(connectedAt)
@@ -1653,7 +1655,11 @@ class SkipAccessibilityService : AccessibilityService() {
                             traceV("auto-rule-shot $pkg n=${shots + 1} " + AutoRuleCapture.statLine(prev, lum, dims.first, dims.second))
                             if (prev != null && prev.size == lum.size) {
                                 val pt = AutoRuleCapture.locate(prev, lum, dims.first, dims.second)
-                                if (pt != null) {
+                                // 0.18.47：白屏/黑屏帧上的小变化不算（UC 白屏页采到的 (1108,228) 就是这样来的）
+                                val meanLum = (lum.sum().toLong() / lum.size).toInt()
+                                if (pt != null && (meanLum >= 245 || meanLum <= 20)) {
+                                    traceV("auto-rule-blank-skip $pkg mean=$meanLum")
+                                } else if (pt != null) {
                                     EnginePrefs.setAutoClickPoint(this@SkipAccessibilityService, pkg, pt.cx, pt.cy)
                                     // 0.18.45：采到点那一刻把当前帧存到手机可读目录（真凭实据：确认「跳过」按钮在不在那里）
                                     val evid = runCatching {

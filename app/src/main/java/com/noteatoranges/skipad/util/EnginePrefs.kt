@@ -240,6 +240,7 @@ object EnginePrefs {
     // ———————— 0.18.39：漏跳无文字开屏页的「自动采集点」（每 App 一个归一化坐标） ————————
 
     private const val KEY_AUTO_PT = "auto_pt_"
+    private const val KEY_AUTO_PT_VER = "auto_pt_ver"
 
     /** 该 App 有没有自动采集到的点击点；没有返回 null */
     fun autoClickPoint(context: Context, pkg: String): Pair<Float, Float>? {
@@ -260,5 +261,14 @@ object EnginePrefs {
 
     fun clearAutoClickPoint(context: Context, pkg: String) {
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit { remove(KEY_AUTO_PT + pkg) }
+    }
+
+    /** 0.18.47：一次性清掉 0.18.47 之前采下的自动点（UC (1108,228) 是白屏帧误采，留着只会每次开屏乱点） */
+    fun clearLegacyAutoPointsOnce(context: Context) {
+        val p = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        if (p.getInt(KEY_AUTO_PT_VER, 0) >= 2) return
+        val e = p.edit()
+        for (k in p.all.keys) if (k.startsWith(KEY_AUTO_PT)) e.remove(k)
+        e.putInt(KEY_AUTO_PT_VER, 2).apply()
     }
 }
