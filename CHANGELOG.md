@@ -2,6 +2,23 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.48 - 2026-12-25 · 自动采集收紧：主界面不采 + 细条块不采
+
+### 需求
+
+- 18:45 0.18.47 全量回归里 360清理大师 `auto-rule-captured cx=0.5016 cy=0.0723`，evid 截图（cap_1798195501766_com.qihoo.cleandroid_cn.jpg，已拉到 .temp\splashtest\evid360\cap360.jpg）是 **360清理大师首页**（垃圾扫描/图标 + 底部「大师邀你挑战《出师表》」横幅），变化块是顶部标题栏 18%x2% 细条，非跳过按钮 → 第二次坐实自动采集会误采。
+
+### 改法
+
+- `scanAndAct` 证据点：`if (!inAppPage(root)) maybeArmAutoRule(pkg) else traceV("auto-rule-skip-mainpage $pkg")` —— 像主界面就不采（360 首页有滚动容器/图标）。
+- `AutoRuleCapture.locate`：包围盒宽、高都须 ≥ 2 个块（`bw < BLOCK*2 || bh < BLOCK*2 → null`），细条/单块抖动不采。
+- 版本 0.18.48 / versionCode 220；单测 335。
+
+### 验证
+
+- 单测 335 0 失败、assembleRelease 成功（提交 80ae4f7），APK `dist/daxiaojie-0.18.48-release.apk`，已装 ac250e7d。
+- 21:23 复测 360清理 3 轮 + UC 3 轮：只有 2 条 `hot-open`（360 r1、UC r1），无 `splash-evidence` / `auto-rule-*` / HIT；其中 4 轮没有任何引擎日志（窗口没开起来）→ 本轮**样本无效**，未复现误采但也未验证新门控。
+
 ## 0.18.47 - 2026-12-25 · 白屏/黑屏帧不采自动点 + 服务启动清旧自动点
 
 ### 需求
