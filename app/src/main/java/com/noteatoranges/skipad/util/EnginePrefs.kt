@@ -266,9 +266,9 @@ object EnginePrefs {
     /** 0.18.47：一次性清掉 0.18.47 之前采下的自动点（UC (1108,228) 是白屏帧误采，留着只会每次开屏乱点） */
     fun clearLegacyAutoPointsOnce(context: Context) {
         val p = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-        if (p.getInt(KEY_AUTO_PT_VER, 0) >= 2) return
+        if (p.getInt(KEY_AUTO_PT_VER, 0) >= 3) return
         val e = p.edit()
         for (k in p.all.keys) if (k.startsWith(KEY_AUTO_PT)) e.remove(k)
-        e.putInt(KEY_AUTO_PT_VER, 2).apply()
+        e.putInt(KEY_AUTO_PT_VER, 3).apply()
     }
 }
