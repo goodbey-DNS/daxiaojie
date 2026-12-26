@@ -2,6 +2,18 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.64 - 2026-12-26 · 页内「遮罩弹窗」图像治理：遮罩检测 → 形状匹配点 ✕ / 返回键 → 截图核验
+
+- 问题（晨哥实拍：淘宝飞猪礼包弹窗）：这类弹窗无障碍树没节点（0.18.12 已记录），用户快照建的像素规则也对不上（模板 72×72 里大半是会变的页面背景 + 弹窗位置/大小/背景每次都变）。换一条只看画面的路。
+- 改：
+  - `core/OverlayGate.kt`（新，纯 JVM）：亮度画像 `profile`（整屏平均亮度 / 中心亮格占比 / 中心均值）+ `looksOverlay(prev, cur)`（上一张还亮 → 这张整体明显变暗 ≥20、整屏 ≤190、中心亮格 ≥0.18）+ `cleared(before, after)`（动作后平均亮度回升 ≥15）。
+  - `core/ShapeFinder.kt`（新，纯 JVM）：整屏搜「圆形 ✕」——半径 2%~6% 屏宽的圆环（圈外亮度 ≤70、圆环比圈外亮 ≥50）+ 圈内对角亮/轴心暗（差 ≥25），返回归一化圆心 + 分数。
+  - `SkipAccessibilityService`：页内（非开屏）阶段每 2.2s（预算 10 张/30s）截屏算画像 → 命中遮罩 → 先 `ShapeFinder` 找圆形 ✕ 点击，找不到 → 返回键（`GLOBAL_ACTION_BACK`）→ 1s 后截屏核验（亮度回升 → `overlay-ok`，没回升 → `overlay-fail` + 60s 冷却，不反复按）。换 App 清画像（`onAppSwitched`）。开关 `EnginePrefs.overlayWatchEnabled`（默认开）。
+  - 日志键：`overlay-shot` / `overlay-dim` / `overlay-trigger` / `overlay-ok` / `overlay-fail` / `overlay-cd`。
+- 真机实测（ac250e7d，淘宝 → 飞猪 tab）：弹窗弹出 → `overlay-shot mean=158 cb=0.44 prev=249` → `overlay-trigger com.taobao.taobao action=shape score=68.0 at=(610,2118)` → `overlay-ok action=shape before=158 after=199` → 截图确认弹窗已关（飞猪页面正常）。
+- **0.18.64 全量回归 31 App × 3 轮**（19:45–20:02，`sweep64`）：verified 21 轮 / 9 App（墨迹3 360清理3 爱奇艺3 腾讯新闻3 迅雷3 知乎2 微博2 百度1 头条极速1），hit 21 轮，无新误点；`splash-miss` 0、`weak-main` 5、`bare-blank-skip` 12、`miss-auto-capture` 0、`page-miss-capture` 0；`overlay-shot` 60 次、`overlay-trigger` 0（快手极速版 3 次 `overlay-dim` 中心亮格 0.01~0.07 被 0.18 门槛拦下）→ 全量跑批期间无一次误触发。
+- versionCode 236；单测 349（335→349：+OverlayGate 9、+ShapeFinder 5，含淘宝飞猪弹窗真实截图样本）；lint 无 issue；assembleRelease。
+
 ## 0.18.63 - 2026-12-26 · bare 截图证据加「本轮已见文字页」门槛：sweep62 的 5 次 splash-miss 误报消掉
 
 - 问题（sweep62 实测）：0.18.62 后豆包 3 次 splash-miss 已消（weak-main），但还剩 5 次：小米社区 3（mean 224/244/233）、去哪儿 1（230）、大众点评 1（112）——截图都是 App 自己的启动图→首页/登录弹窗，没有开屏广告，却 `splash-evidence … bare=true shot=1` → `hotMissEvidence=true` → `splash-miss`。

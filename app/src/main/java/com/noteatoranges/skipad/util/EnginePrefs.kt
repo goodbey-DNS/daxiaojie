@@ -237,6 +237,28 @@ object EnginePrefs {
         }
     }
 
+    // ———————— 0.18.64：页内「遮罩弹窗」图像治理（遮罩检测 → 形状匹配点 ✕ / 返回 → 核验） ————————
+
+    private const val KEY_OVERLAY_WATCH = "overlay_watch"
+
+    @Volatile
+    private var overlayWatchCached: Boolean? = null
+
+    /** 页内遮罩弹窗监控是否开启（默认开） */
+    fun overlayWatchEnabled(context: Context): Boolean {
+        overlayWatchCached?.let { return it }
+        val v = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            .getBoolean(KEY_OVERLAY_WATCH, true)
+        overlayWatchCached = v
+        return v
+    }
+
+    fun setOverlayWatchEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            .edit { putBoolean(KEY_OVERLAY_WATCH, enabled) }
+        overlayWatchCached = enabled
+    }
+
     // ———————— 0.18.39：漏跳无文字开屏页的「自动采集点」（每 App 一个归一化坐标） ————————
 
     private const val KEY_AUTO_PT = "auto_pt_"
