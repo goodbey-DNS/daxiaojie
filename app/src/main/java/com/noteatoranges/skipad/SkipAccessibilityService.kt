@@ -9,6 +9,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
@@ -158,6 +159,9 @@ class SkipAccessibilityService : AccessibilityService() {
     /** 遮罩监控的截图是否在飞行中（同一时间只允许一张） */
     private var overlayShotInFlight = false
     private var overlayShotSeq = 0
+
+    /** 0.18.66：遮罩监控的自驱动循环——已排下一拍定时器的 App（同 App 只排一个） */
+    private val overlayTickScheduled = HashSet<String>()
 
     /** 每个 App 上一张截图的亮度画像（遮罩判据要和「上一张还亮」比） */
     private val overlayPrev = HashMap<String, OverlayGate.Profile>()
@@ -2047,6 +2051,8 @@ class SkipAccessibilityService : AccessibilityService() {
             EnginePrefs.recordSplashMiss(this, pkg)
             traceV("splash-miss $pkg scans=$hotScanCount")
         }
+        // 0.18.66：热窗口关掉后起「页内遮罩监控」的自驱动循环（页面静止没有事件也要能看）
+        scheduleOverlayTick(pkg, 800L)
     }
     // —— 0.18.64：页内「遮罩弹窗」图像治理（遮罩检测 → 形状匹配点 ✕ / 返回键 → 截图核验） ——
 
@@ -2062,14 +2068,36 @@ class SkipAccessibilityService : AccessibilityService() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         if (pkg in blacklist || pkg == packageName) return
         if (!EnginePrefs.overlayWatchEnabled(this)) return
-        if (isHot(now) || isSplashNow(pkg, now)) return
-        if (pending != null || overlayPending != null) return
-        if (overlayShotInFlight || pixelShotInFlight) return
+        if (isHot(now) || isSplashNow(pkg, now)) {
+            scheduleOverlayTick(pkg, 1500L)
+            return
+        }
+        if (pending != null || overlayPending != null) {
+            scheduleOverlayTick(pkg, 1200L)
+            return
+        }
+        if (overlayShotInFlight || pixelShotInFlight) {
+            scheduleOverlayTick(pkg, 900L)
+            return
+        }
         if (isBadPage(pkg, now)) return
-        if (lastSkipPkg == pkg && now - lastSkipAt < COOLDOWN_MS) return
+        if (lastSkipPkg == pkg && now - lastSkipAt < COOLDOWN_MS) {
+            scheduleOverlayTick(pkg, 1200L)
+            return
+        }
         if (foregroundPackage() != pkg) return
+        val pm = getSystemService(PowerManager::class.java)
+        if (pm != null && !pm.isInteractive) {
+            // 0.18.66：熄屏不拍（省电；也不拿黑屏当画面），等它亮屏后再续
+            scheduleOverlayTick(pkg, 10_000L)
+            return
+        }
+        val gap = overlayGapFor(pkg, now)
         val last = overlayShotAt[pkg] ?: 0L
-        if (last > 0L && now - last < OVERLAY_GAP_MS) return
+        if (last > 0L && now - last < gap) {
+            scheduleOverlayTick(pkg, gap - (now - last))
+            return
+        }
         val ws = overlayBudgetStart[pkg] ?: 0L
         if (ws == 0L || now - ws > OVERLAY_BUDGET_WINDOW_MS) {
             if (overlayBudgetStart.size > 50) {
@@ -2078,11 +2106,40 @@ class SkipAccessibilityService : AccessibilityService() {
             }
             overlayBudgetStart[pkg] = now
             overlayBudgetCount[pkg] = 0
+            traceV("overlay-budget-reset $pkg")
         }
-        if ((overlayBudgetCount[pkg] ?: 0) >= OVERLAY_BUDGET_MAX) return
+        if ((overlayBudgetCount[pkg] ?: 0) >= OVERLAY_BUDGET_MAX) {
+            traceV("overlay-budget $pkg count=${overlayBudgetCount[pkg]} wsAge=${now - ws}")
+            scheduleOverlayTick(pkg, (ws + OVERLAY_BUDGET_WINDOW_MS - now).coerceAtLeast(500L) + 200L)
+            return
+        }
         overlayBudgetCount[pkg] = (overlayBudgetCount[pkg] ?: 0) + 1
         overlayShotAt[pkg] = now
         overlayShot(pkg)
+        // 0.18.66：拍完自己排下一拍——页面静止、没有无障碍事件时也能继续看
+        scheduleOverlayTick(pkg, gap)
+    }
+
+    /** 0.18.66：刚切进 App 的前 [OVERLAY_FAST_WINDOW_MS] 快节拍（2.2s）；之后放慢（6s）省电 */
+    private fun overlayGapFor(pkg: String, now: Long): Long {
+        val sw = lastStateChangeAt[pkg] ?: 0L
+        return if (sw > 0L && now - sw <= OVERLAY_FAST_WINDOW_MS) OVERLAY_GAP_MS else OVERLAY_SLOW_GAP_MS
+    }
+
+    /**
+     * 0.18.66：遮罩监控的自驱动定时器。页面完全静止时不会有无障碍事件，事件驱动的
+     * [maybeOverlayWatch] 就再也不会被调用——自绘弹窗（不发送事件）就永远看不到。
+     * 同 App 只排一个；到点复核前台还是它才继续。
+     */
+    private fun scheduleOverlayTick(pkg: String, delayMs: Long) {
+        if (overlayTickScheduled.contains(pkg)) return
+        overlayTickScheduled.add(pkg)
+        mainHandler.postDelayed({
+            overlayTickScheduled.remove(pkg)
+            if (destroyed) return@postDelayed
+            val now = SystemClock.elapsedRealtime()
+            if (foregroundPackage() == pkg) maybeOverlayWatch(pkg, now)
+        }, delayMs.coerceAtLeast(200L))
     }
 
     /** 发一次遮罩监控截图（普通帧与核验帧共用）：回调里交给 [handleOverlayShot] */
@@ -3835,6 +3892,9 @@ class SkipAccessibilityService : AccessibilityService() {
     const val OVERLAY_FAIL_COOLDOWN_MS = 60_000L
     const val OVERLAY_DOWNSCALE = 4
     const val OVERLAY_PREV_MAX_AGE_MS = 60_000L
+    /** 0.18.66：刚切进 App 的前 30 秒用快节拍（OVERLAY_GAP_MS），之后放慢到 6 秒省电 */
+    const val OVERLAY_FAST_WINDOW_MS = 30_000L
+    const val OVERLAY_SLOW_GAP_MS = 6000L
 
         /**
          * 同包续窗的有效期：点击成功后多久之内，还能因为「同包换页」再开一次窗。

@@ -2,6 +2,16 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.66 - 2026-12-26 · 遮罩监控自驱动循环（静态页也看）+ 前 30 秒快 / 之后 6 秒慢（省电）
+
+- 问题：0.18.64/65 的页内遮罩监控只挂在 `scanAndAct` 的无障碍事件上——页面完全静止就没有事件，截图再也不会排，自绘弹窗不发事件时永远看不到；30s 预算用尽后若没有新事件也不会恢复。
+- 改（`SkipAccessibilityService`）：
+  - 新增 `scheduleOverlayTick`（同 App 只排一个定时器，到点复核前台仍是它才继续；`overlayTickScheduled` 去重）+ `overlayGapFor`：切进 App 的前 30 秒（`OVERLAY_FAST_WINDOW_MS`）仍 2.2s 快节拍，之后放慢到 6s（`OVERLAY_SLOW_GAP_MS`）。
+  - 各「暂时看不了」的岔路都改成续拍，循环不断：热窗/开屏→1.5s；pending/核验→1.2s；截图在飞→0.9s；冷却→1.2s；预算用尽→排到窗口重置；每次截图后自身排下一拍。`exitHotWindow` 结束时起循环（热窗一关就进页内监控）。
+  - 熄屏（`PowerManager.isInteractive=false`）不拍，10 秒后再看。新增 `overlay-budget` / `overlay-budget-reset` 日志。
+- 真机（ac250e7d，mock 静态页 MainActivity，无事件）：hot-close 后自动开拍（21:08:41 首张）→ 2.2s 一拍到 30 秒快窗（21:09:05）→ 之后 6s 一拍（21:09:11 起间隔 6.06s）；预算 `overlay-budget count=10 wsAge=27481` 拦下 → `overlay-budget-reset` 后继续；`overlay_nox` 复测 `overlay-trigger action=back` → `overlay-ok before=124 after=240` 不变。
+- versionCode 238；单测 350；lint 无 issue；assembleRelease。
+
 ## 0.18.65 - 2026-12-26 · 返回键兜底实测 + 形状匹配 MIN_SCORE 阈值 + 规则页「页内遮罩弹窗治理」开关
 
 - 0.18.64 返回键兜底实测（广告SDK模拟器新场景 `overlay_nox`：亮内容页 3.5s 后弹「遮罩 + 白卡片、无圆形 ✕」，按返回键遮罩收起）：
