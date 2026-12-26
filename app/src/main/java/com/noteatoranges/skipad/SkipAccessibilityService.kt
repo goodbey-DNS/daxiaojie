@@ -137,6 +137,9 @@ class SkipAccessibilityService : AccessibilityService() {
 
     /** 0.18.52：页内自动扫描节流（同 App 400ms 一次） */
     private val pageAutoScanAt = HashMap<String, Long>()
+
+    /** 0.18.54：页内定时补扫的排程时刻（同 App 15s 一次） */
+    private val pageRescanSchedAt = HashMap<String, Long>()
     /** 0.18.40：自动采集的截止时刻（不跟开屏窗口一起关，采集只截图不点击） */
     private val autoRuleUntil = HashMap<String, Long>()
 
@@ -1153,6 +1156,12 @@ class SkipAccessibilityService : AccessibilityService() {
         }
 
         scanAndAct(pkg, root, now, splash, windowKeyFor(pkg, event, root))
+        // 0.18.54：页内静态页补扫——静态横幅没有内容事件，靠切 App 后 2.5s / 5s 各补扫一次
+        if (!splash && now - (pageRescanSchedAt[pkg] ?: 0L) >= PAGE_RESCAN_GAP_MS) {
+            pageRescanSchedAt[pkg] = now
+            mainHandler.postDelayed({ pageInAutoScan(pkg) }, PAGE_RESCAN_DELAY_MS)
+            mainHandler.postDelayed({ pageInAutoScan(pkg) }, PAGE_RESCAN_DELAY2_MS)
+        }
         if (lastEventScanAt.size > 100) lastEventScanAt.clear()
         lastEventScanAt[pkg] = now
     }
@@ -3082,6 +3091,31 @@ class SkipAccessibilityService : AccessibilityService() {
 
 
     /** 0.18.51：页内自动目标——升级弹窗（标题词 + 页面关闭钮）/ 横幅广告（容器语义 + 子树唯一关闭钮） */
+    /** 0.18.54：页内自动扫描（供事件路径与切 App 后的定时补扫共用） */
+    private fun pageInAutoScan(pkg: String) {
+        if (foregroundPackage() != pkg) return
+        val nowP = SystemClock.elapsedRealtime()
+        if (nowP - (pageAutoScanAt[pkg] ?: 0L) < PAGE_SCAN_GAP_MS) return
+        pageAutoScanAt[pkg] = nowP
+        val rootP = currentRootOf(pkg) ?: return
+        val (w0, h0) = realScreenPx()
+        val pageHit = runCatching { findPageInAutoTarget(rootP, w0, h0) }.getOrNull()
+        traceV("page-scan $pkg hit=${pageHit?.second}")
+        if (pageHit != null) {
+            val (pNode, pRule) = pageHit
+            val gateKey = "page|$pkg|$pRule"
+            val lastP = pageHitAt[pkg] ?: 0L
+            if (!(lastP > 0L && nowP - lastP < PAGE_HIT_COOLDOWN_MS) && gate(gateKey, 1200L, 2, nowP)) {
+                commitGate(gateKey, nowP)
+                pageHitAt[pkg] = nowP
+                val detail = runCatching { pNode.text?.toString() ?: pNode.contentDescription?.toString() ?: pNode.viewIdResourceName }.getOrNull() ?: pRule
+                traceD("page-hit $pkg 「$detail」 规则=$pRule")
+                dumpTree(rootP, pkg, "page-hit")
+                clickNodeOnce(pNode)
+            }
+        }
+    }
+
     private fun findPageInAutoTarget(root: AccessibilityNodeInfo, w: Int, h: Int): Pair<AccessibilityNodeInfo, String>? {
         val q = ArrayDeque<AccessibilityNodeInfo>(); q.add(root); var visited = 0
         var upgradeTitle: AccessibilityNodeInfo? = null
@@ -3369,6 +3403,11 @@ class SkipAccessibilityService : AccessibilityService() {
 
     /** 0.18.52：页内自动扫描节流间隔 */
     const val PAGE_SCAN_GAP_MS = 400L
+
+    /** 0.18.54：页内定时补扫（切 App 后 2.5s / 5s 各补一次，同 App 15s 最多排一次） */
+    const val PAGE_RESCAN_DELAY_MS = 2500L
+    const val PAGE_RESCAN_DELAY2_MS = 5000L
+    const val PAGE_RESCAN_GAP_MS = 15000L
 
     /** 0.18.40：自动采集从「证据成立」起的截止时长（takeScreenshot 一帧约 450ms，3 秒够 3~4 帧） */
     const val AUTO_RULE_CAPTURE_WINDOW_MS = 4000L
