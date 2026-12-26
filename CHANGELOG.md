@@ -9,6 +9,15 @@
 - 单测 335 条不变；lint 无 issue；assembleRelease 成功。
 - 真机 0.18.59 复测（10:09–10:11）：58同城 3 轮 → r2 `reject=「关闭定位提示」疑似教程/引导/登录类`（负向词拦住，不再点），r1/r3 无该弹窗；头条极速 r1 仍 `HIT「跳过广告」verified`。
 
+## 0.18.59 补充实测 · 页内「快照 → 像素规则 → 命中」闭环（2026-12-26 10:33–10:40）
+
+- 步骤：appops 授 `SYSTEM_ALERT_WINDOW` + 打开「抓取悬浮窗」→ 微博冷启到首页（右下「点击领红包」挂件，`com.sina.weibo:id/close` 1064,2126–1190,2198 clickable=true）→ 点悬浮钮 → `snapshot saved …/snapshots/1798252587100_com.sina.weibo nodes=50 1220x2712` → 跳过规则 → 快照 → 微博 12-26 10:36（50 节点）→ 长按截图 ✕ 位置（弹窗「这里读得到控件节点，优先用节点规则」→「仍然建像素规则」）→ `pixel-rule-gen app=com.sina.weibo id=9e783dad-db58-409d-ab0a-748ddbc91be5 at=(1164,2175) ratio=0.954,0.802 half=37` → 保存。
+- 冷启微博（等 25s 预热后）：开屏「跳过」verified → 首页 `pixel-hit com.sina.weibo id=9e783dad… score=1.00 at=(1164,2174)`（MIUIInput 同一毫秒在 VisitorMainTabActivity 窗口记到 ACTION_DOWN/UP，点击已投递）→ 1s 后 `pixel-verify still … score=1.0 retry=1` → 0.8s 后 `pixel-verify still-final … score=1.0 tries=2`。
+- 手动 `input tap 1127 2162`（close 节点中心）、`1166 2181`、长按 120ms 都不消失（uiautomator 树里 close 节点仍在）→ 该「点击领红包」挂件的 ✕ 点了不关，属坏样本。
+- 结论：像素通道「匹配 → 点击」真机通过（score 1.00 + 事件到窗口）；「点后目标消失」这一环在该样本上为负，核验环节待换可关掉的页内广告样本（得物/抖音 tvCouponTwoPack、京东新人券、360 pw、知乎 img_close_focus）。测试用像素规则 9e783dad… 仍留在微博规则里（待定删留）。
+- **更正（10:39）**：`page-ids` 的 `collectAdIds` 只收含 ad/banner 字样的 viewId，之前据「page-ids 空」推断「微博横幅 close 不在无障碍树」不成立——本轮 `scan … ABORT nodes=802 texts=…vid=com.sina.weibo:id/close|vid=com.sina.weibo:id/rp_container_rl…` 显示 close 节点在无障碍树里（uiautomator：clickable=true，bounds 1064,2126–1190,2198）；`page-scan hit=null` 是因容器 id `rp_container_rl` 不含 ad/banner token（`findPageInAutoTarget` 的 `isAdContainer` 判据筛掉了），不是「树里看不见」。
+- **0.18.59 全量回归 31 App × 3 轮**（10:40–10:57，`sweep59`）：开屏 verified 20 轮 / 7 App（墨迹3 爱奇艺3 头条极速3 腾讯新闻3 迅雷3 知乎3 360清理2），hit 22 轮，无新误点；360清理 r2 HIT「跳过」后跳到 SpokespersonSplashActivity 未出 verified（1 例）；去哪儿/微博/抖音/抖音极速 本轮未出现开屏广告（样本随机），58同城 未再出定位弹窗。页内 page-hit 0、page-miss 10（360清理4 爱奇艺6）、无 page-miss-capture（当日额度已用）；微博像素规则 3 轮均 pixel-miss（best 0.81/0.85/0.82 < 0.90，挂件未出现）。
+
 ## 0.18.49 - 2026-12-25 · 清旧自动点版本号 2→3
 
 - 21:34 复测：360清理大师 `auto-rule-click 612,196` 仍在（0.18.47 的 `auto_pt_ver=2` 一次性清理没清掉它，因为它是在 0.18.47 之后采的）→ `clearLegacyAutoPointsOnce` 版本号 2→3，服务启动再清一次。versionCode 221。
