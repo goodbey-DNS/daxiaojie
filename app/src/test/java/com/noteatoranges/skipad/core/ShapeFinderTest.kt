@@ -8,7 +8,7 @@ import org.junit.Test
 import java.awt.image.BufferedImage
 import javax.imageio.ImageIO
 
-/** 0.18.64：形状匹配（找圆形 ✕ 关闭钮）——含 2026-12-26 淘宝飞猪礼包弹窗真实截图样本 */
+/** 0.18.64：形状匹配（找关闭 ✕）——含 2026-12-26 淘宝飞猪礼包弹窗真实截图样本；0.18.68 加「弹窗卡片区 / 右上角小区」约束 */
 class ShapeFinderTest {
 
     private fun loadLum(res: String): Triple<IntArray, Int, Int> {
@@ -18,6 +18,20 @@ class ShapeFinderTest {
         val lum = IntArray(w * h)
         for (y in 0 until h) for (x in 0 until w) lum[y * w + x] = img.raster.getSample(x, y, 0) and 0xFF
         return Triple(lum, w, h)
+    }
+
+    /** 铺一块亮卡片（白底 240）：弹窗卡片 */
+    private fun fillCard(a: IntArray, w: Int, x0: Int, y0: Int, x1: Int, y1: Int, v: Int = 240) {
+        for (y in y0..y1) for (x in x0..x1) a[y * w + x] = v
+    }
+
+    /** 在 (cx, cy) 画半径 r 的亮 ✕（细笔画：|dx|≈|dy|，线宽 1 格） */
+    private fun drawPlainX(a: IntArray, w: Int, cx: Int, cy: Int, r: Int, v: Int = 220) {
+        for (y in cy - r - 2..cy + r + 2) for (x in cx - r - 2..cx + r + 2) {
+            val dx = kotlin.math.abs(x - cx)
+            val dy = kotlin.math.abs(y - cy)
+            if (dx <= r && dy <= r && kotlin.math.abs(dx - dy) <= 1) a[y * w + x] = v
+        }
     }
 
     @Test
@@ -42,25 +56,19 @@ class ShapeFinderTest {
         assertNull(ShapeFinder.find(lum, w, h))
     }
 
-    /** 造一张「暗底 + 纯白 ✕」的合成亮度图（w=300, 中心 (150,300) r=12） */
-    private fun synthPlainX(): IntArray {
+    /** 造一张「暗底 + 亮卡片 + 卡片下方纯白 ✕」的合成亮度图（w=300, h=400, ✕ 中心 (150,300) r=12） */
+    private fun synthCardPlainX(): IntArray {
         val w = 300
         val h = 400
         val a = IntArray(w * h) { 40 }
-        val cx = 150
-        val cy = 300
-        val r = 12
-        for (y in cy - r - 2..cy + r + 2) for (x in cx - r - 2..cx + r + 2) {
-            val dx = kotlin.math.abs(x - cx)
-            val dy = kotlin.math.abs(y - cy)
-            if (dx <= r && dy <= r && kotlin.math.abs(dx - dy) <= 1) a[y * w + x] = 220
-        }
+        fillCard(a, w, 40, 110, 260, 280)
+        drawPlainX(a, w, 150, 300, 12)
         return a
     }
 
     @Test
     fun `合成暗底纯叉（无圆环）—— findPlainX 能找到、find 也能找到`() {
-        val lum = synthPlainX()
+        val lum = synthCardPlainX()
         val hit = ShapeFinder.findPlainX(lum, 300, 400)
         assertNotNull("纯 ✕ 应命中", hit)
         assertEquals("plain", hit!!.kind)
@@ -68,6 +76,43 @@ class ShapeFinderTest {
         assertEquals(0.75f, hit.cy, 0.04f)
         val any = ShapeFinder.find(lum, 300, 400)
         assertNotNull("find() 应命中（先圆环后纯叉）", any)
+    }
+
+    @Test
+    fun `卡片外的正文叉不认 —— 只有卡片时正文里的 ✕ 不算关闭钮`() {
+        val w = 300
+        val h = 400
+        val a = IntArray(w * h) { 40 }
+        fillCard(a, w, 40, 110, 260, 280)
+        drawPlainX(a, w, 150, 50, 12) // 卡片上方（y 12.5%H）暗底亮 ✕：正文 / 标题里的 ✕ 字形
+        assertNull("卡片外正文里的 ✕ 不算", ShapeFinder.findPlainX(a, w, h))
+        assertNull(ShapeFinder.find(a, w, h))
+    }
+
+    @Test
+    fun `右上角小区纯叉也能认（无卡片）`() {
+        val w = 300
+        val h = 400
+        val a = IntArray(w * h) { 40 }
+        drawPlainX(a, w, 240, 60, 12) // (0.80W, 0.15H)，右上角小区内
+        val hit = ShapeFinder.find(a, w, h)
+        assertNotNull("角标 ✕ 应命中", hit)
+        assertTrue("命中种类应是 round 或 plain", hit!!.kind == "round" || hit.kind == "plain")
+        assertEquals(0.80f, hit.cx, 0.05f)
+        assertEquals(0.15f, hit.cy, 0.05f)
+        assertNull("卡片区搜索（findPlainX）不认角标", ShapeFinder.findPlainX(a, w, h))
+    }
+
+    @Test
+    fun `卡片靠上时 y20 百分号以上的叉也能扫到`() {
+        val w = 300
+        val h = 400
+        val a = IntArray(w * h) { 40 }
+        fillCard(a, w, 40, 20, 260, 70) // 卡片 y 5%~17.5%
+        drawPlainX(a, w, 150, 79, 6) // ✕ 在 y 19.75%（旧搜索下限 20% 之外）
+        val hit = ShapeFinder.findPlainX(a, w, h)
+        assertNotNull("靠上卡片的 ✕ 应命中", hit)
+        assertEquals(0.1975f, hit!!.cy, 0.02f)
     }
 
     @Test
@@ -96,9 +141,10 @@ class ShapeFinderTest {
 
     @Test
     fun `合成图上的圆环加叉也能找到`() {
-        // 200×400 网格：底 40；圆心 (100, 300)、半径 16；圆环+两条对角线亮 220
+        // 200×400 网格：底 40；亮卡片 20..180 × 100..250；圆心 (100, 300)、半径 16；圆环+两条对角线亮 220
         val w = 200; val h = 400
         val a = IntArray(w * h) { 40 }
+        fillCard(a, w, 20, 100, 180, 250, 235)
         val cx = 100; val cy = 300
         for (y in 0 until h) for (x in 0 until w) {
             val dx = x - cx; val dy = y - cy

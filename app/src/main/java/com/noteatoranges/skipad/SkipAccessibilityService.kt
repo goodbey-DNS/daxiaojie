@@ -185,6 +185,9 @@ class SkipAccessibilityService : AccessibilityService() {
         val at: Long,
     )
 
+    /** 0.18.68：上次因输入法弹出跳过遮罩处理的 App（只用于日志去重） */
+    private var imeSkipPkg: String? = null
+
     /** 像素规则未命中诊断的节流时间戳（同包 [PIXEL_MISS_TRACE_GAP_MS] 一条） */
     private val lastPixelMissAt = HashMap<String, Long>()
 
@@ -2061,8 +2064,9 @@ class SkipAccessibilityService : AccessibilityService() {
      *
      * 淘宝这类弹窗无障碍树里没节点，用户建的像素规则也常对不上；换一条只看画面的路：
      * 每 [OVERLAY_GAP_MS] 截一张屏，看画面是不是突然被压暗（遮罩）+ 中间亮卡片（弹窗）。
-     * 命中后在 [handleOverlayShot] 里：先 [ShapeFinder] 找圆形 ✕ 点击，找不到就按返回键，
-     * 1 秒后截图核验；失败记 [OVERLAY_FAIL_COOLDOWN_MS] 冷却，不再反复按。
+     * 命中后在 [handleOverlayShot] 里：[ShapeFinder] 在弹窗卡片区 / 右上角小区找 ✕（圆环或纯 ✕）
+     * 点击，找不到就只记 `overlay-nox` 不动手（0.18.67 起不再按返回键）；1 秒后截图核验，
+     * 失败记 [OVERLAY_FAIL_COOLDOWN_MS] 冷却，不再反复点。
      */
     private fun maybeOverlayWatch(pkg: String, now: Long) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
@@ -2088,6 +2092,16 @@ class SkipAccessibilityService : AccessibilityService() {
         if (foregroundPackage() != pkg) return
         // 0.18.67：登录 / 账号页不做遮罩弹窗治理（大众点评 LoginLiteActivity「登录领券」不是广告）
         if (OverlayGate.isLoginLikeActivity(lastActivityClass[pkg])) return
+        // 0.18.68：输入法弹出时不处理——输入 / 搜索 / 登录页的键盘会改变画面亮度画像，别在输字时乱点
+        if (isImeVisible()) {
+            if (imeSkipPkg != pkg) {
+                imeSkipPkg = pkg
+                traceV("overlay-ime $pkg 输入法已弹出，跳过")
+            }
+            scheduleOverlayTick(pkg, 1500L)
+            return
+        }
+        imeSkipPkg = null
         val pm = getSystemService(PowerManager::class.java)
         if (pm != null && !pm.isInteractive) {
             // 0.18.66：熄屏不拍（省电；也不拿黑屏当画面），等它亮屏后再续
@@ -2120,6 +2134,12 @@ class SkipAccessibilityService : AccessibilityService() {
         overlayShot(pkg)
         // 0.18.66：拍完自己排下一拍——页面静止、没有无障碍事件时也能继续看
         scheduleOverlayTick(pkg, gap)
+    }
+
+    /** 0.18.68：输入法窗口是否在屏（有 INPUT_METHOD 窗口就算；拿不到窗口列表当没有） */
+    private fun isImeVisible(): Boolean {
+        val ws = runCatching { windows?.toList() ?: emptyList() }.getOrDefault(emptyList())
+        return ws.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
     }
 
     /** 0.18.66：刚切进 App 的前 [OVERLAY_FAST_WINDOW_MS] 快节拍（2.2s）；之后放慢（6s）省电 */
