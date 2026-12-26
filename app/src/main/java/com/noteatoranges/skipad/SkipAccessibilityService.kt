@@ -3129,6 +3129,17 @@ class SkipAccessibilityService : AccessibilityService() {
             }
         }
         traceV("page-scan $pkg hit=${pageHit?.second}")
+        // 0.18.58：页内漏跳回执 + 自动快照（只认树里可见的广告证据；24h/App 一次，同开屏 missCapture 限频）
+        if (pageHit == null && runCatching { treeHasAdEvidence(scanRoot) }.getOrDefault(false)) {
+            val nowM = System.currentTimeMillis()
+            if (EnginePrefs.missCaptureAllowed(this, pkg, nowM)) {
+                EnginePrefs.markMissCapture(this, pkg, nowM)
+                traceI("page-miss-capture $pkg")
+                snapshotCapture.takeSnapshot()
+            } else {
+                traceV("page-miss $pkg")
+            }
+        }
         if (pageHit == null) {
             // 0.18.57：全部同包窗口各打一行（主树 ids 空时看其它窗口里有没有 ad/banner）
             val winsP = runCatching { windows?.toList() }.getOrNull().orEmpty()
