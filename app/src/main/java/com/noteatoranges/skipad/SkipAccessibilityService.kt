@@ -409,6 +409,16 @@ class SkipAccessibilityService : AccessibilityService() {
      */
     private var hotMissEvidence = false
 
+    /**
+     * 0.18.63：本轮热窗口内是否扫到过带文字的页面（App 自己的业务页）。
+     *
+     * sweep62 实测残留：小米社区 / 去哪儿 / 大众点评 冷启后已进到自己的首页或登录页
+     * （扫到「消息」「登录/注册」等文字），随后 1~4 个节点的登录加载页过 bare → 截图
+     * mean 21..244 → 被当证据记 splash-miss（5 次全是这种误判，页面里没有开屏广告）。
+     * 裸页截图证据只对「整轮热窗都没见过文字」的无文字开屏页成立；见过文字后不再当漏跳证据。
+     */
+    private var hotSawText = false
+
     /** 0.18.61：本轮热窗口里 bare 证据是否已经截过一帧确认（每窗口最多一次，防反复截图） */
     private var bareShotPkg: String? = null
 
@@ -1476,6 +1486,10 @@ class SkipAccessibilityService : AccessibilityService() {
         // 页内（0.18.14 起）不再跑任何自动通道：页内弹窗只靠用户手动快照建的规则
         if (hit == null && pixelRules.isNotEmpty()) schedulePixelCheck(pkg, splash)
         if (hit == null) {
+            // 0.18.63：本轮扫到过带文字的页面 → 已经进了业务页，后面的裸页截图不再当开屏证据
+            if (splash && isHot(now) && !hotSawText && runCatching { treeHasAnyText(root) }.getOrDefault(false)) {
+                hotSawText = true
+            }
             // 0.18.25 漏跳回执的取证：开屏窗口内没命中时，隔几轮看一眼这页有没有广告迹象。
             // 只读不点；命中一次就不再查（hotAdEvidence 已是 true）。
             // 0.18.33：同包其它窗口也一起看（百度 mobads 把跳过钮放独立窗口、主窗口只有 1 个节点，
@@ -1687,10 +1701,14 @@ class SkipAccessibilityService : AccessibilityService() {
                             val lum = autoRuleLum(bitmap) ?: return
                             val mean = lum.sum().toLong() / lum.size
                             if (mean in 21..244) {
-                                hotAdEvidence = true
-                                hotMissEvidence = true
-                                traceV("splash-evidence $pkg scan=$hotScanCount bare=true shot=1 mean=$mean")
-                                maybeMissAutoCapture(pkg)
+                                if (hotSawText) {
+                                    traceV("bare-shot-text-skip $pkg mean=$mean 本轮已见文字页，不算开屏证据")
+                                } else {
+                                    hotAdEvidence = true
+                                    hotMissEvidence = true
+                                    traceV("splash-evidence $pkg scan=$hotScanCount bare=true shot=1 mean=$mean")
+                                    maybeMissAutoCapture(pkg)
+                                }
                             } else {
                                 traceV("bare-blank-skip $pkg mean=$mean")
                             }
@@ -1939,6 +1957,7 @@ class SkipAccessibilityService : AccessibilityService() {
         hotHitCount = 0
         hotAdEvidence = false
         hotMissEvidence = false
+        hotSawText = false
         bareShotPkg = null
         setNotifTimeout(HOT_NOTIF_TIMEOUT)
         scheduleActiveScan()
@@ -2883,6 +2902,31 @@ class SkipAccessibilityService : AccessibilityService() {
             }
         }
         return NodeGates.looksLikeMainPage(n, classes)
+    }
+
+    /**
+     * 0.18.63：这棵树里有没有文字（text 或 contentDescription）。
+     *
+     * 只看前 [PAGE_SHAPE_MAX_NODES] 个节点就够——业务页第一批子节点里就全是文字；
+     * 用来给裸页截图证据把关：本轮扫到过文字 → 已经进了业务页，不是开屏广告阶段。
+     */
+    private fun treeHasAnyText(root: AccessibilityNodeInfo?): Boolean {
+        root ?: return false
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var n = 0
+        while (queue.isNotEmpty() && n <= PAGE_SHAPE_MAX_NODES) {
+            val cur = queue.removeFirst()
+            n++
+            val t = runCatching { cur.text?.toString() }.getOrNull()
+            val d = runCatching { cur.contentDescription?.toString() }.getOrNull()
+            if (!t.isNullOrBlank() || !d.isNullOrBlank()) return true
+            val c = runCatching { cur.childCount }.getOrDefault(0)
+            for (i in 0 until minOf(c, 20)) {
+                runCatching { cur.getChild(i) }.getOrNull()?.let { queue.add(it) }
+            }
+        }
+        return false
     }
 
     /**

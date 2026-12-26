@@ -2,6 +2,16 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.63 - 2026-12-26 · bare 截图证据加「本轮已见文字页」门槛：sweep62 的 5 次 splash-miss 误报消掉
+
+- 问题（sweep62 实测）：0.18.62 后豆包 3 次 splash-miss 已消（weak-main），但还剩 5 次：小米社区 3（mean 224/244/233）、去哪儿 1（230）、大众点评 1（112）——截图都是 App 自己的启动图→首页/登录弹窗，没有开屏广告，却 `splash-evidence … bare=true shot=1` → `hotMissEvidence=true` → `splash-miss`。
+- 根因：`maybeBareEvidenceByShot()` 截图 `mean in 21..244` 直接置 `hotMissEvidence=true`；这几轮热窗里早已扫到过 App 业务页文字（小米社区/大众点评首页 100~146 节点，去哪儿「登录/注册」），不是开屏页阶段。
+- 改：新增 `hotSawText`（`enterHotWindow` 复位）——`scanAndAct` 没命中时若 `treeHasAnyText(root)`（前 60 节点有 text/desc）置 true；`maybeBareEvidenceByShot` 截图通过但 `hotSawText=true` → `bare-shot-text-skip … 本轮已见文字页，不算开屏证据`，不置 `hotAdEvidence` / `hotMissEvidence`、不抓快照。强证据（imgLike / adEv）与 `splash-evidence-weak-main` 门槛不变。
+- 影响：见过文字的业务页之后，裸页截图不再当漏跳证据（无文字开屏页整轮无文字，仍成立）；`hotAdEvidence` 语义不变（evAllow 仍用）。
+- versionCode 235；单测 335；lint 无 issue；assembleRelease。
+- **0.18.63 全量回归 31 App × 3 轮**（15:04–15:21，`sweep63`）：开屏 verified 20 轮 / 8 App（墨迹3 360清理2 爱奇艺2 去哪儿1 头条极速3 腾讯新闻3 迅雷3 知乎3），hit 21 轮，无新误点；**`splash-miss` 0**（sweep62 的 5 次误报全消）、`splash-evidence-weak-main` 6（豆包3 / 大众点评1 / 爱奇艺1 / UC1）、`bare-shot-text-skip` 3（小米社区 3 轮 235/232/222）、`bare-blank-skip` 6、`miss-auto-capture` 0、`page-miss-capture` 0。
+- verified 比 sweep62 少 1 轮：爱奇艺 r3 广告创意是「跳过」倒计时（`reject=「5」祖先过大且自身不可点`）、360清理 r3 命中后跳 SpokespersonSplashActivity 未 verified（0.18.59 已知个例），均与本次改动无关。
+
 ## 0.18.62 - 2026-12-26 · 回执/自动快照的证据门槛：像主界面的页（inAppPage）不再因 adEv 记回执
 
 - 问题（sweep61 残留）：豆包输入法冷启进设置页（inAppPage=true，88 节点），页里「已关闭」文本 + 数字让 `treeHasAdEvidence` 判 `ad=true` → 记 `splash-miss`（3/3 轮）并占快照额度。
