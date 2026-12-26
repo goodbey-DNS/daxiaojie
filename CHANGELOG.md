@@ -20,7 +20,7 @@
 - 11:00–11:05 换样本找可关掉的页内弹窗：知乎首页只有信息流（无顶部横幅 `img_close_focus`）、得物首页无券包弹窗（`tvCouponTwoPack`）、抖音首页无券包弹窗、京东跳登录页（`NewLoginActivity`）→ 本轮未拿到可关掉的页内弹窗样本，像素核验环仍待验。
 - **11:06–11:08 像素核验环验通（普通弹窗样本）**：知乎「未登录」→ 登录页（SocialOauthActivity → DealLoginActivity，`com.zhihu.android:id/close` 60,153–120,213）→ 悬浮钮抓快照 `1798254373305_com.zhihu.android nodes=10` → 长按 ✕ → 仍然建像素规则 → `pixel-rule-gen app=com.zhihu.android id=bc652476-4eda-44ec-8839-e80480e54344 at=(83,184) ratio=0.068,0.0678 half=37`。
 - 冷启知乎：开屏 `HIT「跳过3」191x90` verified → 点「未登录」→ 登录页 → `scan com.zhihu.android 2ms: null` → `pixel-hit … score=1.00 at=(83,183)` → `cooldown 570ms` → `wsc … MainActivity`（登录页关掉回首页）→ **`pixel-verify ok … tries=1`** → 之后 `pixel-miss best=0.896`（目标已消失）。
-- 11:09 清理：删知乎像素规则 bc652476 与微博像素规则 9e783dad（规则列表回到「还没有自建规则」）；关「抓取悬浮窗」开关（`bubble_switch` checked=false，`bubble-hide ok`）；`appops set … SYSTEM_ALERT_WINDOW ignore` 还原。残留：2 个测试快照（微博 12-26 10:36 50 节点、知乎 12-26 11:06 10 节点）未删。
+- 11:09 清理：删知乎像素规则 bc652476 与微博像素规则 9e783dad（规则列表回到「还没有自建规则」）；关「抓取悬浮窗」开关（`bubble_switch` checked=false，`bubble-hide ok`）；`appops set … SYSTEM_ALERT_WINDOW ignore` 还原。11:12 删测试快照：微博 10:36（50 节点）、微博 10:35（0 节点，本轮冷启自动抓的）、知乎 11:06（10 节点）→ 微博回 1 份（12-25 07:45）、知乎回 2 份（09:56 + 12-25），到测试前状态。
 
 ## 0.18.49 - 2026-12-25 · 清旧自动点版本号 2→3
 
