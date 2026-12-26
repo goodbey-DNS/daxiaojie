@@ -13,7 +13,8 @@
 - 真机（ac250e7d，0.18.67）：
   - 模拟器 `overlay_nox`：`overlay-shot mean=124 cb=0.26 prev=240` → `overlay-nox com.mock.adsdk 无 ✕ 形状，不动手`（无 trigger）✓
   - 模拟器 `overlay_plainx`（新场景：遮罩+白卡+卡片下方纯 ✕ 无圆环）：`overlay-trigger action=shape kind=plain score=209.0 at=(610,2062)` → `overlay-ok before=124 after=242` ✓
-- 单测 353（+3：isLoginLikeActivity、合成纯叉、全黑全白）；versionCode 239；lint 无 issue；assembleRelease。本版未重跑 31×3 全量 sweep。
+- **0.18.67 全量回归 31 App × 3 轮**（12-27 06:51–07:07，`sweep67`）：verified 25 轮 / 9 App（墨迹3 360清理3 爱奇艺2 去哪儿3 微博2 头条极速3 腾讯新闻3 迅雷3 知乎3），hit 30；`splash-miss` 1（爱奇艺 r3「跳过 5」被倒计时数字闸 `reject=「5」` 拦下）、`miss-auto-capture` 2（腾讯新闻 r3 / 迅雷 r1：证据先成立先抓快照，随后 HIT verified）、`page-miss-capture` 2（豆包 r1 / 360清理 r1）、`overlay-trigger` 0、`overlay-dim` 1（快手极速版 r2 cb 0.06）；无新误点、登录弹窗被关 0 例。
+- 单测 353（+3：isLoginLikeActivity、合成纯叉、全黑全白）；versionCode 239；lint 无 issue；assembleRelease。
 
 ## 0.18.66 - 2026-12-26 · 遮罩监控自驱动循环（静态页也看）+ 前 30 秒快 / 之后 6 秒慢（省电）
 
