@@ -18,6 +18,9 @@
 - **更正（10:39）**：`page-ids` 的 `collectAdIds` 只收含 ad/banner 字样的 viewId，之前据「page-ids 空」推断「微博横幅 close 不在无障碍树」不成立——本轮 `scan … ABORT nodes=802 texts=…vid=com.sina.weibo:id/close|vid=com.sina.weibo:id/rp_container_rl…` 显示 close 节点在无障碍树里（uiautomator：clickable=true，bounds 1064,2126–1190,2198）；`page-scan hit=null` 是因容器 id `rp_container_rl` 不含 ad/banner token（`findPageInAutoTarget` 的 `isAdContainer` 判据筛掉了），不是「树里看不见」。
 - **0.18.59 全量回归 31 App × 3 轮**（10:40–10:57，`sweep59`）：开屏 verified 20 轮 / 7 App（墨迹3 爱奇艺3 头条极速3 腾讯新闻3 迅雷3 知乎3 360清理2），hit 22 轮，无新误点；360清理 r2 HIT「跳过」后跳到 SpokespersonSplashActivity 未出 verified（1 例）；去哪儿/微博/抖音/抖音极速 本轮未出现开屏广告（样本随机），58同城 未再出定位弹窗。页内 page-hit 0、page-miss 10（360清理4 爱奇艺6）、无 page-miss-capture（当日额度已用）；微博像素规则 3 轮均 pixel-miss（best 0.81/0.85/0.82 < 0.90，挂件未出现）。
 - 11:00–11:05 换样本找可关掉的页内弹窗：知乎首页只有信息流（无顶部横幅 `img_close_focus`）、得物首页无券包弹窗（`tvCouponTwoPack`）、抖音首页无券包弹窗、京东跳登录页（`NewLoginActivity`）→ 本轮未拿到可关掉的页内弹窗样本，像素核验环仍待验。
+- **11:06–11:08 像素核验环验通（普通弹窗样本）**：知乎「未登录」→ 登录页（SocialOauthActivity → DealLoginActivity，`com.zhihu.android:id/close` 60,153–120,213）→ 悬浮钮抓快照 `1798254373305_com.zhihu.android nodes=10` → 长按 ✕ → 仍然建像素规则 → `pixel-rule-gen app=com.zhihu.android id=bc652476-4eda-44ec-8839-e80480e54344 at=(83,184) ratio=0.068,0.0678 half=37`。
+- 冷启知乎：开屏 `HIT「跳过3」191x90` verified → 点「未登录」→ 登录页 → `scan com.zhihu.android 2ms: null` → `pixel-hit … score=1.00 at=(83,183)` → `cooldown 570ms` → `wsc … MainActivity`（登录页关掉回首页）→ **`pixel-verify ok … tries=1`** → 之后 `pixel-miss best=0.896`（目标已消失）。
+- 11:09 清理：删知乎像素规则 bc652476 与微博像素规则 9e783dad（规则列表回到「还没有自建规则」）；关「抓取悬浮窗」开关（`bubble_switch` checked=false，`bubble-hide ok`）；`appops set … SYSTEM_ALERT_WINDOW ignore` 还原。残留：2 个测试快照（微博 12-26 10:36 50 节点、知乎 12-26 11:06 10 节点）未删。
 
 ## 0.18.49 - 2026-12-25 · 清旧自动点版本号 2→3
 
