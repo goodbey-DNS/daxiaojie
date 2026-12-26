@@ -3099,7 +3099,22 @@ class SkipAccessibilityService : AccessibilityService() {
         pageAutoScanAt[pkg] = nowP
         val rootP = currentRootOf(pkg) ?: return
         val (w0, h0) = realScreenPx()
-        val pageHit = runCatching { findPageInAutoTarget(rootP, w0, h0) }.getOrNull()
+        // 0.18.55：主窗口树找不到再看同包其它窗口（微博 banner 不在 rootInActiveWindow 树里）
+        var scanRoot = rootP
+        var pageHit = runCatching { findPageInAutoTarget(rootP, w0, h0) }.getOrNull()
+        if (pageHit == null) {
+            var extra = 0
+            val wins = runCatching { windows?.toList() ?: emptyList() }.getOrDefault(emptyList())
+            for (win in wins) {
+                if (extra >= 2) break
+                val r = runCatching { win.root }.getOrNull() ?: continue
+                if (sameRoot(r, rootP)) continue
+                if (runCatching { r.packageName?.toString() }.getOrNull() != pkg) continue
+                extra++
+                val h2 = runCatching { findPageInAutoTarget(r, w0, h0) }.getOrNull()
+                if (h2 != null) { pageHit = h2; scanRoot = r; break }
+            }
+        }
         traceV("page-scan $pkg hit=${pageHit?.second}")
         if (pageHit != null) {
             val (pNode, pRule) = pageHit
@@ -3110,7 +3125,7 @@ class SkipAccessibilityService : AccessibilityService() {
                 pageHitAt[pkg] = nowP
                 val detail = runCatching { pNode.text?.toString() ?: pNode.contentDescription?.toString() ?: pNode.viewIdResourceName }.getOrNull() ?: pRule
                 traceD("page-hit $pkg 「$detail」 规则=$pRule")
-                dumpTree(rootP, pkg, "page-hit")
+                dumpTree(scanRoot, pkg, "page-hit")
                 clickNodeOnce(pNode)
             }
         }
