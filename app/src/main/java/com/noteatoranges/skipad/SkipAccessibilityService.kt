@@ -3091,6 +3091,19 @@ class SkipAccessibilityService : AccessibilityService() {
 
 
     /** 0.18.51：页内自动目标——升级弹窗（标题词 + 页面关闭钮）/ 横幅广告（容器语义 + 子树唯一关闭钮） */
+    /** 0.18.56 诊断：树里含 ad/banner 字样的 viewId（最多 8 个） */
+    private fun collectAdIds(root: AccessibilityNodeInfo): String {
+        val ids = ArrayList<String>(8)
+        val q = ArrayDeque<AccessibilityNodeInfo>(); q.add(root); var v = 0
+        while (q.isNotEmpty() && v++ < 300) {
+            val n = q.removeFirst()
+            val vid = runCatching { n.viewIdResourceName }.getOrNull()?.substringAfterLast('/') ?: ""
+            if (vid.isNotEmpty() && (vid.contains("ad", ignoreCase = true) || vid.contains("banner", ignoreCase = true)) && ids.size < 8) ids.add(vid)
+            for (i in 0 until minOf(runCatching { n.childCount }.getOrDefault(0), 32)) runCatching { n.getChild(i) }.getOrNull()?.let { q.add(it) }
+        }
+        return ids.joinToString(",")
+    }
+
     /** 0.18.54：页内自动扫描（供事件路径与切 App 后的定时补扫共用） */
     private fun pageInAutoScan(pkg: String) {
         if (foregroundPackage() != pkg) return
@@ -3116,6 +3129,7 @@ class SkipAccessibilityService : AccessibilityService() {
             }
         }
         traceV("page-scan $pkg hit=${pageHit?.second}")
+        if (pageHit == null) traceV("page-ids $pkg win=${runCatching { windows?.size }.getOrNull() ?: -1} ids=${collectAdIds(scanRoot)}")
         if (pageHit != null) {
             val (pNode, pRule) = pageHit
             val gateKey = "page|$pkg|$pRule"
