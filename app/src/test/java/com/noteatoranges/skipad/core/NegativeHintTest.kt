@@ -27,6 +27,8 @@ class NegativeHintTest {
         // 老词表里的引导类照旧拦
         assertTrue(negativeHintHit("跳过新手引导"))
         assertTrue(negativeHintHit("skip tutorial"))
+        // 0.18.59：58同城首页定位弹窗的关闭按钮
+        assertTrue(negativeHintHit("关闭定位提示"))
     }
 
     @Test

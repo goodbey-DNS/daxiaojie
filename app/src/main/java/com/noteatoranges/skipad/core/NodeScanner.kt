@@ -489,6 +489,10 @@ internal val NEGATIVE_HINTS = listOf(
     "tutorial", "guide", "walkthrough", "intro", "onboard",
     // 登录 / 注册族：关闭按钮的文案或 desc 常写「关闭登录」「关闭登录页」
     "登录", "登陆", "login", "sign in", "signin", "sign up", "signup", "注册", "register",
+    // 0.18.59：系统提示弹窗族——58同城首页定位弹窗的关闭按钮 desc 是「关闭定位提示」（66x66），
+    // 被 `splash-close-text` 的前缀「关闭」命中并点掉；定位/通知弹窗不是广告，一律不碰。
+    // 注意不能拦「关闭提示按钮」——那是头条系开屏广告的关闭钮（NegativeHintTest 钉着）
+    "定位",
 )
 
 /** 0.18.38：负向词命中判定（文本或 viewId 任一处出现即算）。空串不算。 */
