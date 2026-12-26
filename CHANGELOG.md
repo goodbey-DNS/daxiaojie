@@ -2,6 +2,13 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.59 - 2026-12-26 · 负向词补「定位」：58同城首页定位弹窗关闭钮不再误点
+
+- 0.18.58 页内回归 31 App × 3 轮（09:53–10:08，`sweep58`）：58 同城 r1 命中「关闭定位提示」66x66 规则=splash-close-text → 首页定位弹窗的关闭钮被当开屏关闭点掉（no-ad-evidence），属误点。
+- 改：`core/NodeScanner.kt` `NEGATIVE_HINTS` 补「定位」；NegativeHintTest 加 `关闭定位提示` 断言（「关闭提示按钮」反向断言仍在，头条系开屏关闭钮不受影响）。versionCode 231。
+- 单测 335 条不变；lint 无 issue；assembleRelease 成功。
+- 真机 0.18.59 复测（10:09–10:11）：58同城 3 轮 → r2 `reject=「关闭定位提示」疑似教程/引导/登录类`（负向词拦住，不再点），r1/r3 无该弹窗；头条极速 r1 仍 `HIT「跳过广告」verified`。
+
 ## 0.18.49 - 2026-12-25 · 清旧自动点版本号 2→3
 
 - 21:34 复测：360清理大师 `auto-rule-click 612,196` 仍在（0.18.47 的 `auto_pt_ver=2` 一次性清理没清掉它，因为它是在 0.18.47 之后采的）→ `clearLegacyAutoPointsOnce` 版本号 2→3，服务启动再清一次。versionCode 221。
@@ -18,6 +25,8 @@
 - 微博横幅：`page-scan hit=null` 多次，`page-ids win=1/3` 各同包窗口 ids 全空 → `ad_bg_container`/`close` **不在无障碍树里**（uiautomator dump 能看到 ≠ 服务能读到）→ 页内自动通道对其无解，只能手动像素规则。
 - 美团外卖 `banner_placeholder closes=0`（容器无关闭钮，样本不成立）。
 - 未写测试新增（335 条不变）；lint 无 issue；各版 `assembleRelease` 成功并装机。
+- **0.18.58 页内回归 31 App × 3 轮**（09:53–10:08，`sweep58`）：开屏 verified 30 轮 / 12 App（墨迹3 360清理3 爱奇艺3 去哪儿3 微博3 头条极速3 腾讯新闻3 迅雷3 抖音2 抖音极速1 知乎2 58同城1），其中 58同城 r1 是误点（已由 0.18.59 修），其余 29 轮正常 → 0.18.52 早退分支改动**未影响开屏**（路径 diff 只有页内）；
+- 页内：`page-hit` 0 次；`page-miss` 7 次（360清理 3、爱奇艺 4）；**`page-miss-capture` 首次跑出**——爱奇艺 r2 `page-scan hit=null` → `page-miss-capture` → `snapshot saved …/snapshots/1798250277148_com.qiyi.video nodes=83 1220x2712`（页面 `tv_dsp_badge` 广告证据）；同 App r3 只打 `page-miss`（24h 额度已用，符合预期）。
 
 ## 0.18.52 - 2026-12-25 · 页内自动通道修「死代码」：不再被无规则早退挡掉
 
