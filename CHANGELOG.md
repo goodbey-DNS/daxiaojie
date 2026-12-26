@@ -6,6 +6,19 @@
 
 - 21:34 复测：360清理大师 `auto-rule-click 612,196` 仍在（0.18.47 的 `auto_pt_ver=2` 一次性清理没清掉它，因为它是在 0.18.47 之后采的）→ `clearLegacyAutoPointsOnce` 版本号 2→3，服务启动再清一次。versionCode 221。
 
+## 0.18.53 ~ 0.18.58 - 2026-12-26 · 页内自动通道打通与诊断（百度升级弹窗命中；微博横幅树里不可见）
+
+- 0.18.53：页内自动通道加诊断日志 `page-scan hit=?` / `page-adc <vid> closes=N` / `page-upg close=?`。
+- 0.18.54：页内静态页定时补扫——切 App 后 2.5s / 5s 各补扫一次（`pageInAutoScan`），不再只靠内容事件触发。
+- 0.18.55：`pageInAutoScan` 主树找不到时再扫同包其它窗口（`windows` 里同 pkg 的 root，最多 2 个）。
+- 0.18.56：诊断 `page-ids $pkg win=N ids=…`（主树含 ad/banner 的 viewId）。
+- 0.18.57：`page-ids` 改遍历全部同包窗口，各打 ids。
+- 0.18.58：页内漏跳回执 + 自动快照——`pageHit==null && treeHasAdEvidence(scanRoot)` → 24h/App 一次 `page-miss-capture` + `takeSnapshot()`，否则 `page-miss`。
+- 真机实测：**百度升级弹窗是页内唯一真实命中**（09:59:27 `page-upg close=true` → `page-hit 「关闭」规则=page-upgrade-close`；再启动首页无该弹窗）。
+- 微博横幅：`page-scan hit=null` 多次，`page-ids win=1/3` 各同包窗口 ids 全空 → `ad_bg_container`/`close` **不在无障碍树里**（uiautomator dump 能看到 ≠ 服务能读到）→ 页内自动通道对其无解，只能手动像素规则。
+- 美团外卖 `banner_placeholder closes=0`（容器无关闭钮，样本不成立）。
+- 未写测试新增（335 条不变）；lint 无 issue；各版 `assembleRelease` 成功并装机。
+
 ## 0.18.52 - 2026-12-25 · 页内自动通道修「死代码」：不再被无规则早退挡掉
 
 - 0.18.51 的 `findPageInAutoTarget` 写在 `scanAndAct` 的「无用户规则/像素规则就早退」之后 → 页内没用户规则的 App 永远跑不到（22:38 复测 page-hit=0 的原因）。
