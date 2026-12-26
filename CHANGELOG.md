@@ -8,6 +8,8 @@
 - 改：`SkipAccessibilityService` 证据判定分强弱——强证据（`imgLike` 全屏媒体 / `adEv` 广告词或 SDK 前缀 viewId）直接成立；`bare`（白屏）只当候选，走 `maybeBareEvidenceByShot`：截一帧看亮度，`mean in 21..244`（非空白页）才算证据，否则 `bare-blank-skip` 不置 `hotAdEvidence`（不抓快照、不记 splash-miss 回执）。每轮热窗口最多截一次（`bareShotPkg`，进窗口重置）。
 - 影响：无广告 App 的白屏不再触发自动快照/漏跳回执；UC 类无文字开屏页（有画面）仍成立。`hotAdEvidence` 语义不变（evAllow / 回执 / 自动快照都走它）。
 - versionCode 233；单测 335；lint 无 issue；assembleRelease。
+- **0.18.61 全量回归 31 App × 3 轮**（13:20–13:37，`sweep61`）：开屏 verified 22 轮 / 8 App（墨迹3 360清理3 爱奇艺3 去哪儿3 头条极速3 腾讯新闻3 迅雷3 知乎1），hit 24 轮，无新误点；本轮 `miss-auto-capture` 0、`page-miss-capture` 0（无新快照）。`splash-evidence-weak` 40 次 → `bare-blank-skip` 12 次：作业帮3（254）、UC3（254）、腾讯新闻1（253）、迅雷3（252）、知乎2（252）；shot 通过 3 次：去哪儿 238、小米社区 232/237（非空白 → 证据成立，小米社区仍记 splash-miss×2）。豆包输入法仍是 `ad=true`（设置页「广告」字样）→ splash-miss×3（未改）。
+- **模拟器验证 bare 非空白**（`bare_color` 场景，纯色渐变无文字）：`splash-evidence-weak bare=true` → `splash-evidence … bare=true shot=1 mean=125` → 证据成立；mock 包当日 24h 快照额度早前已用（page-miss-capture），故无 `miss-auto-capture` 行。
 
 ## 0.18.60 - 2026-12-26 · 页内自动通道去掉文字判据（只认 viewId 结构）
 
