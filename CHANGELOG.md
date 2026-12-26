@@ -2,6 +2,15 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.65 - 2026-12-26 · 返回键兜底实测 + 形状匹配 MIN_SCORE 阈值 + 规则页「页内遮罩弹窗治理」开关
+
+- 0.18.64 返回键兜底实测（广告SDK模拟器新场景 `overlay_nox`：亮内容页 3.5s 后弹「遮罩 + 白卡片、无圆形 ✕」，按返回键遮罩收起）：
+  - 首测：`ShapeFinder` 把页面标题里的「✕」字形误配成圆 ✕（score=21.7 @ (426,550)）→ 点了没反应 → `overlay-fail action=shape before=124 after=124` → 60s 冷却。暴露低分误配。
+  - 改：`ShapeFinder.MIN_SCORE = 35f`（淘宝真 ✕ 实测 68；误配 21.7）——低于下限不算命中 → 走返回键兜底。
+  - 复测（0.18.65，ac250e7d）：`overlay-shot mean=124 cb=0.26 prev=240` → `overlay-trigger com.mock.adsdk action=back prev=240 cur=124 cb=0.26` → `overlay-ok action=back before=124 after=240`。
+- 设置页：规则页（`activity_rules.xml`）新增「页内遮罩弹窗治理（图像）」卡片 + `overlay_watch_switch`（`RulesActivity` 读写 `EnginePrefs.overlayWatchEnabled`），默认开、可手动关。实测：开关关掉后重进页面仍为关（持久化）→ 跑 overlay_nox 场景 0 条 overlay 日志、不触发；再打开恢复 true。
+- 单测 350（+1：`overlay_nox_305x678.png` 真实截图样本断言 `findRoundX` 返回 null；淘宝样本断言 score ≥ MIN_SCORE）；versionCode 237；lint 无 issue。
+
 ## 0.18.64 - 2026-12-26 · 页内「遮罩弹窗」图像治理：遮罩检测 → 形状匹配点 ✕ / 返回键 → 截图核验
 
 - 问题（晨哥实拍：淘宝飞猪礼包弹窗）：这类弹窗无障碍树没节点（0.18.12 已记录），用户快照建的像素规则也对不上（模板 72×72 里大半是会变的页面背景 + 弹窗位置/大小/背景每次都变）。换一条只看画面的路。

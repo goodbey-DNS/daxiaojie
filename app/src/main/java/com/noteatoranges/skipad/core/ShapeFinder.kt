@@ -33,6 +33,13 @@ object ShapeFinder {
     /** 圈内对角（✕ 笔画）比轴心方向至少亮这么多 */
     const val CROSS_MIN_DIFF = 25
 
+    /**
+     * 分数下限：真圆 ✕ 的分数在 ~68（淘宝飞猪弹窗样本）；普通文字/图标偶尔凑出圈+叉的
+     * 形状（0.18.64 模拟器 overlay_nox 实测：「无圆形 ✕」标题里的 ✕ 字形得到 21.7），
+     * 这种低分候选不算，交给返回键兜底。
+     */
+    const val MIN_SCORE = 35f
+
     /** 搜索范围：半径 r 从 2% 屏宽到 6% 屏宽 */
     const val R_MIN_RATIO = 0.02f
     const val R_MAX_RATIO = 0.06f
@@ -74,7 +81,7 @@ object ShapeFinder {
                             val axisAvg = avg(lum, w, h, cx, cy, axis)
                             if (diagAvg >= 0 && axisAvg >= 0 && diagAvg - axisAvg >= CROSS_MIN_DIFF) {
                                 val score = (ringAvg - outAvg).toFloat() * (diagAvg - axisAvg) / (outAvg + 10f)
-                                if (score > bestScore) {
+                                if (score >= MIN_SCORE && score > bestScore) {
                                     bestScore = score
                                     best = Hit((cx + 0.5f) / w, (cy + 0.5f) / h, score)
                                 }

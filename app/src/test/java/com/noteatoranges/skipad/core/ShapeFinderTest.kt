@@ -28,7 +28,15 @@ class ShapeFinderTest {
         // 截图里 ✕ 圆心 (599,1988) / (1200,2608) = (0.499, 0.762)
         assertEquals(0.499f, hit!!.cx, 0.03f)
         assertEquals(0.762f, hit.cy, 0.03f)
-        assertTrue("分数应明显大于 0", hit.score > 20f)
+        assertTrue("分数应达到下限", hit.score >= ShapeFinder.MIN_SCORE)
+    }
+
+    @Test
+    fun `模拟器遮罩弹窗无圆形叉 —— 文字里的叉字形低分误配被 MIN_SCORE 拦下，返回 null`() {
+        // 0.18.64 模拟器 overlay_nox 场景截图（305×678 下采样）：只有「无圆形 ✕」标题里的 ✕ 字形
+        // 凑出 21.7 分的弱匹配 → 应返回 null，让服务走返回键兜底
+        val (lum, w, h) = loadLum("overlay_nox_305x678.png")
+        assertNull(ShapeFinder.findRoundX(lum, w, h))
     }
 
     @Test

@@ -100,6 +100,18 @@ class RulesActivity : AppCompatActivity() {
             }
         }
 
+        // 0.18.65：页内遮罩弹窗治理开关（0.18.64 只有 EnginePrefs 默认开，没有界面可关）
+        val overlaySw = findViewById<SwitchCompat>(R.id.overlay_watch_switch)
+        overlaySw.isChecked = EnginePrefs.overlayWatchEnabled(this)
+        overlaySw.setOnCheckedChangeListener { _, checked ->
+            EnginePrefs.setOverlayWatchEnabled(this, checked)
+            Toast.makeText(
+                this,
+                if (checked) "已开启页内遮罩弹窗治理" else "已关闭页内遮罩弹窗治理",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
         findViewById<android.widget.Button>(R.id.auto_capture_pick).setOnClickListener {
             pickAppForAutoCapture()
         }
