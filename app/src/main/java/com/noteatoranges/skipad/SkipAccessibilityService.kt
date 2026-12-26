@@ -3129,7 +3129,18 @@ class SkipAccessibilityService : AccessibilityService() {
             }
         }
         traceV("page-scan $pkg hit=${pageHit?.second}")
-        if (pageHit == null) traceV("page-ids $pkg win=${runCatching { windows?.size }.getOrNull() ?: -1} ids=${collectAdIds(scanRoot)}")
+        if (pageHit == null) {
+            // 0.18.57：全部同包窗口各打一行（主树 ids 空时看其它窗口里有没有 ad/banner）
+            val winsP = runCatching { windows?.toList() }.getOrNull().orEmpty()
+            val sbP = StringBuilder("page-ids $pkg win=${winsP.size}")
+            for (wi in winsP) {
+                val r = runCatching { wi.root }.getOrNull() ?: continue
+                val pk = runCatching { r.packageName?.toString() }.getOrNull() ?: "?"
+                if (pk != pkg) continue
+                sbP.append(" | ").append(collectAdIds(r))
+            }
+            traceV(sbP.toString())
+        }
         if (pageHit != null) {
             val (pNode, pRule) = pageHit
             val gateKey = "page|$pkg|$pRule"
