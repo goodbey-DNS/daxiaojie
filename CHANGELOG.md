@@ -8,6 +8,7 @@
 - 改 `SkipAccessibilityService.fun findPageInAutoTarget`：删「升级弹窗」分支（标题词 `有新版本`/`发现新版本` + `findCloseNear`）；`collectClosesIn` 只认 viewId token `close`/`dismiss`/`skip`，不再认 `关闭`/`×`/`✕` 文案或 desc；`findCloseNear` 一并删除。页内自动只剩「ad/banner 容器 + 子树唯一 close viewId」。
 - 影响：百度升级弹窗的 `page-hit … 规则=page-upgrade-close` 不再出现（按设计，改走用户快照规则）；`treeHasAdEvidence` 的文字证据仍只用于漏跳回执/自动快照取证（不参与点击），未动。
 - versionCode 232；单测 335；lint 无 issue；assembleRelease。
+- **模拟器全面测试**（`广告SDK模拟器` com.mock.adsdk v1.0，23 场景，2026-12-26）：开屏 16/16 正例 HIT + verified（ad-skip-viewid 11、ad-sdk-viewid 2、splash-common-text 1、splash-close-text 1、splash-close-symbol 1），负例 2（「立即下载」`gd_btn_download`、无文字纯图）0 命中；页内 `banner` → `page-adc ad_close closes=1` → `page-hit「×」规则=page-banner-close` → 跳 ContentActivity；`upgrade`/`fake_upgrade`/`coupon`/`page_skip` 全部无 page-hit（符合 0.18.60 去文字判据）。报告：`广告SDK模拟器\测试报告.md`。
 
 ## 0.18.59 - 2026-12-26 · 负向词补「定位」：58同城首页定位弹窗关闭钮不再误点
 
