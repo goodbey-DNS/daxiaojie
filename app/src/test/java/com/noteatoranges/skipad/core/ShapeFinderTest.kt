@@ -34,9 +34,46 @@ class ShapeFinderTest {
     @Test
     fun `模拟器遮罩弹窗无圆形叉 —— 文字里的叉字形低分误配被 MIN_SCORE 拦下，返回 null`() {
         // 0.18.64 模拟器 overlay_nox 场景截图（305×678 下采样）：只有「无圆形 ✕」标题里的 ✕ 字形
-        // 凑出 21.7 分的弱匹配 → 应返回 null，让服务走返回键兜底
+        // 凑出 21.7 分的弱匹配 → 应返回 null
         val (lum, w, h) = loadLum("overlay_nox_305x678.png")
         assertNull(ShapeFinder.findRoundX(lum, w, h))
+        // 0.18.67：纯 ✕ 检测也不能被这个标题字形骗到
+        assertNull(ShapeFinder.findPlainX(lum, w, h))
+        assertNull(ShapeFinder.find(lum, w, h))
+    }
+
+    /** 造一张「暗底 + 纯白 ✕」的合成亮度图（w=300, 中心 (150,300) r=12） */
+    private fun synthPlainX(): IntArray {
+        val w = 300
+        val h = 400
+        val a = IntArray(w * h) { 40 }
+        val cx = 150
+        val cy = 300
+        val r = 12
+        for (y in cy - r - 2..cy + r + 2) for (x in cx - r - 2..cx + r + 2) {
+            val dx = kotlin.math.abs(x - cx)
+            val dy = kotlin.math.abs(y - cy)
+            if (dx <= r && dy <= r && kotlin.math.abs(dx - dy) <= 1) a[y * w + x] = 220
+        }
+        return a
+    }
+
+    @Test
+    fun `合成暗底纯叉（无圆环）—— findPlainX 能找到、find 也能找到`() {
+        val lum = synthPlainX()
+        val hit = ShapeFinder.findPlainX(lum, 300, 400)
+        assertNotNull("纯 ✕ 应命中", hit)
+        assertEquals("plain", hit!!.kind)
+        assertEquals(0.50f, hit.cx, 0.05f)
+        assertEquals(0.75f, hit.cy, 0.04f)
+        val any = ShapeFinder.find(lum, 300, 400)
+        assertNotNull("find() 应命中（先圆环后纯叉）", any)
+    }
+
+    @Test
+    fun `全白或全黑画面纯叉也找不到`() {
+        assertNull(ShapeFinder.findPlainX(IntArray(300 * 400) { 240 }, 300, 400))
+        assertNull(ShapeFinder.findPlainX(IntArray(300 * 400) { 30 }, 300, 400))
     }
 
     @Test

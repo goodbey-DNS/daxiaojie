@@ -2,6 +2,19 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.67 - 2026-12-26 · 收窄遮罩治理副作用（登录/账号页跳过、找不到 ✕ 不再按返回）+ 形状泛化（纯 ✕）
+
+- 问题（sweep66 实测）：大众点评 r3 进 `LoginLiteActivity`（「登录领最高108元券包」登录弹窗）→ 遮罩判定 → 按返回键把它关了。登录弹窗不是广告，属于遮罩治理的副作用。
+- 改：
+  - `OverlayGate.isLoginLikeActivity(cls)`：Activity 类名含 login/signin/signup/passport/oauth/account/register（大小写不敏感）→ `maybeOverlayWatch` 直接不处理（不截图、不动作）。
+  - `handleOverlayShot`：形状匹配改用 `ShapeFinder.find`（先圆环 ✕ 后纯 ✕）；找不到 ✕ → 只记 `overlay-nox … 不动手`，**不再按返回键**（返回键兜底删掉）。
+  - `ShapeFinder` 泛化：新增 `findPlainX`（无圆环的纯 ✕）——对角笔画亮、轴向暗；判据：对角比周围亮 ≥80、对角比轴向 ≥40、分数 ≥100（`PLAIN_MIN_SCORE`）、周围亮格占比 ≤55%（滤掉白卡片/文字行）；`Hit` 加 `kind`（round/plain）；`find()` 先 round 后 plain。
+  - 设置页副标题更新：「只找 ✕（圆环或纯 ✕）点它，找不到不动手；登录/账号页不处理」。
+- 真机（ac250e7d，0.18.67）：
+  - 模拟器 `overlay_nox`：`overlay-shot mean=124 cb=0.26 prev=240` → `overlay-nox com.mock.adsdk 无 ✕ 形状，不动手`（无 trigger）✓
+  - 模拟器 `overlay_plainx`（新场景：遮罩+白卡+卡片下方纯 ✕ 无圆环）：`overlay-trigger action=shape kind=plain score=209.0 at=(610,2062)` → `overlay-ok before=124 after=242` ✓
+- 单测 353（+3：isLoginLikeActivity、合成纯叉、全黑全白）；versionCode 239；lint 无 issue；assembleRelease。本版未重跑 31×3 全量 sweep。
+
 ## 0.18.66 - 2026-12-26 · 遮罩监控自驱动循环（静态页也看）+ 前 30 秒快 / 之后 6 秒慢（省电）
 
 - 问题：0.18.64/65 的页内遮罩监控只挂在 `scanAndAct` 的无障碍事件上——页面完全静止就没有事件，截图再也不会排，自绘弹窗不发事件时永远看不到；30s 预算用尽后若没有新事件也不会恢复。

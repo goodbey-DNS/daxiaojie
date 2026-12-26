@@ -88,4 +88,19 @@ object OverlayGate {
     /** 动作后核验：屏幕比弹窗时亮回来了 = 弹窗关了 */
     fun cleared(before: Profile, after: Profile): Boolean =
         after.mean - before.mean >= CLEAR_GAIN
+
+    /** 0.18.67：登录 / 账号类 Activity 的类名词根（命中就不做遮罩弹窗治理——「登录领券」不是广告） */
+    private val LOGIN_TOKENS = listOf("login", "signin", "signup", "passport", "oauth", "account", "register")
+
+    /**
+     * 0.18.67：这个 Activity 像不像「登录 / 账号页」。
+     *
+     * sweep66 实测：大众点评进 `LoginLiteActivity`（「登录领最高108元券包」弹窗）被遮罩治理
+     * 判成弹窗 → 按返回 → 把登录弹窗关了。这类弹窗不是广告，直接不做（少管闲事）。
+     */
+    fun isLoginLikeActivity(cls: String?): Boolean {
+        if (cls.isNullOrBlank()) return false
+        val c = cls.lowercase(java.util.Locale.ROOT)
+        return LOGIN_TOKENS.any { c.contains(it) }
+    }
 }

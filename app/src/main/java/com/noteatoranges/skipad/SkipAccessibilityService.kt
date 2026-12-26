@@ -2086,6 +2086,8 @@ class SkipAccessibilityService : AccessibilityService() {
             return
         }
         if (foregroundPackage() != pkg) return
+        // 0.18.67：登录 / 账号页不做遮罩弹窗治理（大众点评 LoginLiteActivity「登录领券」不是广告）
+        if (OverlayGate.isLoginLikeActivity(lastActivityClass[pkg])) return
         val pm = getSystemService(PowerManager::class.java)
         if (pm != null && !pm.isInteractive) {
             // 0.18.66：熄屏不拍（省电；也不拿黑屏当画面），等它亮屏后再续
@@ -2236,27 +2238,20 @@ class SkipAccessibilityService : AccessibilityService() {
             traceV("overlay-cd $pkg 失败冷却中 cur=${cur.mean}")
             return
         }
-        // 形状匹配：先在画面里找「圆形 ✕」点它
-        val hit = ShapeFinder.findRoundX(lum, w, h)
-        if (hit != null) {
-            val px = hit.cx * bitmap.width
-            val py = hit.cy * bitmap.height
-            if (clicker?.clickPoint(px, py) == true) {
-                overlayPending = OverlayPending(pkg, cur, "shape", now)
-                traceD(
-                    "overlay-trigger $pkg action=shape score=${"%.1f".format(hit.score)} " +
-                        "at=(${px.toInt()},${py.toInt()}) prev=${prev!!.mean} cur=${cur.mean} cb=${"%.2f".format(cur.centerBright)}"
-                )
-                mainHandler.postDelayed({ overlayShot(pkg) }, OVERLAY_VERIFY_DELAY_MS)
-                return
-            }
+        // 0.18.67：形状匹配找 ✕（圆环 ✕ / 纯 ✕）；找不到就只记一笔不动手——
+        // 不再按返回键：登录弹窗等非广告遮罩也会被返回键关掉（sweep66 大众点评实测）
+        val hit = ShapeFinder.find(lum, w, h)
+        if (hit == null) {
+            traceV("overlay-nox $pkg 无 ✕ 形状，不动手 cur=${cur.mean} cb=${"%.2f".format(cur.centerBright)}")
+            return
         }
-        // 没找到 ✕ → 返回键兜底
-        if (performGlobalAction(GLOBAL_ACTION_BACK)) {
-            overlayPending = OverlayPending(pkg, cur, "back", now)
+        val px = hit.cx * bitmap.width
+        val py = hit.cy * bitmap.height
+        if (clicker?.clickPoint(px, py) == true) {
+            overlayPending = OverlayPending(pkg, cur, "shape", now)
             traceD(
-                "overlay-trigger $pkg action=back prev=${prev!!.mean} cur=${cur.mean} " +
-                    "cb=${"%.2f".format(cur.centerBright)}"
+                "overlay-trigger $pkg action=shape kind=${hit.kind} score=${"%.1f".format(hit.score)} " +
+                    "at=(${px.toInt()},${py.toInt()}) prev=${prev!!.mean} cur=${cur.mean} cb=${"%.2f".format(cur.centerBright)}"
             )
             mainHandler.postDelayed({ overlayShot(pkg) }, OVERLAY_VERIFY_DELAY_MS)
         }

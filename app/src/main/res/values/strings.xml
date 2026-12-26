@@ -58,7 +58,7 @@
     <string name="bubble_switch_title">抓取悬浮窗</string>
     <string name="bubble_switch_sub">开启后屏幕常驻小圆钮，广告出现时点一下即抓取，不用下拉通知栏；圆钮可拖动</string>
     <string name="overlay_switch_title">页内遮罩弹窗治理（图像）</string>
-    <string name="overlay_switch_sub">截屏识别「整屏变暗 + 中间亮卡片」的弹窗：先找圆形 ✕ 点它，找不到就按返回键；1 秒后截屏核验，失败 60 秒内不重试</string>
+    <string name="overlay_switch_sub">截屏识别「整屏变暗 + 中间亮卡片」的弹窗：只找 ✕（圆环或纯 ✕）点它，找不到不动手；登录/账号页不处理；点后 1 秒截屏核验，失败 60 秒内不重试</string>
     <string name="auto_capture_title">抓不到的开屏，让它下次自动抓一张</string>
     <string name="auto_capture_sub">开屏只有 3~5 秒，等下拉通知栏再点「抓取」早没了。在这里指定 App 后，它下次冷启动时引擎会在开屏页自己存一份快照（只抓一次、只在你指定的 App 上抓），你之后慢慢点选生成规则。</string>
     <string name="auto_capture_pick">选择 App</string>

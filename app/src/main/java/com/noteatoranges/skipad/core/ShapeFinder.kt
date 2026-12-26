@@ -21,8 +21,12 @@ import kotlin.math.sin
  */
 object ShapeFinder {
 
-    /** 结果：归一化中心（相对宽/高，0..1）+ 匹配分数（越大越像） */
-    data class Hit(val cx: Float, val cy: Float, val score: Float)
+    /** 结果：归一化中心（相对宽/高，0..1）+ 匹配分数（越大越像）+ 形状种类（round / plain） */
+    data class Hit(val cx: Float, val cy: Float, val score: Float, val kind: String = "round")
+
+    /** 0.18.67：两种形状都找——先圆环 ✕（淘宝样本），找不到再找纯 ✕（无圆环） */
+    fun find(lum: IntArray, w: Int, h: Int): Hit? =
+        findRoundX(lum, w, h) ?: findPlainX(lum, w, h)
 
     /** 圈外亮度必须 ≤ 这个值（外面得是被遮罩压暗的背景） */
     const val OUT_DARK_MAX = 70
@@ -84,6 +88,83 @@ object ShapeFinder {
                                 if (score >= MIN_SCORE && score > bestScore) {
                                     bestScore = score
                                     best = Hit((cx + 0.5f) / w, (cy + 0.5f) / h, score)
+                                }
+                            }
+                        }
+                    }
+                    cx += 2
+                }
+                cy += 2
+            }
+        }
+        return best
+    }
+
+    // ———— 0.18.67：形状泛化——纯 ✕（无圆环） ————
+
+    /** 纯 ✕ 判据：对角笔画比圈外暗底至少亮这么多 */
+    const val PLAIN_DIAG_OUT_MIN = 80
+
+    /** 纯 ✕ 判据：对角（笔画）比正上下左右（空白）至少亮这么多 */
+    const val PLAIN_DIAG_AXIS_MIN = 40
+
+    /** 纯 ✕ 的分数下限（比圆环 ✕ 的 MIN_SCORE 严：模拟器 overlay_nox 的卡片文字最高才 57 分，真 ✕ 209） */
+    const val PLAIN_MIN_SCORE = 100f
+
+    /** 纯 ✕ 周围亮格占比上限：真 ✕ 是细笔画（~0.15），整块白卡片里瞎凑的（>0.55）不算 */
+    const val PLAIN_BRIGHT_FRAC_MAX = 0.55f
+
+    /**
+     * 0.18.67：找「纯 ✕」——两条斜笔画亮、正上下左右是暗的空白、周围也是暗遮罩。
+     *
+     * 阈值比圆环 ✕ 更严（对角比周围亮 ≥80、对角比轴向 ≥40）：被压暗的页面上文字里也
+     * 可能有「✕」字形（0.18.64 那个 21.7 分的误配就是这么来的），阈值低了就会误点。
+     */
+    fun findPlainX(lum: IntArray, w: Int, h: Int): Hit? {
+        if (w < 60 || h < 60 || lum.size != w * h) return null
+        val rMin = maxOf(5, (w * R_MIN_RATIO).toInt())
+        val rMax = minOf(w / 4, (w * R_MAX_RATIO).toInt())
+        if (rMax < rMin) return null
+        val y0 = maxOf(0, (h * Y_MIN).toInt())
+        val y1 = minOf(h - 1, (h * Y_MAX).toInt())
+        var best: Hit? = null
+        var bestScore = 0f
+        for (r in rMin..rMax) {
+            // 对角：两条笔画在 0.45r 与 0.85r 各采 4 个点；轴向：正上下左右同半径；外面：1.4r 八方向
+            val diag = offsets(4, Math.PI / 4, r * 0.45) + offsets(4, Math.PI / 4, r * 0.85)
+            val axis = offsets(4, 0.0, r * 0.45) + offsets(4, 0.0, r * 0.85)
+            val out = offsets(8, Math.PI / 4, r * 1.4)
+            val cxMin = r * 2
+            val cxMax = w - r * 2
+            if (cxMax <= cxMin) continue
+            var cy = y0
+            while (cy < y1) {
+                var cx = cxMin
+                while (cx < cxMax) {
+                    val outAvg = avg(lum, w, h, cx, cy, out)
+                    if (outAvg >= 0) {
+                        val diagAvg = avg(lum, w, h, cx, cy, diag)
+                        if (diagAvg >= 0 && diagAvg - outAvg >= PLAIN_DIAG_OUT_MIN) {
+                            val axisAvg = avg(lum, w, h, cx, cy, axis)
+                            if (axisAvg >= 0 && diagAvg - axisAvg >= PLAIN_DIAG_AXIS_MIN) {
+                                val score = (diagAvg - outAvg).toFloat() * (diagAvg - axisAvg) / (outAvg + 10f)
+                                if (score >= PLAIN_MIN_SCORE && score > bestScore) {
+                                    // 亮格占比：细笔画的 ✕ 亮格少；整块白卡片/文字行会很高
+                                    val lim = (outAvg + diagAvg) / 2
+                                    val hw = maxOf(2, (r * 1.2f).toInt())
+                                    var cnt = 0
+                                    var tot = 0
+                                    for (yy in maxOf(0, cy - hw)..minOf(h - 1, cy + hw)) {
+                                        val row = yy * w
+                                        for (xx in maxOf(0, cx - hw)..minOf(w - 1, cx + hw)) {
+                                            tot++
+                                            if (lum[row + xx] >= lim) cnt++
+                                        }
+                                    }
+                                    if (tot > 0 && cnt.toFloat() / tot <= PLAIN_BRIGHT_FRAC_MAX) {
+                                        bestScore = score
+                                        best = Hit((cx + 0.5f) / w, (cy + 0.5f) / h, score, "plain")
+                                    }
                                 }
                             }
                         }

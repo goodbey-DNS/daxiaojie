@@ -85,4 +85,18 @@ class OverlayGateTest {
         assertEquals(0f, p.centerBright, 0.001f)
         assertFalse(OverlayGate.looksOverlay(OverlayGate.Profile(230, 1f, 230), p))
     }
+
+    @Test
+    fun `登录账号类 Activity 不做遮罩治理`() {
+        // sweep66 实测：大众点评 LoginLiteActivity「登录领券」被遮罩治理按了返回键
+        assertTrue(OverlayGate.isLoginLikeActivity("com.dianping.main.login.picassologin.LoginLiteActivity"))
+        assertTrue(OverlayGate.isLoginLikeActivity("com.xiaomi.mi.launch.login.LoginLoadingActivity"))
+        assertTrue(OverlayGate.isLoginLikeActivity("com.foo.PassportActivity"))
+        assertTrue(OverlayGate.isLoginLikeActivity("com.foo.SignInActivity"))
+        assertTrue(OverlayGate.isLoginLikeActivity("com.foo.OAuthWebActivity"))
+        assertFalse(OverlayGate.isLoginLikeActivity("com.taobao.tao.TBMainActivity"))
+        assertFalse(OverlayGate.isLoginLikeActivity("com.ss.android.ugc.aweme.main.MainActivity"))
+        assertFalse(OverlayGate.isLoginLikeActivity(null))
+        assertFalse(OverlayGate.isLoginLikeActivity(""))
+    }
 }
