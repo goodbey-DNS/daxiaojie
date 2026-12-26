@@ -10,6 +10,7 @@
   - 各「暂时看不了」的岔路都改成续拍，循环不断：热窗/开屏→1.5s；pending/核验→1.2s；截图在飞→0.9s；冷却→1.2s；预算用尽→排到窗口重置；每次截图后自身排下一拍。`exitHotWindow` 结束时起循环（热窗一关就进页内监控）。
   - 熄屏（`PowerManager.isInteractive=false`）不拍，10 秒后再看。新增 `overlay-budget` / `overlay-budget-reset` 日志。
 - 真机（ac250e7d，mock 静态页 MainActivity，无事件）：hot-close 后自动开拍（21:08:41 首张）→ 2.2s 一拍到 30 秒快窗（21:09:05）→ 之后 6s 一拍（21:09:11 起间隔 6.06s）；预算 `overlay-budget count=10 wsAge=27481` 拦下 → `overlay-budget-reset` 后继续；`overlay_nox` 复测 `overlay-trigger action=back` → `overlay-ok before=124 after=240` 不变。
+- **0.18.66 全量回归 31 App × 3 轮**（21:25–21:42，`sweep66`）：verified 20 轮 / 8 App（墨迹3 360清理3 爱奇艺3 腾讯新闻3 迅雷3 头条极速2 知乎2 去哪儿1），hit 21 轮；`splash-miss` 0、`weak-main` 6、`bare-blank-skip` 10、`miss-auto-capture` 0、`page-miss-capture` 0；`overlay-shot` 136 次（0.18.64 的 60 次↑，自驱动循环生效）；`overlay-trigger` 1 次：大众点评 r3 进 LoginLiteActivity 登录弹窗 → 遮罩判定 → `action=back` → `overlay-ok before=175 after=203`（回 NovaMainActivity）——不是广告误点，是「遮罩弹窗治理」对登录弹窗同样生效的已知副作用（下一步收窄）；`overlay-fail` 0、`overlay-dim` 3（快手极速版2、西瓜1，cb≤0.15 被拦）、`overlay-budget`/`reset` 各 1；无新误点。
 - versionCode 238；单测 350；lint 无 issue；assembleRelease。
 
 ## 0.18.65 - 2026-12-26 · 返回键兜底实测 + 形状匹配 MIN_SCORE 阈值 + 规则页「页内遮罩弹窗治理」开关
