@@ -400,6 +400,9 @@ class SkipAccessibilityService : AccessibilityService() {
      */
     private var hotAdEvidence = false
 
+    /** 0.18.61：本轮热窗口里 bare 证据是否已经截过一帧确认（每窗口最多一次，防反复截图） */
+    private var bareShotPkg: String? = null
+
     /** 每个 App 上一次记录的开屏窗口状态：只在翻转时打日志，避免每个事件刷屏 */
     private val splashState = HashMap<String, Boolean>()
 
@@ -1472,8 +1475,12 @@ class SkipAccessibilityService : AccessibilityService() {
                     val bareLike = runCatching { anyWindowBareSplash(pkg, root, w, h) }.getOrDefault(false)
                     val imgLike = runCatching { anyWindowHasImageSplashEvidence(pkg, root, w, h) }.getOrDefault(false)
                     val adEv = runCatching { anyWindowHasAdEvidence(pkg, root) }.getOrDefault(false)
-                    val adLike = bareLike || imgLike || adEv
-                if (adLike) {
+                    // 0.18.61：白屏(bare) 单独不算广告证据——没开屏广告的 App 冷启动也会白屏 1~3 秒
+                    // （sweep58/59：作业帮/知乎/去哪儿/西瓜/大众点评 5 个无广告 App 因 bare=true 被
+                    // miss-auto-capture 抓了快照）。只有强证据（imgLike / adEv）直接成立；bare 走截图确认：
+                    // 截一帧不是空白页才算（UC 无文字开屏页走这条）。
+                    val strong = imgLike || adEv
+                if (strong) {
                     hotAdEvidence = true
                     traceV("splash-evidence $pkg scan=$hotScanCount bare=$bareLike img=$imgLike ad=$adEv")
                     // 0.18.30：有广告迹象、还没命中 → 窗口内自动抓一张快照给建规则用（每 App 24h 最多 1 次）
@@ -1482,6 +1489,9 @@ class SkipAccessibilityService : AccessibilityService() {
                     // splash-evidence 常来自整屏媒体证据，那时根本不进采集）
                     // 0.18.48：只对不像主界面的页面采集（360 实测：首页被采到顶部细条）
                     if (!inAppPage(root)) maybeArmAutoRule(pkg) else traceV("auto-rule-skip-mainpage $pkg")
+                } else if (bareLike) {
+                    traceV("splash-evidence-weak $pkg scan=$hotScanCount bare=true")
+                    maybeBareEvidenceByShot(pkg)
                 }
             }
             // 0.18.39：已采集到自动点 → 无文字开屏页上直接点它（1.2 秒后核验，失败自动停用）
@@ -1630,6 +1640,54 @@ class SkipAccessibilityService : AccessibilityService() {
         traceI("miss-auto-capture $pkg")
         snapshotCapture.takeSnapshot()
         bubbleToast(getString(R.string.snap_miss_auto_taken))
+    }
+
+    /**
+     * 0.18.61：白屏(bare) 证据要截一帧确认不是空白页才成立。
+     *
+     * 没开屏广告的 App 冷启动也会白屏 1~3 秒（sweep58/59 实测：作业帮 / 知乎 / 去哪儿 / 西瓜 /
+     * 大众点评 5 个无广告 App 因 bare=true 被 miss-auto-capture 抓了快照）。现在 bare 只当候选：
+     * 截一帧看亮度，近白/近黑（空白页）不算证据；有画面才算（UC 无文字开屏页走这条）。
+     * 每轮热窗口最多截一次（bareShotPkg，进窗口时重置）。
+     */
+    private fun maybeBareEvidenceByShot(pkg: String) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        if (hotPkg != pkg || hotHitCount > 0 || hotAdEvidence) return
+        if (bareShotPkg == pkg) return
+        bareShotPkg = pkg
+        try {
+            takeScreenshot(
+                android.view.Display.DEFAULT_DISPLAY,
+                mainExecutor,
+                object : QuietScreenshotCallback() {
+                    override fun onFail(errorCode: Int) {
+                        traceV("bare-shot-fail $pkg code=$errorCode")
+                    }
+
+                    override fun onShot(bitmap: Bitmap?) {
+                        if (bitmap == null) return
+                        try {
+                            if (hotPkg != pkg || hotHitCount > 0 || hotAdEvidence) return
+                            val lum = autoRuleLum(bitmap) ?: return
+                            val mean = lum.sum().toLong() / lum.size
+                            if (mean in 21..244) {
+                                hotAdEvidence = true
+                                traceV("splash-evidence $pkg scan=$hotScanCount bare=true shot=1 mean=$mean")
+                                maybeMissAutoCapture(pkg)
+                            } else {
+                                traceV("bare-blank-skip $pkg mean=$mean")
+                            }
+                        } catch (t: Throwable) {
+                            traceW("bare-shot-fail $pkg", t)
+                        } finally {
+                            bitmap.recycle()
+                        }
+                    }
+                },
+            )
+        } catch (t: Throwable) {
+            traceW("bare-shot-fail $pkg request", t)
+        }
     }
 
     /** 0.18.39：用户登记的「下次开屏自动抓一张」——等有开屏迹象再抓，别抓白屏帧 */
@@ -1863,6 +1921,7 @@ class SkipAccessibilityService : AccessibilityService() {
         hotScanBudget = HOT_MAX_SCANS
         hotHitCount = 0
         hotAdEvidence = false
+        bareShotPkg = null
         setNotifTimeout(HOT_NOTIF_TIMEOUT)
         scheduleActiveScan()
         // 记下开窗时的 Activity：这是判断「开屏页 vs 主界面」最直接的信号，

@@ -2,6 +2,13 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.61 - 2026-12-26 · 白屏不再当广告证据：无开屏广告的 App 不再被自动抓快照
+
+- 问题（晨哥反馈）：部分没有开屏广告的 App 也会被抓快照。sweep58/59 实证：作业帮 / 知乎 / 去哪儿 / 西瓜 / 大众点评 5 个无广告 App 因 `splash-evidence … bare=true img=false ad=false`（冷启动白屏）→ `hotAdEvidence=true` → `miss-auto-capture` 抓快照。
+- 改：`SkipAccessibilityService` 证据判定分强弱——强证据（`imgLike` 全屏媒体 / `adEv` 广告词或 SDK 前缀 viewId）直接成立；`bare`（白屏）只当候选，走 `maybeBareEvidenceByShot`：截一帧看亮度，`mean in 21..244`（非空白页）才算证据，否则 `bare-blank-skip` 不置 `hotAdEvidence`（不抓快照、不记 splash-miss 回执）。每轮热窗口最多截一次（`bareShotPkg`，进窗口重置）。
+- 影响：无广告 App 的白屏不再触发自动快照/漏跳回执；UC 类无文字开屏页（有画面）仍成立。`hotAdEvidence` 语义不变（evAllow / 回执 / 自动快照都走它）。
+- versionCode 233；单测 335；lint 无 issue；assembleRelease。
+
 ## 0.18.60 - 2026-12-26 · 页内自动通道去掉文字判据（只认 viewId 结构）
 
 - 原则确认（晨哥）：页内不依靠任何文字识别——广告会伪装成升级弹窗；升级弹窗也走规则采集（用户快照规则）。
