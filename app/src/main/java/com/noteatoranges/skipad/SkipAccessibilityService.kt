@@ -1260,7 +1260,7 @@ class SkipAccessibilityService : AccessibilityService() {
         val pixelRules = RuleStore.pixelRules(this, pkg, act, splash)
         // 开屏窗口内即使两个扫描器都为空也要往下走：还要扫同包的其它窗口
         if (userSc == null && kwSc == null && !splash && pixelRules.isEmpty()) {
-            // 0.18.52：页内自动通道（升级弹窗 / 横幅）不受「无规则就早退」限制
+            // 0.18.52 / 0.18.60：页内自动通道（只认 viewId 结构：ad/banner 容器 + 唯一 close；不认文字）不受「无规则就早退」限制
             // （0.18.51 把它写在早退之后，页内没有用户规则的 App 永远跑不到 → 1 个 page-hit 都没有）
             val nowP = SystemClock.elapsedRealtime()
             if (nowP - (pageAutoScanAt[pkg] ?: 0L) >= PAGE_SCAN_GAP_MS) {
@@ -1345,7 +1345,7 @@ class SkipAccessibilityService : AccessibilityService() {
             }
         }
 
-        // 0.18.51：页内自动通道（只认证据：升级标题词 / 横幅容器语义；文字规则不进页内）
+        // 0.18.60：页内自动通道只认 viewId 结构（ad/banner 容器 + 唯一 close），不识别文字（升级弹窗走用户快照规则）
         if (hit == null && !splash) {
             val pageHit = findPageInAutoTarget(root, w, h)
             if (pageHit != null) {
@@ -3090,7 +3090,7 @@ class SkipAccessibilityService : AccessibilityService() {
     // ———————— ————————
 
 
-    /** 0.18.51：页内自动目标——升级弹窗（标题词 + 页面关闭钮）/ 横幅广告（容器语义 + 子树唯一关闭钮） */
+    /** 0.18.60：页内自动目标只认 viewId 结构——横幅容器（token ad / 含 banner）+ 子树唯一 close viewId；不识别文字（升级弹窗走用户快照规则） */
     /** 0.18.56 诊断：树里含 ad/banner 字样的 viewId（最多 8 个） */
     private fun collectAdIds(root: AccessibilityNodeInfo): String {
         val ids = ArrayList<String>(8)
@@ -3167,20 +3167,12 @@ class SkipAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * 0.18.60：页内自动通道只认 viewId 结构（广告容器 + 它子树里唯一的关闭钮），不做任何文字识别。
+     * 原「升级弹窗」分支靠标题词「有新版本/发现新版本」判定，已删——广告会伪装成升级弹窗，
+     * 页内文字判据不可靠；升级弹窗改走用户快照规则（节点/路径/像素）。
+     */
     private fun findPageInAutoTarget(root: AccessibilityNodeInfo, w: Int, h: Int): Pair<AccessibilityNodeInfo, String>? {
-        val q = ArrayDeque<AccessibilityNodeInfo>(); q.add(root); var visited = 0
-        var upgradeTitle: AccessibilityNodeInfo? = null
-        while (q.isNotEmpty() && visited++ < 400) {
-            val n = q.removeFirst()
-            val t = runCatching { n.text?.toString() }.getOrNull()?.trim()
-            if (t != null && (t.contains("有新版本") || t.contains("发现新版本"))) { upgradeTitle = n; break }
-            for (i in 0 until minOf(runCatching { n.childCount }.getOrDefault(0), 32)) runCatching { n.getChild(i) }.getOrNull()?.let { q.add(it) }
-        }
-        if (upgradeTitle != null) {
-            val close = findCloseNear(root, upgradeTitle)
-            traceV("page-upg close=${close != null}")
-            if (close != null) return close to "page-upgrade-close"
-        }
         val bq = ArrayDeque<AccessibilityNodeInfo>(); bq.add(root); var bv = 0
         while (bq.isNotEmpty() && bv++ < 400) {
             val n = bq.removeFirst()
@@ -3203,37 +3195,19 @@ class SkipAccessibilityService : AccessibilityService() {
         return null
     }
 
-    /** 0.18.51：容器子树里的关闭钮（viewId close/dismiss/skip 或 关闭/×/✕ 文案） */
+    /** 0.18.60：容器子树里的关闭钮——只认 viewId（close/dismiss/skip），不认「关闭/×/✕」文案 */
     private fun collectClosesIn(container: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
         val out = ArrayList<AccessibilityNodeInfo>()
         val q = ArrayDeque<AccessibilityNodeInfo>(); q.add(container); var v = 0
         while (q.isNotEmpty() && v++ < 120) {
             val n = q.removeFirst()
             val vid = runCatching { n.viewIdResourceName }.getOrNull()?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT) ?: ""
-            val t = runCatching { n.text?.toString() }.getOrNull()?.trim() ?: ""
-            val d = runCatching { n.contentDescription?.toString() }.getOrNull()?.trim() ?: ""
-            if (vid.split('_').any { it == "close" || it == "dismiss" || it == "skip" } || t == "关闭" || t == "×" || t == "✕" || d == "关闭") {
+            if (vid.split('_').any { it == "close" || it == "dismiss" || it == "skip" }) {
                 out.add(n)
             }
             for (i in 0 until minOf(runCatching { n.childCount }.getOrDefault(0), 32)) runCatching { n.getChild(i) }.getOrNull()?.let { q.add(it) }
         }
         return out
-    }
-
-    /** 0.18.51：页面里找关闭钮（viewId close/dismiss 或 关闭 文案，可点祖先） */
-    private fun findCloseNear(root: AccessibilityNodeInfo, title: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        val q = ArrayDeque<AccessibilityNodeInfo>(); q.add(root); var v = 0
-        while (q.isNotEmpty() && v++ < 300) {
-            val n = q.removeFirst()
-            val vid = runCatching { n.viewIdResourceName }.getOrNull()?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT) ?: ""
-            val d = runCatching { n.contentDescription?.toString() }.getOrNull()?.trim() ?: ""
-            val t = runCatching { n.text?.toString() }.getOrNull()?.trim() ?: ""
-            if (vid.split('_').any { it == "close" || it == "dismiss" } || d == "关闭" || t == "关闭") {
-                if (runCatching { n.isClickable }.getOrDefault(false)) return n
-            }
-            for (i in 0 until minOf(runCatching { n.childCount }.getOrDefault(0), 32)) runCatching { n.getChild(i) }.getOrNull()?.let { q.add(it) }
-        }
-        return null
     }
 
     private fun dumpTree(root: AccessibilityNodeInfo?, pkg: String, tag: String) {

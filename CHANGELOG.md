@@ -2,6 +2,13 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.60 - 2026-12-26 · 页内自动通道去掉文字判据（只认 viewId 结构）
+
+- 原则确认（晨哥）：页内不依靠任何文字识别——广告会伪装成升级弹窗；升级弹窗也走规则采集（用户快照规则）。
+- 改 `SkipAccessibilityService.fun findPageInAutoTarget`：删「升级弹窗」分支（标题词 `有新版本`/`发现新版本` + `findCloseNear`）；`collectClosesIn` 只认 viewId token `close`/`dismiss`/`skip`，不再认 `关闭`/`×`/`✕` 文案或 desc；`findCloseNear` 一并删除。页内自动只剩「ad/banner 容器 + 子树唯一 close viewId」。
+- 影响：百度升级弹窗的 `page-hit … 规则=page-upgrade-close` 不再出现（按设计，改走用户快照规则）；`treeHasAdEvidence` 的文字证据仍只用于漏跳回执/自动快照取证（不参与点击），未动。
+- versionCode 232；单测 335；lint 无 issue；assembleRelease。
+
 ## 0.18.59 - 2026-12-26 · 负向词补「定位」：58同城首页定位弹窗关闭钮不再误点
 
 - 0.18.58 页内回归 31 App × 3 轮（09:53–10:08，`sweep58`）：58 同城 r1 命中「关闭定位提示」66x66 规则=splash-close-text → 首页定位弹窗的关闭钮被当开屏关闭点掉（no-ad-evidence），属误点。
