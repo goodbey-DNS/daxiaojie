@@ -400,6 +400,15 @@ class SkipAccessibilityService : AccessibilityService() {
      */
     private var hotAdEvidence = false
 
+    /**
+     * 0.18.62：回执/自动快照只认的「强证据」。
+     *
+     * 豆包输入法实测：冷启进的是设置页（inAppPage=true），页里一个「已关闭」+ 数字让
+     * treeHasAdEvidence 判 ad=true → 记 splash-miss 并占快照额度。现在 adEv 只有在
+     * 「页面不像主界面」（!inAppPage）时才记回执/快照；hotAdEvidence 本身不变（evAllow 仍用）。
+     */
+    private var hotMissEvidence = false
+
     /** 0.18.61：本轮热窗口里 bare 证据是否已经截过一帧确认（每窗口最多一次，防反复截图） */
     private var bareShotPkg: String? = null
 
@@ -1483,8 +1492,15 @@ class SkipAccessibilityService : AccessibilityService() {
                 if (strong) {
                     hotAdEvidence = true
                     traceV("splash-evidence $pkg scan=$hotScanCount bare=$bareLike img=$imgLike ad=$adEv")
-                    // 0.18.30：有广告迹象、还没命中 → 窗口内自动抓一张快照给建规则用（每 App 24h 最多 1 次）
-                    maybeMissAutoCapture(pkg)
+                    // 0.18.62：回执/快照只认强证据——imgLike，或 adEv 且页面不像主界面
+                    val missStrong = imgLike || (adEv && !inAppPage(root))
+                    if (missStrong) {
+                        hotMissEvidence = true
+                        // 0.18.30：有广告迹象、还没命中 → 窗口内自动抓一张快照给建规则用（每 App 24h 最多 1 次）
+                        maybeMissAutoCapture(pkg)
+                    } else {
+                        traceV("splash-evidence-weak-main $pkg ad=true 像主界面，不记回执/不抓快照")
+                    }
                     // 0.18.40：任一证据成立就进入自动采集待命（0.18.39 只挂 bareLike；UC 白页阶段的
                     // splash-evidence 常来自整屏媒体证据，那时根本不进采集）
                     // 0.18.48：只对不像主界面的页面采集（360 实测：首页被采到顶部细条）
@@ -1672,6 +1688,7 @@ class SkipAccessibilityService : AccessibilityService() {
                             val mean = lum.sum().toLong() / lum.size
                             if (mean in 21..244) {
                                 hotAdEvidence = true
+                                hotMissEvidence = true
                                 traceV("splash-evidence $pkg scan=$hotScanCount bare=true shot=1 mean=$mean")
                                 maybeMissAutoCapture(pkg)
                             } else {
@@ -1921,6 +1938,7 @@ class SkipAccessibilityService : AccessibilityService() {
         hotScanBudget = HOT_MAX_SCANS
         hotHitCount = 0
         hotAdEvidence = false
+        hotMissEvidence = false
         bareShotPkg = null
         setNotifTimeout(HOT_NOTIF_TIMEOUT)
         scheduleActiveScan()
@@ -1968,7 +1986,7 @@ class SkipAccessibilityService : AccessibilityService() {
         }
         traceV("hot-close $pkg scans=$hotScanCount hits=$hotHitCount")
         // 0.18.25：扫过、有广告迹象、却一次没命中 → 留回执给首页提示（不参与任何点击判定）
-        if (MissHint.shouldRecord(hotHitCount, hotScanCount, hotAdEvidence)) {
+        if (MissHint.shouldRecord(hotHitCount, hotScanCount, hotMissEvidence)) {
             EnginePrefs.recordSplashMiss(this, pkg)
             traceV("splash-miss $pkg scans=$hotScanCount")
         }

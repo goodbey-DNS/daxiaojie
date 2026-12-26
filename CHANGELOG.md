@@ -2,6 +2,13 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.62 - 2026-12-26 · 回执/自动快照的证据门槛：像主界面的页（inAppPage）不再因 adEv 记回执
+
+- 问题（sweep61 残留）：豆包输入法冷启进设置页（inAppPage=true，88 节点），页里「已关闭」文本 + 数字让 `treeHasAdEvidence` 判 `ad=true` → 记 `splash-miss`（3/3 轮）并占快照额度。
+- 改：新增 `hotMissEvidence`（只给漏跳回执/自动快照用）——`imgLike` 直接算；`adEv` 须 `!inAppPage(root)` 才算；否则打 `splash-evidence-weak-main … 像主界面，不记回执/不抓快照`。`hotAdEvidence` 语义不变（evAllow 仍用，爱奇艺「关闭」放行不受影响）。`hotMissEvidence` 在 `enterHotWindow` 复位；`exitHotWindow` 的 `MissHint.shouldRecord` 改用它；`maybeBareEvidenceByShot` 通过处同时置 `hotMissEvidence`。
+- versionCode 234；单测 335；lint 无 issue；assembleRelease。
+- 0.18.62 实测：豆包输入法冷启 → `splash-evidence … ad=true` → `splash-evidence-weak-main … 像主界面，不记回执/不抓快照` → `hot-close` 无 `splash-miss`；爱奇艺 r1 `HIT「关闭」240x108` + verified 正常。
+
 ## 0.18.61 - 2026-12-26 · 白屏不再当广告证据：无开屏广告的 App 不再被自动抓快照
 
 - 问题（晨哥反馈）：部分没有开屏广告的 App 也会被抓快照。sweep58/59 实证：作业帮 / 知乎 / 去哪儿 / 西瓜 / 大众点评 5 个无广告 App 因 `splash-evidence … bare=true img=false ad=false`（冷启动白屏）→ `hotAdEvidence=true` → `miss-auto-capture` 抓快照。
