@@ -1258,6 +1258,7 @@ class SkipAccessibilityService : AccessibilityService() {
                 pageAutoScanAt[pkg] = nowP
                 val (w0, h0) = realScreenPx()
                 val pageHit = runCatching { findPageInAutoTarget(root, w0, h0) }.getOrNull()
+                traceV("page-scan $pkg hit=${pageHit?.second}")
                 if (pageHit != null) {
                     val (pNode, pRule) = pageHit
                     val gateKey = "page|$pkg|$pRule"
@@ -3092,6 +3093,7 @@ class SkipAccessibilityService : AccessibilityService() {
         }
         if (upgradeTitle != null) {
             val close = findCloseNear(root, upgradeTitle)
+            traceV("page-upg close=${close != null}")
             if (close != null) return close to "page-upgrade-close"
         }
         val bq = ArrayDeque<AccessibilityNodeInfo>(); bq.add(root); var bv = 0
@@ -3102,6 +3104,7 @@ class SkipAccessibilityService : AccessibilityService() {
             val isAdContainer = tokens.any { it == "ad" || it.contains("banner") }
             if (isAdContainer) {
                 val closes = collectClosesIn(n)
+                traceV("page-adc ${vid} closes=${closes.size}")
                 if (closes.size == 1) {
                     val c = closes[0]
                     val r = Rect(); runCatching { c.getBoundsInScreen(r) }.isSuccess
