@@ -231,7 +231,7 @@ class RulesActivity : AppCompatActivity() {
 
     /**
      * 填词。命中词提高识别，排除词防误点。
-     * 0.18.32：开屏关键字对所有 App 生效（不再先选作用对象）；只有页内规则才按 App 区分。
+     * 0.18.32：开屏关键字对所有 App 生效（不再先选作用对象）。
      */
     private fun showKeywordWords() {
         val box = LinearLayout(this).apply {

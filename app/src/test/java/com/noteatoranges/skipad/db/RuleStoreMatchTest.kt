@@ -121,7 +121,7 @@ class RuleStoreMatchTest {
         )
     }
 
-    // —— 阶段匹配（0.18.9：开屏 / 页内隔离）——
+    // —— 阶段匹配（0.18.73：只认开屏）——
 
     // —— 像素规则（0.18.12：截图取点，只对指定 App 生效）——
 
@@ -186,7 +186,7 @@ class RuleStoreMatchTest {
 
     @Test
     fun `旧规则没有阶段字段 一律不生效`() {
-        // 0.18.73：页内相关已全部删除，规则只认开屏阶段（splashOnly == true）
+        // 0.18.73：规则只认开屏阶段（splashOnly == true）
         assertFalse(RuleStore.phaseMatches(null, true))
         assertFalse(RuleStore.phaseMatches(null, false))
     }
@@ -198,22 +198,22 @@ class RuleStoreMatchTest {
     }
 
     @Test
-    fun `页内专属规则已下线 任何阶段都不生效`() {
+    fun `非开屏阶段规则已下线 任何阶段都不生效`() {
         assertFalse(RuleStore.phaseMatches(false, false))
         assertFalse(RuleStore.phaseMatches(false, true))
     }
 
     @Test
     fun `作用域总闸 跨App 跨阶段 一律不放行`() {
-        // 0.18.73：页内相关已删除——只认开屏规则（splashOnly == true）
+        // 0.18.73：只认开屏规则（splashOnly == true）
         val splashRule = ruleOf("com.taobao.taobao").copy(splashOnly = true)
-        val pageRule = ruleOf("com.taobao.taobao").copy(splashOnly = false)
-        val legacy = ruleOf("com.taobao.taobao") // 没阶段字段的旧规则（原按页内）
+        val nonSplashRule = ruleOf("com.taobao.taobao").copy(splashOnly = false)
+        val legacy = ruleOf("com.taobao.taobao") // 没阶段字段的旧规则
         assertTrue(RuleStore.ruleScopeAllows(splashRule, "com.taobao.taobao", "x.Any", true))
         assertFalse(RuleStore.ruleScopeAllows(splashRule, "com.taobao.taobao", "x.Any", false))
-        // 页内规则 / 旧规则 一律不生效
-        assertFalse(RuleStore.ruleScopeAllows(pageRule, "com.taobao.taobao", "x.Any", false))
-        assertFalse(RuleStore.ruleScopeAllows(pageRule, "com.taobao.taobao", "x.Any", true))
+        // 非开屏阶段规则 / 旧规则 一律不生效
+        assertFalse(RuleStore.ruleScopeAllows(nonSplashRule, "com.taobao.taobao", "x.Any", false))
+        assertFalse(RuleStore.ruleScopeAllows(nonSplashRule, "com.taobao.taobao", "x.Any", true))
         assertFalse(RuleStore.ruleScopeAllows(legacy, "com.taobao.taobao", "x.Any", true))
         assertFalse(RuleStore.ruleScopeAllows(legacy, "com.taobao.taobao", "x.Any", false))
         // 别的 App 任何阶段都不行（含前缀/后缀相似包名）
@@ -257,8 +257,8 @@ class RuleStoreMatchTest {
     }
 
     @Test
-    fun `页内像素规则已下线 旧像素规则一律不生效`() {
-        // 0.18.73：页内删除后，只有开屏像素规则（splashOnly == true）生效
+    fun `非开屏像素规则已下线 旧像素规则一律不生效`() {
+        // 0.18.73：只有开屏像素规则（splashOnly == true）生效
         val r = pixelRule("com.taobao.taobao", splashOnly = false)
         assertFalse(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", "x.Welcome", true))
         assertFalse(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", "x.Main", false))
@@ -272,20 +272,20 @@ class RuleStoreMatchTest {
     // —— 去重比较（0.18.21 审查 P0：sameMatcher 漏比 splashOnly 会静默删另一阶段规则）——
 
     @Test
-    fun `只差阶段的两条规则不是重复 开屏规则不被页内重建删掉`() {
-        // 同 App 同页同词：唯一差异是阶段（开屏采 vs 页内采）
+    fun `只差阶段的两条规则不是重复 开屏规则不被非开屏规则覆盖`() {
+        // 同 App 同页同词：唯一差异是阶段（开屏采 vs 非开屏采）
         val splash = ruleOf("com.taobao.taobao", activity = "MainTabActivity")
             .copy(splashOnly = true, textContains = "跳过", id = "splash-rule")
-        val page = ruleOf("com.taobao.taobao", activity = "MainTabActivity")
-            .copy(splashOnly = false, textContains = "跳过", id = "page-rule")
+        val nonSplash = ruleOf("com.taobao.taobao", activity = "MainTabActivity")
+            .copy(splashOnly = false, textContains = "跳过", id = "non-splash-rule")
         // add() 的 removeAll { sameMatcher(it, rule) } 不该把另一条判成重复
-        assertFalse(sameMatcherOf(splash, page))
-        assertFalse(sameMatcherOf(page, splash))
+        assertFalse(sameMatcherOf(splash, nonSplash))
+        assertFalse(sameMatcherOf(nonSplash, splash))
         // 旧规则（没记阶段）与任一显式阶段规则也不同：合并会把旧规则或新规则静默覆盖
         val legacy = ruleOf("com.taobao.taobao", activity = "MainTabActivity")
             .copy(splashOnly = null, textContains = "跳过", id = "legacy-rule")
         assertFalse(sameMatcherOf(splash, legacy))
-        assertFalse(sameMatcherOf(legacy, page))
+        assertFalse(sameMatcherOf(legacy, nonSplash))
     }
 
     @Test

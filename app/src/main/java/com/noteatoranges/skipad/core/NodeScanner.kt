@@ -12,8 +12,7 @@ import java.util.Locale
  * 0.18.7 口径（codex 审查 P3-25：旧注释说「只剩用户规则」已与实现不符）：
  * 本扫描器执行的规则来自三处 —— 用户从快照点选生成（[com.noteatoranges.skipad.db.RuleStore]
  * 里 kind=node、无结构路径的规则）、开屏窗口内的内置词表（[BuiltinRules]）、用户手输
- * 关键字（`kw:<pkg>`）。页内弹窗（0.18.14 起）无自动通道，只认用户手动快照建的规则
- * （节点规则与像素规则），不走本扫描器之外的几何猜测。
+ * 关键字（`kw:<pkg>`）。只处理开屏窗口，不走本扫描器之外的几何猜测。
  *
  * 匹配两层：
  * - 文本包含匹配（需过位置闸与相对长度闸，防页面正文误触）；
@@ -426,10 +425,10 @@ class NodeScanner(
         var cur = runCatching { node.parent }.getOrNull()
         var hops = 0
         while (cur != null && hops < PARENT_HOPS) {
-            runCatching { cur?.className?.toString() }.getOrNull()
+            runCatching { cur.className?.toString() }.getOrNull()
                 ?.takeIf { it.isNotEmpty() }
                 ?.let { out.add(it) }
-            cur = runCatching { cur?.parent }.getOrNull()
+            cur = runCatching { cur.parent }.getOrNull()
             hops++
         }
         return out

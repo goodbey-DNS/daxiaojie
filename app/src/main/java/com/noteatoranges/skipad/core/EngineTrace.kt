@@ -75,7 +75,7 @@ object EngineTrace {
      */
     private val DECISION_PREFIXES = arrayOf(
         // —— 开屏跳过链路 ——
-        "verified ", "giveup ", "landing ", "off-app ", "user-left ", "userfree-skip ", "demote-page-skip ",
+        "verified ", "giveup ", "landing ", "off-app ", "user-left ", "userfree-skip ", "demote-skip ",
         "miss ", "hot-open ", "hot-hit ", "hot-close ", "hot-skip ",
         // 兜底开窗与其被自证闸压掉的原因（0.18.21）：画中画/分屏场景下
         // 「开屏为什么没跳」的第一现场，否则诊断页只看得到「窗口从来没开过」

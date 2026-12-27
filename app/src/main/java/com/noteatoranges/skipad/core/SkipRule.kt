@@ -7,7 +7,7 @@ import android.graphics.RectF
  *
  * 0.18.7 口径（修正旧注释）：规则来源有用户从快照点选生成（[com.noteatoranges.skipad.db.RuleStore]，
  * 按 App+页面隔离生效）、开屏窗口内的内置词表（[BuiltinRules]）与用户手输关键字（规则 id [BuiltinRules.KEYWORD_RULE_ID]）。
- * 页内弹窗（0.18.14 起）没有自动通道：页内只认用户手动快照建的规则（节点/路径/像素）。
+ * 所有规则只在开屏窗口内生效（只保留开屏跳过）。
  *
  * 防误触双约束是本模型的底线（任何匹配都必须同时过这两关）：
  * - [maxTextLength]：节点文本超长视为正文里提到关键字，不是按钮；

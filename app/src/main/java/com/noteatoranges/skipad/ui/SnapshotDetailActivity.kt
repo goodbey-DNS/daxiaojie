@@ -364,7 +364,8 @@ class SnapshotDetailActivity : AppCompatActivity() {
      *
      * 淘宝「超级吃货卡」这类弹窗画在 Surface / WebView 里，无障碍节点树一个节点都没有，
      * 点选节点选不到那个 X；长按直接取屏幕像素，用图案本身当识别特征。
-     * 作用域：app 固定为快照抓取的那个 App（只对它生效，不限页面），阶段沿用快照的\n     * meta.splash（开屏抓的只在开屏窗口比对，页内抓的只在页内比对）。
+     * 作用域：app 固定为快照抓取的那个 App（只对它生效，不限页面），沿用快照的
+     * meta.splash（只有开屏时抓的快照能建规则）。
      *
      * 0.18.15：长按点落在可用节点里时先提示「这里有节点，节点规则更准」，
      * 用户可改用节点规则，也可坚持建像素规则。
@@ -524,7 +525,7 @@ class SnapshotDetailActivity : AppCompatActivity() {
     /** 用算好的模板建一条新的像素规则（原 0.18.12 逻辑） */
     private fun createPixelRule(cx: Int, cy: Int, half: Int, alt: PixelTemplate) {
         if (meta.splash != true) {
-            Toast.makeText(this, "这份快照不是开屏时抓的（页内已下线），不能建规则", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "这份快照不是在开屏时抓的，不能建规则", Toast.LENGTH_LONG).show()
             return
         }
         val built = SkipAppRule(
@@ -584,9 +585,9 @@ class SnapshotDetailActivity : AppCompatActivity() {
         zone: android.graphics.RectF? = null,
         parentCls: String? = null,
     ) {
-        // 0.18.75：页内已下线——不是开屏时抓的快照不能建规则（否则会落成一条开屏规则、下轮开屏可能误点）
+        // 0.18.75：不是开屏时抓的快照不能建规则（否则会落成一条开屏规则、下轮开屏可能误点）
         if (meta.splash != true) {
-            Toast.makeText(this, "这份快照不是开屏时抓的（页内已下线），不能建规则", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "这份快照不是在开屏时抓的，不能建规则", Toast.LENGTH_LONG).show()
             return
         }
         val save: (String?) -> Unit = { lockedParent ->
@@ -851,7 +852,7 @@ class SnapshotDetailActivity : AppCompatActivity() {
         // 0.18.26：同时写成「前缀」作用域（快照 activity 全名作唯一前缀），与 activity 同值；
         // 以后要扩到同前缀的多个开屏页（WelcomeActivity/WelcomeV2Activity）只需在 JSON 里加前缀
         activityPrefixes = listOfNotNull(meta.activity.trim().takeIf { it.isNotBlank() }),
-        // 0.18.74：页内已删，规则统一只在开屏窗口生效
+        // 0.18.74：规则统一只在开屏窗口生效
         splashOnly = true,
         anchorVid = anchorVid,
         anchorText = anchorText,
@@ -886,13 +887,13 @@ class SnapshotDetailActivity : AppCompatActivity() {
      * activity 存空 → 规则变成「全 App 生效」。这对用户是风险扩大，必须当面说清，
      * 不能像以前那样写一句「只在「本页面」生效」却实际放开到整个应用。
      */
-    /** 0.18.74：页内已删，像素规则统一只在开屏窗口比对 */
+    /** 像素规则统一只在开屏窗口比对 */
     private fun phaseNote(): String = "只在开屏窗口内比对。\n"
 
     private fun scopeNote(): String {
-        // 0.18.75：页内已下线——非开屏快照不能建规则
+        // 0.18.75：非开屏快照不能建规则
         if (meta.splash != true) {
-            return "⚠ 这份快照不是在开屏时抓的（页内已下线），不能建规则。请重新在开屏时抓一张快照。\n\n"
+            return "⚠ 这份快照不是在开屏时抓的，不能建规则。请重新在开屏时抓一张快照。\n\n"
         }
         val act = meta.activity.trim()
         val phase = "只在「开屏」生效。\n"

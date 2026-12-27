@@ -712,8 +712,8 @@ class SkipAccessibilityService : AccessibilityService() {
      * 规则闸门：冷却与次数上限的「检查」部分（0.18.6 拆成检查 / 记账两步）。
      *
      * 以前检查通过就立刻记账（lastAt / count++）：广告证据检查、ACTION_NONE、重复点击
-     * 判断、实际点击失败（节点失效 / 手势失败）都会白白消耗次数与冷却；页内规则
-     * maxCount=1，一次失败就把当前页面永久拦住（codex 审查 P1-8）。
+     * 判断、实际点击失败（节点失效 / 手势失败）都会白白消耗次数与冷却；用户规则
+     * maxCount 常常只有 1~2，一次失败就可能把当前页面永久拦住（codex 审查 P1-8）。
      * 现在只有动作真的成功后才调用 [commitGate] 记账。
      *
      * 误点的代价远大于漏跳，所以检查必须在动作之前。
@@ -723,10 +723,6 @@ class SkipAccessibilityService : AccessibilityService() {
             GateVerdict.OK -> true
             GateVerdict.MAXED -> {
                 blockedTrace("gate-max|$key", now, "gate-max $key ${ruleGate.countOf(key)}/$maxCount")
-                false
-            }
-            GateVerdict.COOLDOWN -> {
-                blockedTrace("gate-cd|$key", now, "gate-cd $key ${now - ruleGate.lastAtOf(key)}ms/${cooldownMs}ms")
                 false
             }
             GateVerdict.COOLDOWN -> {
@@ -1022,21 +1018,6 @@ class SkipAccessibilityService : AccessibilityService() {
                             "switch-blocked $ep reason=$why prev=${prevShown ?: "null"}",
                         )
                     }
-                } else if (prevShown != ep) {
-                    // 0.18.35：切 App 被拦住也留一条结论行（以前只有 traceV 的 wsc 行，
-                    // 诊断页看不到「为什么这次没开窗」）。同一 App 同原因 2 秒一条。
-                    val why = when {
-                        warmingUp && !warmupExempt(ep) -> "warmup"
-                        prevShown == null -> "prev-unknown"
-                        else -> null
-                    }
-                    if (why != null) {
-                        blockedTrace(
-                            "switch-blocked|$ep|$why",
-                            SystemClock.elapsedRealtime(),
-                            "switch-blocked $ep reason=$why prev=${prevShown ?: "null"}",
-                        )
-                    }
                 }
                 // className 不一定就是 Activity：弹浮层 / 列表刷新时 WSC 事件报的是
                 // android.widget.PopupWindow、androidx...RecyclerView 这类系统控件类名。
@@ -1084,7 +1065,7 @@ class SkipAccessibilityService : AccessibilityService() {
                     // 自证在场（0.18.21 审查 P0-3）：ep 自己最近几秒内被扫过 =
                     // 用户本来就在这个 App 里，lastShownPkg 是被画中画/分屏带偏的
                     // 滞后值，不是真的切 App。这时开屏窗开的是一张普通页面，
-                    // 词表（手输词还免位置闸）会在页内跑 4 秒——宁可不开（漏跳方向）。
+                    // 词表（手输词还免位置闸）会在普通页面上跑 4 秒——宁可不开（漏跳方向）。
                     // 见 FALLBACK_SELF_EVIDENCE_MS 注释：冷启动的 App 没有新鲜自证，
                     // 兜底功能（计算器这类不发 WSC 的应用）不受影响。
                     val selfScan = lastEventScanAt[ep]
@@ -1199,7 +1180,7 @@ class SkipAccessibilityService : AccessibilityService() {
         // 双保险：事件路径在 handleEvent 里已挡过一次，主动扫描路径也必须挡。
         // 桌面、系统界面、自己都不该被任何规则碰
         if (pkg in blacklist || pkg == packageName) return false
-        // 0.18.73：页内相关已全部删除——只有开屏窗口才扫描/动作
+        // 只处理开屏窗口：窗口之外不扫描、不动作
         if (!splash) return false
         // 0.18.6（codex 审查 P1-10）：节点属性缓存改成「一次扫描调用内复用」——
         // 以前只在换 Activity 时清、TTL 1.2 秒：单 Activity App（Fragment/Compose/列表刷新）
@@ -1242,8 +1223,8 @@ class SkipAccessibilityService : AccessibilityService() {
         // 刷新用户规则扫描器（规则版本 / 包名 / 页面任一变化就重建）
         val ver = RuleStore.version(this)
         val act = lastActivityClass[pkg].orEmpty()
-        // 0.18.9：阶段（开屏/页内）也进缓存键——单 Activity App 开屏与主界面同 act，
-        // 只按 act 建扫描器会复用错的阶段规则
+        // 0.18.9：是否开屏也进缓存键——单 Activity App 开屏与主界面同 act，
+        // 只按 act 建扫描器会复用错阶段的规则
         val key = "$ver|$pkg|$act|$splash"
         if (key != userScannerKey) {
             userScannerKey = key
@@ -1263,8 +1244,7 @@ class SkipAccessibilityService : AccessibilityService() {
         // 这里只判规则自己的冷却与次数上限（在 tryPathRule 内部）
         if (tryPathRule(root, pkg, act, splash, now)) return true
 
-        // 开屏窗口内：用户规则优先，没命中再走词表（内置默认词 + 手输命中/排除词）；
-        // 窗口外：只认用户快照规则（节点/路径/像素规则，0.18.14 起页内无自动通道）
+        // 开屏窗口内：用户规则优先，没命中再走词表（内置默认词 + 手输命中/排除词）
         val userSc = userScanner?.takeIf { userScannerPkg == pkg }
         val kwSc = if (splash) keywordScannerFor() else null
         // 像素规则（0.18.12）：只对规则里的 App 生效，节点树里根本没节点的自绘弹窗走这条
@@ -1287,7 +1267,7 @@ class SkipAccessibilityService : AccessibilityService() {
             dbg = kwSc.lastDebug
             // 0.18.0：内置「跳过」文本规则只在开屏页生效。开屏窗口是 4 秒的时间窗，
             // 这 4 秒里 App 可能已经进到首页/引导页——页面上照样有「跳过」两个字，
-            // 那不是开屏按钮（用户 2026-12-15 明确要求不能碰页内跳过关键字）。
+            // 那不是开屏按钮（用户 2026-12-15 明确要求：不能碰业务页里的跳过字样）。
             // 判「像主界面」用节点数 + 滚动/输入控件，命中即放弃文本规则；
             // viewId 规则（tt_splash_skip_btn 这类）是强证据，不走这道闸。
             // 0.18.11（京东实测）：首页上用全屏浮层盖开屏广告的形态——首页的
@@ -1307,11 +1287,11 @@ class SkipAccessibilityService : AccessibilityService() {
             // 0.18.42：本开屏窗口已有广告证据（hotAdEvidence，任一来源）时，「关闭」词族也放行主界面闸
             // ——爱奇艺实测：开屏「关闭」240x108 在 MainActivity（首页容器）里，被 splash-text-in-app 拒了 2/3 轮
             val evAllow = splash && hotAdEvidence && kwHit != null && CornerGate.closeNeedsEvidence(kwHit.second.id)
-            if (mainLike && kwHit != null && !cornerOk && !actSplashLike && !evAllow) {
+            if (mainLike && !cornerOk && !actSplashLike && !evAllow) {
                 traceD("splash-text-in-app $pkg 规则=${kwHit.second.id} 页面像主界面，不点")
                 dbg = "reject=splash-text-in-app 规则=${kwHit.second.id}"
             } else {
-                if (mainLike && kwHit != null) {
+                if (mainLike) {
                     if (evAllow) {
                         traceD("splash-evidence-allow $pkg 规则=${kwHit.second.id} 开屏窗口有广告证据，主界面闸放行")
                     } else if (cornerOk) {
@@ -1357,7 +1337,7 @@ class SkipAccessibilityService : AccessibilityService() {
                 if (h1 != null) {
                     hit = h1
                     hitRoot = r0
-                    dbg = userSc?.lastDebug
+                    dbg = userSc.lastDebug
                 } else {
                     val h2 = kwSc?.findSkipTarget(r0, w, h)
                     // 0.18.6：主界面闸对同包其它窗口同样生效。以前只对主窗口 root 判
@@ -1369,7 +1349,7 @@ class SkipAccessibilityService : AccessibilityService() {
                     // 0.18.26：同主窗口一样，开屏类 Activity 可给「像主界面」的其它窗口文本命中翻案
                     val h2ActOk = ActivityScope.isSplashLike(lastActivityClass[pkg])
                     val h2EvOk = splash && hotAdEvidence && h2 != null && CornerGate.closeNeedsEvidence(h2.second.id)
-                    if (h2Main && h2 != null && !h2CornerOk && !h2ActOk && !h2EvOk) {
+                    if (h2Main && !h2CornerOk && !h2ActOk && !h2EvOk) {
                         traceD("splash-text-in-app $pkg 规则=${h2.second.id} 页面像主界面，不点(win#${w0.id})")
                         dbg = "reject=splash-text-in-app 规则=${h2.second.id}"
                     } else if (h2 != null) {
@@ -1387,7 +1367,7 @@ class SkipAccessibilityService : AccessibilityService() {
                         }
                         hit = h2
                         hitRoot = r0
-                        dbg = kwSc?.lastDebug
+                        dbg = kwSc.lastDebug
                     }
                 }
                 if (hit != null) {
@@ -1422,7 +1402,7 @@ class SkipAccessibilityService : AccessibilityService() {
         // 扫描耗时：决定要不要给「每 App 事件次数」加预算时必须看这个数，
         // 不能凭感觉（上限是 TRAVERSE_TIMEOUT_MS=400ms）
         val cost = SystemClock.elapsedRealtime() - t0
-        // 页内（0.18.14 起）不再跑任何自动通道：页内弹窗只靠用户手动快照建的规则
+        // 没命中时：像素规则（自绘弹窗）另行截图比对
         if (hit == null && pixelRules.isNotEmpty()) schedulePixelCheck(pkg, splash)
         if (hit == null) {
                     // 0.18.63：本轮扫到过带文字的页面 → 已经进了业务页，后面的裸页截图不再当开屏证据
@@ -2461,7 +2441,7 @@ class SkipAccessibilityService : AccessibilityService() {
                 val prevId = demoter.demoteTarget(p.pkg, now)
                 if (prevId > 0L) {
                     val removed = runCatching { db.deleteById(prevId) }.getOrDefault(false)
-                    traceD("demote-page-skip ${p.pkg} 上一条无广告迹象 removed=$removed")
+                    traceD("demote-skip ${p.pkg} 上一条无广告迹象 removed=$removed")
                     StatsStore.logEvent(appCtx, "过渡页跳过：${p.pkg}")
                 }
                 val id = db.insert(statsPkg, detail)
@@ -2645,7 +2625,7 @@ class SkipAccessibilityService : AccessibilityService() {
         val key = "$kwVer|$builtinOn"
         if (key != kwKey) {
             kwKey = key
-            // 0.18.32：开屏关键字对所有 App 生效（activeWords）；只有页内规则才按 App 分
+            // 0.18.32：开屏关键字对所有 App 生效（activeWords）
             val (hits, excludes) = KeywordStore.activeWords(this)
             val rules = ArrayList<SkipRule>()
             if (builtinOn) rules.addAll(BuiltinRules.defaults())
@@ -2872,7 +2852,7 @@ class SkipAccessibilityService : AccessibilityService() {
      * 命中节点是不是「贴右上角的小按钮」（0.18.11，主界面闸的例外）。
      *
      * 判据本体是 [NodeGates.cornerSkipButton]：右缘贴屏右、顶缘贴屏顶，宽 ≤ 屏宽 40%、
-     * 高 ≤ 屏高 16%。页内右上「跳过」带边距（探针 N5：top 40dp / right 24dp）不满足。
+     * 高 ≤ 屏高 16%。业务页右上「跳过」带边距（探针 N5：top 40dp / right 24dp）不满足。
      */
     private fun isCornerSkipHit(node: AccessibilityNodeInfo?, w: Int, h: Int): Boolean {
         node ?: return false
@@ -2887,9 +2867,9 @@ class SkipAccessibilityService : AccessibilityService() {
         var cur: AccessibilityNodeInfo? = hit
         var depth = 0
         while (cur != null && depth < 4) {
-            val vid = runCatching { cur?.viewIdResourceName }.getOrNull()
+            val vid = runCatching { cur.viewIdResourceName }.getOrNull()
             if (vid != null && hasAdPrefix(vid)) return true
-            cur = runCatching { cur?.parent }.getOrNull()
+            cur = runCatching { cur.parent }.getOrNull()
             depth++
         }
         return treeHasAdEvidence(root)
@@ -3360,12 +3340,6 @@ class SkipAccessibilityService : AccessibilityService() {
     /** 0.18.50：自动采集默认关闭（无正例、有两次误采）；改 true 才启用 */
     const val AUTO_RULE_ENABLED = false
 
-    /** 0.18.51：页内自动命中的冷却（同 App 60s 一次） */
-
-    /** 0.18.52：页内自动扫描节流间隔 */
-
-    /** 0.18.54：页内定时补扫（切 App 后 2.5s / 5s 各补一次，同 App 15s 最多排一次） */
-
     /** 0.18.40：自动采集从「证据成立」起的截止时长（takeScreenshot 一帧约 450ms，3 秒够 3~4 帧） */
     const val AUTO_RULE_CAPTURE_WINDOW_MS = 4000L
 
@@ -3425,8 +3399,6 @@ class SkipAccessibilityService : AccessibilityService() {
     const val PIXEL_BUDGET_WINDOW_MS = 30_000L
         const val PIXEL_BUDGET_MAX = 8
         const val PIXEL_MISS_TRACE_GAP_MS = 10_000L
-
-    /** 0.18.64：页内遮罩弹窗监控——截图间隔 / 预算 / 核验延迟 / 失败冷却 / 下采样步长 */
 
         /**
          * 同包续窗的有效期：点击成功后多久之内，还能因为「同包换页」再开一次窗。
@@ -3589,7 +3561,7 @@ class SkipAccessibilityService : AccessibilityService() {
          * 事件包名 ep 自己在最近这几秒内就被扫描过（[lastEventScanAt] 有新鲜记录），
          * 说明用户**本来就**在这个 App 里操作——不是刚切进来，是 lastShownPkg 滞后了
          * 一拍（画中画/分屏把前台记录带偏的典型形态）。这时开屏窗会开在一张普通页
-         * 面上，词表在里面跑 4 秒，页内控件就可能被当成开屏按钮点掉。
+         * 面上，词表在里面跑 4 秒，普通页面的控件就可能被当成开屏按钮点掉。
          *
          * 反向校验不误伤兜底功能：兜底要接住的是「冷启动不发 WSC」的应用（计算器），
          * 冷启动前这个包不可能在最近几秒内发过事件；最近用过的应用（返回桌面再进）

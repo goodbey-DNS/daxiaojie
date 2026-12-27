@@ -47,7 +47,7 @@ object SnapshotStore {
         val screenH: Int = 0,
         /**
          * 抓取时是否在开屏窗口内（0.18.9）；null = 旧快照没有这个字段。
-         * 据此给规则打「开屏专属 / 页内专属」标记，单 Activity App 也能分清阶段。
+         * 只有 true（开屏时抓的）快照才能建规则（0.18.75 起）。
          */
         val splash: Boolean? = null,
     )

@@ -61,7 +61,7 @@ object Diagnosis {
     private val SNAPSHOT_SAVED = Regex("""^snapshot saved \S+ nodes=(\d+) (\d+)x(\d+)$""")
     private val CAPTURE_EMPTY = Regex("""^capture-empty attempts=(\d+)""")
     private val SERVICE_CONNECTED = Regex("""^service-connected (\S+)$""")
-    private val DEMOTE = Regex("""^demote-page-skip (\S+)""")
+    private val DEMOTE = Regex("""^demote-skip (\S+)""")
 
     // —— 开屏 Activity 作用域 / 窗口自适应 / 漏跳回执（0.18.26 起进结论日志并翻译）——
     private val SPLASH_EVIDENCE = Regex("""^splash-evidence (\S+) scan=(\d+)$""")

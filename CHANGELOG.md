@@ -2,6 +2,18 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.76 - 2026-12-27 · 页内残留清理（注释 / 日志名 / 编译告警）+ design.md 版式修复
+
+- 清理（纯清理，无行为变化）：
+  - 代码与单测里「页内」字样 55 处 → 0（SkipAccessibilityService 14 / RuleStore 12 / SnapshotDetailActivity 8 / NodeGates 3 / NodeScanner / PixelMatcher / RuleGate / SkipRule / KeywordStore / SnapshotStore / RulesActivity / 两个单测）。
+  - UI Toast / scopeNote 去掉「（页内已下线）」，改说「这份快照不是在开屏时抓的，不能建规则」。
+  - 删 0.18.51/52/54/64 留下的孤立空注释（页内常量早已删除）。
+  - 日志 `demote-page-skip` → `demote-skip`（`EngineTrace.DECISION_PREFIXES`、`Diagnosis.DEMOTE` 同步）。
+  - 编译告警：`gate()` 重复的 `GateVerdict.COOLDOWN` 分支、WSC 分支重复的 `else if (prevShown != ep)` 死块、恒真条件（`kwHit != null` / `h2 != null`）、多余 `?.`（userSc / kwSc / cur）。
+  - 单测名/注释去掉页内措辞（非开屏阶段规则已下线 / 非开屏像素规则已下线 …）。
+- 文档：design.md 被早前脚本写坏的 18 处字面 `\n` 还原为换行，0.18.49 / 0.18.50 两行从页首挪回版本表；补 0.18.76 行。
+- 验证：单测 334 0 失败；lint 无 issue。versionCode 248。
+
 ## 0.18.75 - 2026-12-27 · 检查完善：快照规则只认开屏快照（页内快照不能再建规则）
 
 - 检查发现（页内下线后的边界）：`SnapshotDetailActivity` 仍允许从「页内抓的快照」（meta.splash=false/null）生成规则；而 0.18.74 起新建规则一律 `splashOnly=true` → 页内快照建的规则会变成「开屏规则」，下轮开屏可能误点。

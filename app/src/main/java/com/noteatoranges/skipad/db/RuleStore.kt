@@ -48,12 +48,10 @@ data class SkipAppRule(
     /** 0.18.26：这些前缀命中的 Activity 一律不生效（排除优先，对照 GKD 的 excludeActivityIds） */
     val excludeActivityPrefixes: List<String> = emptyList(),
     /**
-     * 规则采集时的阶段（0.18.9 新增；0.18.13 起严格隔离）：true = 抓快照时在开屏窗口内，
-     * 只在开屏窗口生效；false = 在页内，只在非开屏生效；null = 旧规则（没记阶段），
-     * 统一按页内生效（见 [phaseMatches]）。
+     * 规则采集时的阶段（0.18.9 新增）：0.18.73 起只保留开屏规则——仅 true 生效，
+     * false（旧阶段规则）与 null（更早的旧规则）在 [read] 里就被丢弃（见 [phaseMatches]）。
      *
-     * 只靠 [activity] 分不开开屏与页内：单 Activity App（微博 MainTabActivity 之类）
-     * 开屏和主界面同一个类名，页内采的规则会命中开屏、开屏采的规则会命中页内。
+     * 字段保留只为旧 rules.json 还能反序列化。
      */
     val splashOnly: Boolean? = null,
     /** 命中后的动作：click / back / none */
@@ -376,8 +374,8 @@ object RuleStore {
             // 整份不是合法 JSON 数组：只能当作没有，但不再连带其它逻辑出错
             mutableListOf()
         }
-        // 0.18.74：页内相关已全部删除——只保留开屏规则（splashOnly == true），
-        // 页内规则（false）与 0.18.9 前的旧规则（null）一律丢弃，不再显示也不再生效
+        // 0.18.74：只保留开屏规则（splashOnly == true），旧阶段规则（false/null）
+        // 一律丢弃，不再显示也不再生效
         parsed.retainAll { it.splashOnly == true }
         cache = parsed
         cacheVer = v
@@ -659,16 +657,9 @@ object RuleStore {
         read(context).filter { ruleBelongsToApp(it, app, activity) && versionAllows(context, it) }
 
     /**
-     * 阶段匹配（0.18.13 起严格隔离，不再有「两阶段都生效」的旧规则）：
-     * - `splashOnly == true`  → 开屏专属，只在开屏窗口生效；
-     * - `splashOnly == false` → 页内专属，只在开屏窗口之外生效；
-     * - `splashOnly == null`  → 0.18.9 之前采的旧规则没记阶段，统一按**页内**处理。
-     *   开屏侧只认内置词表、关键字和开屏快照生成的规则：开屏只有 4 秒窗口，
-     *   旧规则若在开屏里跑，等于把页面上任意同名控件交给一个 4 秒里的盲点。
-     *
-     * 简化后的模型（0.18.13）：
-     * - 开屏：内置「跳过 / 关闭 / X / 倒计时」+ 用户关键字 + 开屏快照规则，全部只看 splash=true；
-     * - 页内：只跑页内快照规则（含像素规则），全部只看 splash=false。
+     * 阶段匹配（0.18.73 起只认开屏）：
+     * - `splashOnly == true` 且当前在开屏窗口（splash=true）才生效；
+     * - `splashOnly == false`（旧阶段规则）与 `null`（更早的旧规则）一律不生效。
      */
     fun phaseMatches(splashOnly: Boolean?, splash: Boolean): Boolean =
         splash && splashOnly == true
@@ -685,13 +676,13 @@ object RuleStore {
         rule.enabled && rule.app == app && activityMatches(rule, activity)
 
     /**
-     * 规则作用域总闸（0.18.16，用户硬要求：开屏↔页内绝不相互影响、采集规则只对采集 App 有效）。
+     * 规则作用域总闸（0.18.16，用户硬要求：采集规则只对采集 App 有效，不同阶段不串场）。
      *
      * 一条规则能否在当前上下文执行，必须同时满足：
      * 1. 启用（[ruleBelongsToApp] 内含）；
      * 2. `rule.app == 当前前台 App`，精确相等，不做前缀/模糊匹配；
      * 3. 页面匹配（规则绑了页面时只认那一页）；
-     * 4. `rule.splashOnly == 当前阶段`（开屏规则不进页内、页内规则不进开屏；旧规则 null 归页内）。
+     * 4. 只在开屏窗口内（splash=true）且 `rule.splashOnly == true`（0.18.73 起只认开屏规则）。
      *
      * node / path / pixel 三种规则的查询全部先过这一道闸，避免某条查询漏掉某一项。
      */
@@ -859,15 +850,12 @@ object RuleStore {
  * 给两个按钮建规则，最后只剩后建的那一个。锚点、偏移、路径、落点都要参与比较。
  *
  * 0.18.21（审查 P0）：补齐 [SkipAppRule.splashOnly] / [nodeCls] / [nodeWinId]——
- * 阶段是现行模型里匹配条件的一部分（[RuleStore.ruleScopeAllows] 把
- * [RuleStore.phaseMatches] 当执行闸门）：开屏采的「跳过」和页内采的「跳过」
- * 是两条不同规则、分别服务两个阶段，漏比会把另一阶段那条静默删掉
- * （开屏从此漏跳，规则页无提示）。路径规则的窗口号与记录类名同理：
- * App 改版后重抓重建，不该把旧变体的校验特征抹掉。
+ * 阶段字段是匹配条件的一部分（[RuleStore.ruleScopeAllows] 把 [RuleStore.phaseMatches]
+ * 当执行闸门）：同词但阶段不同的两条规则不该被当成重复互相覆盖。路径规则的窗口号
+ * 与记录类名同理：App 改版后重抓重建，不该把旧变体的校验特征抹掉。
  * 判错方向与红线一致：多比一个字段 = 宁可不合并（漏跳），绝不因少比而误删。
  *
- * 抽成顶层函数与 NodeScanner.textLenLimit 同理：能脱离 Android 运行时做单测——
- * 「跨阶段重建不删另一阶段」这层此前**没有测试**，而 add() 需要 Context。
+ * 抽成顶层函数与 NodeScanner.textLenLimit 同理：能脱离 Android 运行时做单测。
  */
 internal fun sameMatcherOf(a: SkipAppRule, b: SkipAppRule): Boolean =
     a.app == b.app && a.kind == b.kind && a.activity == b.activity &&

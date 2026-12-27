@@ -26,7 +26,7 @@ class RuleGateTest {
     @Test
     fun `检查不消耗次数也不起冷却（连续检查都放行）`() {
         // 广告证据检查、重复点击判断、实际点击失败都会在动作之前调用 check。
-        // 检查一旦记账，页内规则 maxCount=1 一次失败就永久拦住（P1-8 修的就是这个）。
+        // 检查一旦记账，用户规则 maxCount 很小时一次失败就永久拦住（P1-8 修的就是这个）。
         repeat(5) { assertEquals(GateVerdict.OK, gate.check(key, 1000, 1, 10_000)) }
         assertEquals(0, gate.countOf(key))
         assertEquals(0L, gate.lastAtOf(key))
