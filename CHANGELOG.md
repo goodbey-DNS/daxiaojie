@@ -11,7 +11,8 @@
   - 页内阶段规则：`RuleStore.phaseMatches` 改为只认开屏（`splash && splashOnly == true`）——`splashOnly=false` 的页内规则与 `splashOnly=null` 的旧规则一律不再生效；`scanAndAct` 开头 `if (!splash) return false`（开屏窗口之外不做任何扫描/动作）。
 - 保留：开屏内置词表、手输关键字、开屏快照/节点/像素规则（splashOnly=true）、开屏漏跳回执与自动采集、续窗、开屏闸/证据门槛。
 - 单测 335（删 overlay/shape 25 条；phase 相关 6 条改为「页内规则一律不生效」口径）；versionCode 245；lint 无 issue。
-- 遗留：部分 UI 文案/选项还留着「页内」字样（规则阶段选择、遗留规则提示等）与快照阶段标识，下轮清理。
+- **0.18.73 全量回归 31 App × 3 轮**（16:57–17:22，`sweep73`）：verified 23 轮 / 9 App（头条极速3 360清理3 墨迹3 爱奇艺3 腾讯新闻3 迅雷3 百度2 知乎2 微博1），hit 27 轮；`splash-miss` 0、`miss-auto-capture` 0、`page-*` 0、`overlay-*` 0（已删）；无新误点。（注：首次 sweep 时无障碍服务被系统关掉 + 屏幕熄灭 → 全 0，重新启用无障碍+亮屏后重跑得上述数据。）CI run 310 success（tag v0.18.73），`dist/daxiaojie-0.18.73-release.apk` 3,246,456 B。
+- 遗留：部分 UI 文案/选项还留着「页内」字样（规则阶段选择、遗留规则提示等）与快照阶段标识，README 仍写页内功能，下轮清理。
 
 ## 0.18.72 - 2026-12-27 · 彩色卡片遮罩（中心均匀亮块）+ 弹窗区相对亮度 + 纯 ✕ 圆心亮点闸
 
