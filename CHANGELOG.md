@@ -8,6 +8,7 @@
 - 验证（0.18.71 装机）：mock `overlay_plainx_corner` → `overlay-trigger kind=plain 256.5 at=(1086,354)` → `overlay-diag-saved tag=trigger bytes=74596` → 外部目录出现 `overlay_trigger_1798346842218_com.mock.adsdk.png`，`adb pull` 成功（1220×2712 RGBA PNG 可解码）；mock `overlay_nox` → `overlay-diag-saved tag=nox bytes=119080` → 外部目录 `overlay_nox_1798346899080_com.mock.adsdk.png` ✓，`overlay-nox` 不动手正常。
 - 观察到一次 `overlay-act-skip`（prevAct="" curAct=AdActivity）：mock 重跑时 WSC 晚到，把遮罩帧当新基线 → 该次没出 `overlay-nox`（重跑正常）。act-skip 对「弹窗恰好同帧换 Activity」会漏一次；真机常态（页面稳定后弹窗）不受影响，留观察。
 - versionCode 243；单测 357；lint 无 issue；只改 diag 目录，未复跑 sweep。
+- 真机继续采样（12:52，淘宝首页「红包签到」→「红包签到·领现金」页）：弹出「送你30元提现机会」绿色卡片（白圆「開」），**卡片下方有灰色圆形 ✕ 关闭钮**（全屏约 (612,1930) → 归一 (0.503, 0.712)）。但被两重闸拒、未处理：① `looksOverlay` 中心亮格 0.07 <0.18（绿色卡亮度 ~136 < `BRIGHT` 200）→ 只记 `overlay-dim`；② 离线按 plain 判据在该 ✕ 上最高 86.7 分（r=8：diag−out 79.9 <80、diag−axis 70.2、frac 0.19）< `PLAIN_MIN_SCORE=100`。阈值未改（宁可不点）——记作「彩色卡片 + 低对比灰 ✕」真机样本，留作后续是否放宽亮度的依据。
 
 ## 0.18.70 - 2026-12-27 · saveOverlayDiag 落盘日志 + 真机补验（输入法跳过、右上角小区模拟器场景）
 
