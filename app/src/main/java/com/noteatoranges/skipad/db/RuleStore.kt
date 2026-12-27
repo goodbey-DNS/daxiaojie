@@ -668,7 +668,7 @@ object RuleStore {
      * - 页内：只跑页内快照规则（含像素规则），全部只看 splash=false。
      */
     fun phaseMatches(splashOnly: Boolean?, splash: Boolean): Boolean =
-        (splashOnly == true) == splash
+        splash && splashOnly == true
 
     /**
      * 0.18.17：规则页迁移提示要列的旧规则——0.18.9 之前建的规则没记阶段（splashOnly == null），

@@ -2,6 +2,17 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.73 - 2026-12-27 · 页内相关全部删除，只保留开屏跳过
+
+- 决定（晨哥）：页内（遮罩弹窗图像治理 + 页内自动通道）维护量大，放弃；只保留开屏跳过。
+- 删除：
+  - `core/OverlayGate.kt`、`core/ShapeFinder.kt` 及单测 `OverlayGateTest` / `ShapeFinderTest` + 测试截图资源 `taobao_overlay_300x652.png` / `overlay_nox_305x678.png`；服务里 overlay 监控全家（`maybeOverlayWatch` / `overlayShot` / `handleOverlayShot` / `saveOverlayDiag` / `overlayLum` / `scheduleOverlayTick` / `overlayGapFor` / `isImeVisible` 等 + 全部 overlay 字段/常量/日志）；`EnginePrefs.overlayWatchEnabled`；规则页「页内遮罩弹窗治理（图像）」开关（RulesActivity + activity_rules.xml + strings）。
+  - 页内自动通道：`pageInAutoScan` / `findPageInAutoTarget` / `collectClosesIn`（page-banner-close）/ `collectAdIds`、`page-hit`/`page-miss`/`page-miss-capture` 分支、切 App 后的页内定时补扫（`PAGE_*` 常量与对应字段）。
+  - 页内阶段规则：`RuleStore.phaseMatches` 改为只认开屏（`splash && splashOnly == true`）——`splashOnly=false` 的页内规则与 `splashOnly=null` 的旧规则一律不再生效；`scanAndAct` 开头 `if (!splash) return false`（开屏窗口之外不做任何扫描/动作）。
+- 保留：开屏内置词表、手输关键字、开屏快照/节点/像素规则（splashOnly=true）、开屏漏跳回执与自动采集、续窗、开屏闸/证据门槛。
+- 单测 335（删 overlay/shape 25 条；phase 相关 6 条改为「页内规则一律不生效」口径）；versionCode 245；lint 无 issue。
+- 遗留：部分 UI 文案/选项还留着「页内」字样（规则阶段选择、遗留规则提示等）与快照阶段标识，下轮清理。
+
 ## 0.18.72 - 2026-12-27 · 彩色卡片遮罩（中心均匀亮块）+ 弹窗区相对亮度 + 纯 ✕ 圆心亮点闸
 
 - 起因：淘宝「红包签到」弹窗（绿卡亮度 ~120、屏均 76）过不了绝对亮格 ≥200：`looksOverlay` centerBright 0.07 <0.18 → 只记 `overlay-dim`；`popupZone` p90≥230 也认不出彩色卡片。

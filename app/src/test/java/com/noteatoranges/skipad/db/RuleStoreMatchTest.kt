@@ -150,10 +150,10 @@ class RuleStoreMatchTest {
 
     @Test
     fun `淘宝像素规则只在淘宝生效 别的 App 一律不命中`() {
-        val r = pixelRule("com.taobao.taobao")
-        assertTrue(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", "com.taobao.tao.welcome.Welcome", false))
-        assertFalse(RuleStore.pixelRuleBelongs(r, "com.jingdong.app.mall", "com.jd.MainFrameActivity", false))
-        assertFalse(RuleStore.pixelRuleBelongs(r, "com.xiaomi.market", null, false))
+        val r = pixelRule("com.taobao.taobao", splashOnly = true)
+        assertTrue(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", "com.taobao.tao.welcome.Welcome", true))
+        assertFalse(RuleStore.pixelRuleBelongs(r, "com.jingdong.app.mall", "com.jd.MainFrameActivity", true))
+        assertFalse(RuleStore.pixelRuleBelongs(r, "com.xiaomi.market", null, true))
     }
 
     @Test
@@ -165,66 +165,64 @@ class RuleStoreMatchTest {
 
     @Test
     fun `像素规则按页面过滤 绑定的页面之外不命中`() {
-        val r = pixelRule("com.taobao.taobao", activity = "com.taobao.tao.welcome.Welcome")
-        assertTrue(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", "com.taobao.tao.welcome.Welcome", false))
-        assertFalse(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", "com.taobao.MainFrameActivity", false))
-        assertFalse(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", null, false))
+        val r = pixelRule("com.taobao.taobao", activity = "com.taobao.tao.welcome.Welcome", splashOnly = true)
+        assertTrue(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", "com.taobao.tao.welcome.Welcome", true))
+        assertFalse(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", "com.taobao.MainFrameActivity", true))
+        assertFalse(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", null, true))
     }
 
     @Test
     fun `缺模板 缺坐标 停用 或不是像素类型都不算像素规则`() {
-        val base = pixelRule("com.taobao.taobao")
-        assertFalse(RuleStore.pixelRuleBelongs(base.copy(patch = null), "com.taobao.taobao", "x", false))
-        assertFalse(RuleStore.pixelRuleBelongs(base.copy(patch = " "), "com.taobao.taobao", "x", false))
-        assertFalse(RuleStore.pixelRuleBelongs(base.copy(xRatio = null), "com.taobao.taobao", "x", false))
-        assertFalse(RuleStore.pixelRuleBelongs(base.copy(yRatio = null), "com.taobao.taobao", "x", false))
-        assertFalse(RuleStore.pixelRuleBelongs(base.copy(enabled = false), "com.taobao.taobao", "x", false))
+        val base = pixelRule("com.taobao.taobao", splashOnly = true)
+        assertFalse(RuleStore.pixelRuleBelongs(base.copy(patch = null), "com.taobao.taobao", "x", true))
+        assertFalse(RuleStore.pixelRuleBelongs(base.copy(patch = " "), "com.taobao.taobao", "x", true))
+        assertFalse(RuleStore.pixelRuleBelongs(base.copy(xRatio = null), "com.taobao.taobao", "x", true))
+        assertFalse(RuleStore.pixelRuleBelongs(base.copy(yRatio = null), "com.taobao.taobao", "x", true))
+        assertFalse(RuleStore.pixelRuleBelongs(base.copy(enabled = false), "com.taobao.taobao", "x", true))
         assertFalse(
-            RuleStore.pixelRuleBelongs(base.copy(kind = "node"), "com.taobao.taobao", "x", false),
+            RuleStore.pixelRuleBelongs(base.copy(kind = "node"), "com.taobao.taobao", "x", true),
         )
     }
 
     @Test
-    fun `旧规则没有阶段字段 按页内处理 开屏不跑`() {
+    fun `旧规则没有阶段字段 一律不生效`() {
+        // 0.18.73：页内相关已全部删除，规则只认开屏阶段（splashOnly == true）
         assertFalse(RuleStore.phaseMatches(null, true))
-        assertTrue(RuleStore.phaseMatches(null, false))
+        assertFalse(RuleStore.phaseMatches(null, false))
     }
 
     @Test
-    fun `开屏专属规则只在开屏生效 页内屏蔽`() {
+    fun `开屏专属规则只在开屏生效`() {
         assertTrue(RuleStore.phaseMatches(true, true))
         assertFalse(RuleStore.phaseMatches(true, false))
     }
 
     @Test
-    fun `页内专属规则只在页内生效 开屏屏蔽`() {
-        assertTrue(RuleStore.phaseMatches(false, false))
+    fun `页内专属规则已下线 任何阶段都不生效`() {
+        assertFalse(RuleStore.phaseMatches(false, false))
         assertFalse(RuleStore.phaseMatches(false, true))
     }
 
     @Test
     fun `作用域总闸 跨App 跨阶段 一律不放行`() {
-        // 0.18.16：node/path/pixel 三种查询共用这一道闸
+        // 0.18.73：页内相关已删除——只认开屏规则（splashOnly == true）
         val splashRule = ruleOf("com.taobao.taobao").copy(splashOnly = true)
         val pageRule = ruleOf("com.taobao.taobao").copy(splashOnly = false)
-        val legacy = ruleOf("com.taobao.taobao") // 没阶段字段的旧规则 → 页内
+        val legacy = ruleOf("com.taobao.taobao") // 没阶段字段的旧规则（原按页内）
         assertTrue(RuleStore.ruleScopeAllows(splashRule, "com.taobao.taobao", "x.Any", true))
-        assertTrue(RuleStore.ruleScopeAllows(pageRule, "com.taobao.taobao", "x.Any", false))
-        // 开屏规则不进页内、页内规则不进开屏
         assertFalse(RuleStore.ruleScopeAllows(splashRule, "com.taobao.taobao", "x.Any", false))
+        // 页内规则 / 旧规则 一律不生效
+        assertFalse(RuleStore.ruleScopeAllows(pageRule, "com.taobao.taobao", "x.Any", false))
         assertFalse(RuleStore.ruleScopeAllows(pageRule, "com.taobao.taobao", "x.Any", true))
-        // 旧规则只在页内
         assertFalse(RuleStore.ruleScopeAllows(legacy, "com.taobao.taobao", "x.Any", true))
-        assertTrue(RuleStore.ruleScopeAllows(legacy, "com.taobao.taobao", "x.Any", false))
+        assertFalse(RuleStore.ruleScopeAllows(legacy, "com.taobao.taobao", "x.Any", false))
         // 别的 App 任何阶段都不行（含前缀/后缀相似包名）
         for (other in listOf("com.jingdong.app.mall", "com.taobao.taobao.lite", "com.taobao")) {
             assertFalse(RuleStore.ruleScopeAllows(splashRule, other, "x.Any", true))
-            assertFalse(RuleStore.ruleScopeAllows(pageRule, other, "x.Any", false))
-            assertFalse(RuleStore.ruleScopeAllows(legacy, other, "x.Any", false))
         }
         // 停用的规则自己在采集 App 也不放行
-        val off = pageRule.copy(enabled = false)
-        assertFalse(RuleStore.ruleScopeAllows(off, "com.taobao.taobao", "x.Any", false))
+        val off = splashRule.copy(enabled = false)
+        assertFalse(RuleStore.ruleScopeAllows(off, "com.taobao.taobao", "x.Any", true))
     }
 
     @Test
@@ -271,13 +269,16 @@ class RuleStoreMatchTest {
     }
 
     @Test
-    fun `页内像素规则在开屏阶段被屏蔽 旧像素规则按页内处理`() {
+    fun `页内像素规则已下线 旧像素规则一律不生效`() {
+        // 0.18.73：页内删除后，只有开屏像素规则（splashOnly == true）生效
         val r = pixelRule("com.taobao.taobao", splashOnly = false)
         assertFalse(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", "x.Welcome", true))
-        assertTrue(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", "x.Main", false))
+        assertFalse(RuleStore.pixelRuleBelongs(r, "com.taobao.taobao", "x.Main", false))
         val legacy = pixelRule("com.taobao.taobao", splashOnly = null)
         assertFalse(RuleStore.pixelRuleBelongs(legacy, "com.taobao.taobao", "x.Splash", true))
-        assertTrue(RuleStore.pixelRuleBelongs(legacy, "com.taobao.taobao", "x.Main", false))
+        assertFalse(RuleStore.pixelRuleBelongs(legacy, "com.taobao.taobao", "x.Main", false))
+        val splashR = pixelRule("com.taobao.taobao", splashOnly = true)
+        assertTrue(RuleStore.pixelRuleBelongs(splashR, "com.taobao.taobao", "x.Splash", true))
     }
 
     // —— 去重比较（0.18.21 审查 P0：sameMatcher 漏比 splashOnly 会静默删另一阶段规则）——

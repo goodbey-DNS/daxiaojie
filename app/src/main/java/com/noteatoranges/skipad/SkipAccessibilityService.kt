@@ -31,7 +31,6 @@ import com.noteatoranges.skipad.core.MissHint
 import com.noteatoranges.skipad.core.NodeFactsCache
 import com.noteatoranges.skipad.core.NodeGates
 import com.noteatoranges.skipad.core.NodeScanner
-import com.noteatoranges.skipad.core.OverlayGate
 import com.noteatoranges.skipad.core.PendingIdentity
 import com.noteatoranges.skipad.core.PixelMatcher
 import com.noteatoranges.skipad.core.PixelTuning
@@ -40,7 +39,6 @@ import com.noteatoranges.skipad.core.PlainActTracker
 import com.noteatoranges.skipad.core.RetryDecision
 import com.noteatoranges.skipad.core.RetryWindow
 import com.noteatoranges.skipad.core.RuleGate
-import com.noteatoranges.skipad.core.ShapeFinder
 import com.noteatoranges.skipad.core.SkipRule
 import com.noteatoranges.skipad.core.SplashExtend
 import com.noteatoranges.skipad.core.SwitchFreshness
@@ -135,14 +133,6 @@ class SkipAccessibilityService : AccessibilityService() {
     private val autoRuleTryAt = HashMap<String, Long>()
     private val autoRuleClickAt = HashMap<String, Long>()
 
-    /** 0.18.51：页内自动命中时刻（同 App 60s 冷却） */
-    private val pageHitAt = HashMap<String, Long>()
-
-    /** 0.18.52：页内自动扫描节流（同 App 400ms 一次） */
-    private val pageAutoScanAt = HashMap<String, Long>()
-
-    /** 0.18.54：页内定时补扫的排程时刻（同 App 15s 一次） */
-    private val pageRescanSchedAt = HashMap<String, Long>()
     /** 0.18.40：自动采集的截止时刻（不跟开屏窗口一起关，采集只截图不点击） */
     private val autoRuleUntil = HashMap<String, Long>()
 
@@ -153,43 +143,6 @@ class SkipAccessibilityService : AccessibilityService() {
     /** 正在等截图回调；同时只允许一张（旧回调按 token 丢弃） */
     private var pixelShotInFlight = false
     private var pixelShotSeq = 0
-
-    // —— 0.18.64：页内「遮罩弹窗」图像治理（遮罩检测 → 形状匹配点 ✕ / 返回键 → 截图核验） ——
-
-    /** 遮罩监控的截图是否在飞行中（同一时间只允许一张） */
-    private var overlayShotInFlight = false
-    private var overlayShotSeq = 0
-
-    /** 0.18.66：遮罩监控的自驱动循环——已排下一拍定时器的 App（同 App 只排一个） */
-    private val overlayTickScheduled = HashSet<String>()
-
-    /** 每个 App 上一张截图的亮度画像（遮罩判据要和「上一张还亮」比） */
-    private val overlayPrev = HashMap<String, OverlayGate.Profile>()
-    private val overlayPrevAt = HashMap<String, Long>()
-
-    /** 0.18.69：上一张遮罩截图时的 Activity（换页面前后两帧差不算遮罩：转场压暗会误判） */
-    private val overlayPrevAct = HashMap<String, String>()
-
-    /** 遮罩监控上次截图时刻 / 预算（每 App [OVERLAY_BUDGET_WINDOW_MS] 最多 [OVERLAY_BUDGET_MAX] 张） */
-    private val overlayShotAt = HashMap<String, Long>()
-    private val overlayBudgetStart = HashMap<String, Long>()
-    private val overlayBudgetCount = HashMap<String, Int>()
-
-    /** 动作后核验失败 → 这个时刻之前不再对这个 App 动手（防循环按返回） */
-    private val overlayFailUntil = HashMap<String, Long>()
-
-    /** 已发出动作（点 ✕ / 返回键），等核验截图回来 */
-    private var overlayPending: OverlayPending? = null
-
-    private class OverlayPending(
-        val pkg: String,
-        val before: OverlayGate.Profile,
-        val action: String,
-        val at: Long,
-    )
-
-    /** 0.18.68：上次因输入法弹出跳过遮罩处理的 App（只用于日志去重） */
-    private var imeSkipPkg: String? = null
 
     /** 像素规则未命中诊断的节流时间戳（同包 [PIXEL_MISS_TRACE_GAP_MS] 一条） */
     private val lastPixelMissAt = HashMap<String, Long>()
@@ -829,10 +782,6 @@ class SkipAccessibilityService : AccessibilityService() {
         matchFirstSeen.clear()
         resetRetryState(pkg)
         ruleGate.resetCounts("$pkg|")
-        // 0.18.64：换 App 后上一张截图的亮度画像不能再当基线（遮罩判据要同 App 的「上一张」）
-        overlayPrev.remove(pkg)
-        overlayPrevAt.remove(pkg)
-        overlayPending = null
         // 0.18.34：跨轮清掉上一轮的页面名。首条 WSC 不带真实类名时（MIUI 首窗常报 FrameLayout）
         // 之前会沿用上一轮 Activity：actSplashLike 翻案、页面限定规则、快照 act 归属都可能取错。
         // 清掉后此时页面名未知：页面限定规则按源码口径「不知道在哪个页面就不动」。
@@ -1222,12 +1171,6 @@ class SkipAccessibilityService : AccessibilityService() {
         }
 
         scanAndAct(pkg, root, now, splash, windowKeyFor(pkg, event, root))
-        // 0.18.54：页内静态页补扫——静态横幅没有内容事件，靠切 App 后 2.5s / 5s 各补扫一次
-        if (!splash && now - (pageRescanSchedAt[pkg] ?: 0L) >= PAGE_RESCAN_GAP_MS) {
-            pageRescanSchedAt[pkg] = now
-            mainHandler.postDelayed({ pageInAutoScan(pkg) }, PAGE_RESCAN_DELAY_MS)
-            mainHandler.postDelayed({ pageInAutoScan(pkg) }, PAGE_RESCAN_DELAY2_MS)
-        }
         if (lastEventScanAt.size > 100) lastEventScanAt.clear()
         lastEventScanAt[pkg] = now
     }
@@ -1256,6 +1199,8 @@ class SkipAccessibilityService : AccessibilityService() {
         // 双保险：事件路径在 handleEvent 里已挡过一次，主动扫描路径也必须挡。
         // 桌面、系统界面、自己都不该被任何规则碰
         if (pkg in blacklist || pkg == packageName) return false
+        // 0.18.73：页内相关已全部删除——只有开屏窗口才扫描/动作
+        if (!splash) return false
         // 0.18.6（codex 审查 P1-10）：节点属性缓存改成「一次扫描调用内复用」——
         // 以前只在换 Activity 时清、TTL 1.2 秒：单 Activity App（Fragment/Compose/列表刷新）
         // 里节点对象会被复用，缓存会返回旧文本、旧 bounds，拿旧位置去判定/点击。
@@ -1324,37 +1269,6 @@ class SkipAccessibilityService : AccessibilityService() {
         val kwSc = if (splash) keywordScannerFor() else null
         // 像素规则（0.18.12）：只对规则里的 App 生效，节点树里根本没节点的自绘弹窗走这条
         val pixelRules = RuleStore.pixelRules(this, pkg, act, splash)
-        // 开屏窗口内即使两个扫描器都为空也要往下走：还要扫同包的其它窗口
-        if (userSc == null && kwSc == null && !splash && pixelRules.isEmpty()) {
-            // 0.18.52 / 0.18.60：页内自动通道（只认 viewId 结构：ad/banner 容器 + 唯一 close；不认文字）不受「无规则就早退」限制
-            // （0.18.51 把它写在早退之后，页内没有用户规则的 App 永远跑不到 → 1 个 page-hit 都没有）
-            val nowP = SystemClock.elapsedRealtime()
-            if (nowP - (pageAutoScanAt[pkg] ?: 0L) >= PAGE_SCAN_GAP_MS) {
-                pageAutoScanAt[pkg] = nowP
-                val (w0, h0) = realScreenPx()
-                val pageHit = runCatching { findPageInAutoTarget(root, w0, h0) }.getOrNull()
-                traceV("page-scan $pkg hit=${pageHit?.second}")
-                if (pageHit != null) {
-                    val (pNode, pRule) = pageHit
-                    val gateKey = "page|$pkg|$pRule"
-                    val lastP = pageHitAt[pkg] ?: 0L
-                    if (!(lastP > 0L && nowP - lastP < PAGE_HIT_COOLDOWN_MS) && gate(gateKey, 1200L, 2, nowP)) {
-                        commitGate(gateKey, nowP)
-                        pageHitAt[pkg] = nowP
-                        val detail = runCatching { pNode.text?.toString() ?: pNode.contentDescription?.toString() ?: pNode.viewIdResourceName }.getOrNull() ?: pRule
-                        traceD("page-hit $pkg 「$detail」 规则=$pRule")
-                        dumpTree(root, pkg, "page-hit")
-                        clickNodeOnce(pNode)
-                    }
-                }
-            }
-            // 0.17.50：热窗口开着、却因为「这个包没有规则、也不在开屏窗口」而放过时留一行。
-            if (isHot(now)) traceMiss(pkg, "reject=no-rule-in-hot")
-            // 0.18.64：没规则也要能看「遮罩弹窗」——图像监控与规则有无无关
-            if (!splash) maybeOverlayWatch(pkg, now)
-            return false
-        }
-
         // 屏宽高必须用整屏尺寸（含状态栏/导航栏），不能用 displayMetrics：
         // 节点 rect 是屏幕坐标，而 displayMetrics 给的是应用可用区（少一条导航栏，
         // 1220×2453 vs 整屏 1220×2712）。基准混着用会把「中央区」的下边界抬高 10%，
@@ -1410,27 +1324,6 @@ class SkipAccessibilityService : AccessibilityService() {
                     }
                 }
                 hit = kwHit
-            }
-        }
-
-        // 0.18.60：页内自动通道只认 viewId 结构（ad/banner 容器 + 唯一 close），不识别文字（升级弹窗走用户快照规则）
-        if (hit == null && !splash) {
-            val pageHit = findPageInAutoTarget(root, w, h)
-            if (pageHit != null) {
-                val (pNode, pRule) = pageHit
-                val gateKey = "page|$pkg|${pRule}"
-                val nowP = SystemClock.elapsedRealtime()
-                val lastP = pageHitAt[pkg] ?: 0L
-                if (lastP > 0L && nowP - lastP < PAGE_HIT_COOLDOWN_MS) {
-                    traceV("page-cd $pkg 规则=$pRule")
-                } else if (gate(gateKey, 1200L, 2, nowP)) {
-                    commitGate(gateKey, nowP)
-                    pageHitAt[pkg] = nowP
-                    val detail = runCatching { pNode.text?.toString() ?: pNode.contentDescription?.toString() ?: pNode.viewIdResourceName }.getOrNull() ?: pRule
-                    traceD("page-hit $pkg 「$detail」 规则=$pRule")
-                    dumpTree(root, pkg, "page-hit")
-                    clickNodeOnce(pNode)
-                }
             }
         }
 
@@ -1532,9 +1425,7 @@ class SkipAccessibilityService : AccessibilityService() {
         // 页内（0.18.14 起）不再跑任何自动通道：页内弹窗只靠用户手动快照建的规则
         if (hit == null && pixelRules.isNotEmpty()) schedulePixelCheck(pkg, splash)
         if (hit == null) {
-            // 0.18.64：页内遮罩弹窗图像监控（遮罩检测 → 形状匹配点 ✕ / 返回键 → 核验）
-            if (!splash) maybeOverlayWatch(pkg, now)
-            // 0.18.63：本轮扫到过带文字的页面 → 已经进了业务页，后面的裸页截图不再当开屏证据
+                    // 0.18.63：本轮扫到过带文字的页面 → 已经进了业务页，后面的裸页截图不再当开屏证据
             if (splash && isHot(now) && !hotSawText && runCatching { treeHasAnyText(root) }.getOrDefault(false)) {
                 hotSawText = true
             }
@@ -2057,288 +1948,7 @@ class SkipAccessibilityService : AccessibilityService() {
             EnginePrefs.recordSplashMiss(this, pkg)
             traceV("splash-miss $pkg scans=$hotScanCount")
         }
-        // 0.18.66：热窗口关掉后起「页内遮罩监控」的自驱动循环（页面静止没有事件也要能看）
-        scheduleOverlayTick(pkg, 800L)
     }
-    // —— 0.18.64：页内「遮罩弹窗」图像治理（遮罩检测 → 形状匹配点 ✕ / 返回键 → 截图核验） ——
-
-    /**
-     * 页内遮罩弹窗监控的入口（页内 = 非开屏阶段）。
-     *
-     * 淘宝这类弹窗无障碍树里没节点，用户建的像素规则也常对不上；换一条只看画面的路：
-     * 每 [OVERLAY_GAP_MS] 截一张屏，看画面是不是突然被压暗（遮罩）+ 中间亮卡片（弹窗）。
-     * 命中后在 [handleOverlayShot] 里：[ShapeFinder] 在弹窗卡片区 / 右上角小区找 ✕（圆环或纯 ✕）
-     * 点击，找不到就只记 `overlay-nox` 不动手（0.18.67 起不再按返回键）；1 秒后截图核验，
-     * 失败记 [OVERLAY_FAIL_COOLDOWN_MS] 冷却，不再反复点。
-     */
-    private fun maybeOverlayWatch(pkg: String, now: Long) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        if (pkg in blacklist || pkg == packageName) return
-        if (!EnginePrefs.overlayWatchEnabled(this)) return
-        if (isHot(now) || isSplashNow(pkg, now)) {
-            scheduleOverlayTick(pkg, 1500L)
-            return
-        }
-        if (pending != null || overlayPending != null) {
-            scheduleOverlayTick(pkg, 1200L)
-            return
-        }
-        if (overlayShotInFlight || pixelShotInFlight) {
-            scheduleOverlayTick(pkg, 900L)
-            return
-        }
-        if (isBadPage(pkg, now)) return
-        if (lastSkipPkg == pkg && now - lastSkipAt < COOLDOWN_MS) {
-            scheduleOverlayTick(pkg, 1200L)
-            return
-        }
-        if (foregroundPackage() != pkg) return
-        // 0.18.67：登录 / 账号页不做遮罩弹窗治理（大众点评 LoginLiteActivity「登录领券」不是广告）
-        if (OverlayGate.isLoginLikeActivity(lastActivityClass[pkg])) return
-        // 0.18.68：输入法弹出时不处理——输入 / 搜索 / 登录页的键盘会改变画面亮度画像，别在输字时乱点
-        if (isImeVisible()) {
-            if (imeSkipPkg != pkg) {
-                imeSkipPkg = pkg
-                traceV("overlay-ime $pkg 输入法已弹出，跳过")
-            }
-            scheduleOverlayTick(pkg, 1500L)
-            return
-        }
-        imeSkipPkg = null
-        val pm = getSystemService(PowerManager::class.java)
-        if (pm != null && !pm.isInteractive) {
-            // 0.18.66：熄屏不拍（省电；也不拿黑屏当画面），等它亮屏后再续
-            scheduleOverlayTick(pkg, 10_000L)
-            return
-        }
-        val gap = overlayGapFor(pkg, now)
-        val last = overlayShotAt[pkg] ?: 0L
-        if (last > 0L && now - last < gap) {
-            scheduleOverlayTick(pkg, gap - (now - last))
-            return
-        }
-        val ws = overlayBudgetStart[pkg] ?: 0L
-        if (ws == 0L || now - ws > OVERLAY_BUDGET_WINDOW_MS) {
-            if (overlayBudgetStart.size > 50) {
-                overlayBudgetStart.clear()
-                overlayBudgetCount.clear()
-            }
-            overlayBudgetStart[pkg] = now
-            overlayBudgetCount[pkg] = 0
-            traceV("overlay-budget-reset $pkg")
-        }
-        if ((overlayBudgetCount[pkg] ?: 0) >= OVERLAY_BUDGET_MAX) {
-            traceV("overlay-budget $pkg count=${overlayBudgetCount[pkg]} wsAge=${now - ws}")
-            scheduleOverlayTick(pkg, (ws + OVERLAY_BUDGET_WINDOW_MS - now).coerceAtLeast(500L) + 200L)
-            return
-        }
-        overlayBudgetCount[pkg] = (overlayBudgetCount[pkg] ?: 0) + 1
-        overlayShotAt[pkg] = now
-        overlayShot(pkg)
-        // 0.18.66：拍完自己排下一拍——页面静止、没有无障碍事件时也能继续看
-        scheduleOverlayTick(pkg, gap)
-    }
-
-    /** 0.18.68：输入法窗口是否在屏（有 INPUT_METHOD 窗口就算；拿不到窗口列表当没有） */
-    private fun isImeVisible(): Boolean {
-        val ws = runCatching { windows?.toList() ?: emptyList() }.getOrDefault(emptyList())
-        return ws.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-    }
-
-    /** 0.18.66：刚切进 App 的前 [OVERLAY_FAST_WINDOW_MS] 快节拍（2.2s）；之后放慢（6s）省电 */
-    private fun overlayGapFor(pkg: String, now: Long): Long {
-        val sw = lastStateChangeAt[pkg] ?: 0L
-        return if (sw > 0L && now - sw <= OVERLAY_FAST_WINDOW_MS) OVERLAY_GAP_MS else OVERLAY_SLOW_GAP_MS
-    }
-
-    /**
-     * 0.18.66：遮罩监控的自驱动定时器。页面完全静止时不会有无障碍事件，事件驱动的
-     * [maybeOverlayWatch] 就再也不会被调用——自绘弹窗（不发送事件）就永远看不到。
-     * 同 App 只排一个；到点复核前台还是它才继续。
-     */
-    private fun scheduleOverlayTick(pkg: String, delayMs: Long) {
-        if (overlayTickScheduled.contains(pkg)) return
-        overlayTickScheduled.add(pkg)
-        mainHandler.postDelayed({
-            overlayTickScheduled.remove(pkg)
-            if (destroyed) return@postDelayed
-            val now = SystemClock.elapsedRealtime()
-            if (foregroundPackage() == pkg) maybeOverlayWatch(pkg, now)
-        }, delayMs.coerceAtLeast(200L))
-    }
-
-    /** 发一次遮罩监控截图（普通帧与核验帧共用）：回调里交给 [handleOverlayShot] */
-    private fun overlayShot(pkg: String) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        overlayShotInFlight = true
-        val token = ++overlayShotSeq
-        try {
-            takeScreenshot(
-                android.view.Display.DEFAULT_DISPLAY,
-                mainExecutor,
-                object : QuietScreenshotCallback() {
-                    override fun onFail(errorCode: Int) {
-                        if (token == overlayShotSeq) overlayShotInFlight = false
-                        traceV("overlay-shot-fail $pkg code=$errorCode")
-                    }
-
-                    override fun onShot(bitmap: Bitmap?) {
-                        if (token != overlayShotSeq) {
-                            bitmap?.recycle()
-                            return
-                        }
-                        overlayShotInFlight = false
-                        if (bitmap == null) return
-                        try {
-                            handleOverlayShot(pkg, bitmap)
-                        } catch (t: Throwable) {
-                            traceW("overlay-shot-fail $pkg", t)
-                        } finally {
-                            bitmap.recycle()
-                        }
-                    }
-                },
-            )
-        } catch (t: Throwable) {
-            if (token == overlayShotSeq) overlayShotInFlight = false
-            traceW("overlay-shot-fail $pkg request-threw", t)
-        }
-    }
-
-    /**
-     * 遮罩监控截图到手：算亮度画像 → 有 pending 先核验 → 否则和上一张比看有没有遮罩弹窗。
-     */
-    private fun handleOverlayShot(pkg: String, bitmap: Bitmap) {
-        if (destroyed) return
-        val now = SystemClock.elapsedRealtime()
-        if (foregroundPackage() != pkg) {
-            traceV("overlay-skip $pkg 前台已换")
-            if (overlayPending?.pkg == pkg) overlayPending = null
-            return
-        }
-        if (isSplashNow(pkg, now)) return
-        val shot = overlayLum(bitmap) ?: return
-        val lum = shot.first
-        val w = shot.second
-        val h = shot.third
-        val cur = OverlayGate.profile(lum, w, h)
-
-        val pend = overlayPending
-        if (pend != null) {
-            if (now - pend.at > 5000L) {
-                overlayPending = null
-                return
-            }
-            if (pend.pkg != pkg) return
-            overlayPending = null
-            overlayPrev[pkg] = cur
-            overlayPrevAt[pkg] = now
-            if (OverlayGate.cleared(pend.before, cur)) {
-                traceD("overlay-ok $pkg action=${pend.action} before=${pend.before.mean} after=${cur.mean}")
-            } else {
-                overlayFailUntil[pkg] = now + OVERLAY_FAIL_COOLDOWN_MS
-                traceD("overlay-fail $pkg action=${pend.action} before=${pend.before.mean} after=${cur.mean}")
-            }
-            return
-        }
-
-        val prevAt = overlayPrevAt[pkg] ?: 0L
-        val prev = if (prevAt > 0L && now - prevAt <= OVERLAY_PREV_MAX_AGE_MS) overlayPrev[pkg] else null
-        val prevAct = overlayPrevAct[pkg]
-        val curAct = lastActivityClass[pkg].orEmpty()
-        overlayPrev[pkg] = cur
-        overlayPrevAt[pkg] = now
-        overlayPrevAct[pkg] = curAct
-        traceV(
-            "overlay-shot $pkg mean=${cur.mean} cb=${"%.2f".format(cur.centerBright)} " +
-                "prev=${prev?.mean ?: -1}"
-        )
-
-        if (!OverlayGate.looksOverlay(prev, cur)) {
-            if (prev != null && prev.mean - cur.mean >= 10) {
-                traceV("overlay-dim $pkg prev=${prev.mean} cur=${cur.mean} cb=${"%.2f".format(cur.centerBright)}")
-            }
-            return
-        }
-        // 0.18.69：换页面前后两帧的亮度差不算遮罩——转场动画整体压暗，曾被 looksOverlay 当成遮罩；
-        // 真机 0.18.68 淘宝直播首页过渡帧（204→176/179）上圆环 ✕ 误配 79.9/168 分，点了进直播间
-        if (prevAct != null && prevAct != curAct) {
-            traceV("overlay-act-skip $pkg prevAct=${prevAct.substringAfterLast('.')} curAct=${curAct.substringAfterLast('.')}")
-            return
-        }
-        if (now < (overlayFailUntil[pkg] ?: 0L)) {
-            traceV("overlay-cd $pkg 失败冷却中 cur=${cur.mean}")
-            return
-        }
-        // 0.18.67：形状匹配找 ✕（圆环 ✕ / 纯 ✕）；找不到就只记一笔不动手——
-        // 不再按返回键：登录弹窗等非广告遮罩也会被返回键关掉（sweep66 大众点评实测）
-        val hit = ShapeFinder.find(lum, w, h)
-        if (hit == null) {
-            traceV("overlay-nox $pkg 无 ✕ 形状，不动手 cur=${cur.mean} cb=${"%.2f".format(cur.centerBright)}")
-            saveOverlayDiag(pkg, bitmap, "nox")
-            return
-        }
-        val px = hit.cx * bitmap.width
-        val py = hit.cy * bitmap.height
-        saveOverlayDiag(pkg, bitmap, "trigger")
-        if (clicker?.clickPoint(px, py) == true) {
-            overlayPending = OverlayPending(pkg, cur, "shape", now)
-            traceD(
-                "overlay-trigger $pkg action=shape kind=${hit.kind} score=${"%.1f".format(hit.score)} " +
-                    "at=(${px.toInt()},${py.toInt()}) prev=${prev!!.mean} cur=${cur.mean} cb=${"%.2f".format(cur.centerBright)}"
-            )
-            mainHandler.postDelayed({ overlayShot(pkg) }, OVERLAY_VERIFY_DELAY_MS)
-        }
-    }
-
-    /**
-     * 0.18.69：把遮罩判定的那一帧存到 app 外部目录 `Android/data/<pkg>/files/diag`
-     * （`getExternalFilesDir(null)/diag`，`overlay_*` 最多留 12 张，自动淘汰）——
-     * 真机校准 / 复盘用（`overlay-trigger` / `overlay-nox` 都留一张）。
-     * 0.18.71：改存外部目录——内置 filesDir 没 root / run-as 取不出来，外部目录 `adb pull` 可读。
-     */
-    private fun saveOverlayDiag(pkg: String, bitmap: Bitmap, tag: String) {
-        try {
-            val base = getExternalFilesDir(null) ?: filesDir
-            val dir = File(base, "diag")
-            val ts = System.currentTimeMillis()
-            val copy = bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return
-            Io.run("overlay-diag") {
-                try {
-                    dir.mkdirs()
-                    dir.listFiles { f -> f.name.startsWith("overlay_") }
-                        ?.sortedBy { it.lastModified() }?.dropLast(11)?.forEach { it.delete() }
-                    val f = File(dir, "overlay_${tag}_${ts}_$pkg.png")
-                    f.outputStream().use { out ->
-                        copy.compress(Bitmap.CompressFormat.PNG, 100, out)
-                    }
-                    traceV("overlay-diag-saved $pkg tag=$tag bytes=${f.length()}")
-                } catch (_: Throwable) {
-                } finally {
-                    copy.recycle()
-                }
-            }
-        } catch (_: Throwable) {
-        }
-    }
-
-    /** 整屏按 [OVERLAY_DOWNSCALE] 步长下采样 → 亮度网格（1200 宽 → 300×652） */
-    private fun overlayLum(bitmap: Bitmap): Triple<IntArray, Int, Int>? {
-        val step = OVERLAY_DOWNSCALE
-        val w2 = bitmap.width / step
-        val h2 = bitmap.height / step
-        if (w2 <= 0 || h2 <= 0) return null
-        val sw = bitmap.width
-        val full = IntArray(sw * bitmap.height)
-        if (runCatching { bitmap.getPixels(full, 0, sw, 0, 0, sw, bitmap.height) }.isFailure) return null
-        val px = IntArray(w2 * h2)
-        for (y in 0 until h2) {
-            val row = (y * step) * sw
-            for (x in 0 until w2) px[y * w2 + x] = full[row + x * step]
-        }
-        return Triple(AutoRuleCapture.lumOf(px), w2, h2)
-    }
-
     // —— 像素规则（截图取点，0.18.12） ——
 
     /**
@@ -3537,129 +3147,6 @@ class SkipAccessibilityService : AccessibilityService() {
         abstract fun onShot(bitmap: Bitmap?)
     }
 
-    // ———————— ————————
-
-
-    /** 0.18.60：页内自动目标只认 viewId 结构——横幅容器（token ad / 含 banner）+ 子树唯一 close viewId；不识别文字（升级弹窗走用户快照规则） */
-    /** 0.18.56 诊断：树里含 ad/banner 字样的 viewId（最多 8 个） */
-    private fun collectAdIds(root: AccessibilityNodeInfo): String {
-        val ids = ArrayList<String>(8)
-        val q = ArrayDeque<AccessibilityNodeInfo>(); q.add(root); var v = 0
-        while (q.isNotEmpty() && v++ < 300) {
-            val n = q.removeFirst()
-            val vid = runCatching { n.viewIdResourceName }.getOrNull()?.substringAfterLast('/') ?: ""
-            if (vid.isNotEmpty() && (vid.contains("ad", ignoreCase = true) || vid.contains("banner", ignoreCase = true)) && ids.size < 8) ids.add(vid)
-            for (i in 0 until minOf(runCatching { n.childCount }.getOrDefault(0), 32)) runCatching { n.getChild(i) }.getOrNull()?.let { q.add(it) }
-        }
-        return ids.joinToString(",")
-    }
-
-    /** 0.18.54：页内自动扫描（供事件路径与切 App 后的定时补扫共用） */
-    private fun pageInAutoScan(pkg: String) {
-        if (foregroundPackage() != pkg) return
-        val nowP = SystemClock.elapsedRealtime()
-        if (nowP - (pageAutoScanAt[pkg] ?: 0L) < PAGE_SCAN_GAP_MS) return
-        pageAutoScanAt[pkg] = nowP
-        val rootP = currentRootOf(pkg) ?: return
-        val (w0, h0) = realScreenPx()
-        // 0.18.55：主窗口树找不到再看同包其它窗口（微博 banner 不在 rootInActiveWindow 树里）
-        var scanRoot = rootP
-        var pageHit = runCatching { findPageInAutoTarget(rootP, w0, h0) }.getOrNull()
-        if (pageHit == null) {
-            var extra = 0
-            val wins = runCatching { windows?.toList() ?: emptyList() }.getOrDefault(emptyList())
-            for (win in wins) {
-                if (extra >= 2) break
-                val r = runCatching { win.root }.getOrNull() ?: continue
-                if (sameRoot(r, rootP)) continue
-                if (runCatching { r.packageName?.toString() }.getOrNull() != pkg) continue
-                extra++
-                val h2 = runCatching { findPageInAutoTarget(r, w0, h0) }.getOrNull()
-                if (h2 != null) { pageHit = h2; scanRoot = r; break }
-            }
-        }
-        traceV("page-scan $pkg hit=${pageHit?.second}")
-        // 0.18.58：页内漏跳回执 + 自动快照（只认树里可见的广告证据；24h/App 一次，同开屏 missCapture 限频）
-        if (pageHit == null && runCatching { treeHasAdEvidence(scanRoot) }.getOrDefault(false)) {
-            val nowM = System.currentTimeMillis()
-            if (EnginePrefs.missCaptureAllowed(this, pkg, nowM)) {
-                EnginePrefs.markMissCapture(this, pkg, nowM)
-                traceI("page-miss-capture $pkg")
-                snapshotCapture.takeSnapshot()
-            } else {
-                traceV("page-miss $pkg")
-            }
-        }
-        if (pageHit == null) {
-            // 0.18.57：全部同包窗口各打一行（主树 ids 空时看其它窗口里有没有 ad/banner）
-            val winsP = runCatching { windows?.toList() }.getOrNull().orEmpty()
-            val sbP = StringBuilder("page-ids $pkg win=${winsP.size}")
-            for (wi in winsP) {
-                val r = runCatching { wi.root }.getOrNull() ?: continue
-                val pk = runCatching { r.packageName?.toString() }.getOrNull() ?: "?"
-                if (pk != pkg) continue
-                sbP.append(" | ").append(collectAdIds(r))
-            }
-            traceV(sbP.toString())
-        }
-        if (pageHit != null) {
-            val (pNode, pRule) = pageHit
-            val gateKey = "page|$pkg|$pRule"
-            val lastP = pageHitAt[pkg] ?: 0L
-            if (!(lastP > 0L && nowP - lastP < PAGE_HIT_COOLDOWN_MS) && gate(gateKey, 1200L, 2, nowP)) {
-                commitGate(gateKey, nowP)
-                pageHitAt[pkg] = nowP
-                val detail = runCatching { pNode.text?.toString() ?: pNode.contentDescription?.toString() ?: pNode.viewIdResourceName }.getOrNull() ?: pRule
-                traceD("page-hit $pkg 「$detail」 规则=$pRule")
-                dumpTree(scanRoot, pkg, "page-hit")
-                clickNodeOnce(pNode)
-            }
-        }
-    }
-
-    /**
-     * 0.18.60：页内自动通道只认 viewId 结构（广告容器 + 它子树里唯一的关闭钮），不做任何文字识别。
-     * 原「升级弹窗」分支靠标题词「有新版本/发现新版本」判定，已删——广告会伪装成升级弹窗，
-     * 页内文字判据不可靠；升级弹窗改走用户快照规则（节点/路径/像素）。
-     */
-    private fun findPageInAutoTarget(root: AccessibilityNodeInfo, w: Int, h: Int): Pair<AccessibilityNodeInfo, String>? {
-        val bq = ArrayDeque<AccessibilityNodeInfo>(); bq.add(root); var bv = 0
-        while (bq.isNotEmpty() && bv++ < 400) {
-            val n = bq.removeFirst()
-            val vid = runCatching { n.viewIdResourceName }.getOrNull()?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT) ?: ""
-            val tokens = vid.split('_')
-            val isAdContainer = tokens.any { it == "ad" || it.contains("banner") }
-            if (isAdContainer) {
-                val closes = collectClosesIn(n)
-                traceV("page-adc ${vid} closes=${closes.size}")
-                if (closes.size == 1) {
-                    val c = closes[0]
-                    val r = Rect(); runCatching { c.getBoundsInScreen(r) }.isSuccess
-                    if (r.width() > 0 && r.height() > 0 && NodeGates.areaAllowed(r.width(), r.height(), w, h, 0.15f)) {
-                        return c to "page-banner-close"
-                    }
-                }
-            }
-            for (i in 0 until minOf(runCatching { n.childCount }.getOrDefault(0), 32)) runCatching { n.getChild(i) }.getOrNull()?.let { bq.add(it) }
-        }
-        return null
-    }
-
-    /** 0.18.60：容器子树里的关闭钮——只认 viewId（close/dismiss/skip），不认「关闭/×/✕」文案 */
-    private fun collectClosesIn(container: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
-        val out = ArrayList<AccessibilityNodeInfo>()
-        val q = ArrayDeque<AccessibilityNodeInfo>(); q.add(container); var v = 0
-        while (q.isNotEmpty() && v++ < 120) {
-            val n = q.removeFirst()
-            val vid = runCatching { n.viewIdResourceName }.getOrNull()?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT) ?: ""
-            if (vid.split('_').any { it == "close" || it == "dismiss" || it == "skip" }) {
-                out.add(n)
-            }
-            for (i in 0 until minOf(runCatching { n.childCount }.getOrDefault(0), 32)) runCatching { n.getChild(i) }.getOrNull()?.let { q.add(it) }
-        }
-        return out
-    }
-
     private fun dumpTree(root: AccessibilityNodeInfo?, pkg: String, tag: String) {
         root ?: return
         try {
@@ -3874,15 +3361,10 @@ class SkipAccessibilityService : AccessibilityService() {
     const val AUTO_RULE_ENABLED = false
 
     /** 0.18.51：页内自动命中的冷却（同 App 60s 一次） */
-    const val PAGE_HIT_COOLDOWN_MS = 60_000L
 
     /** 0.18.52：页内自动扫描节流间隔 */
-    const val PAGE_SCAN_GAP_MS = 400L
 
     /** 0.18.54：页内定时补扫（切 App 后 2.5s / 5s 各补一次，同 App 15s 最多排一次） */
-    const val PAGE_RESCAN_DELAY_MS = 2500L
-    const val PAGE_RESCAN_DELAY2_MS = 5000L
-    const val PAGE_RESCAN_GAP_MS = 15000L
 
     /** 0.18.40：自动采集从「证据成立」起的截止时长（takeScreenshot 一帧约 450ms，3 秒够 3~4 帧） */
     const val AUTO_RULE_CAPTURE_WINDOW_MS = 4000L
@@ -3945,16 +3427,6 @@ class SkipAccessibilityService : AccessibilityService() {
         const val PIXEL_MISS_TRACE_GAP_MS = 10_000L
 
     /** 0.18.64：页内遮罩弹窗监控——截图间隔 / 预算 / 核验延迟 / 失败冷却 / 下采样步长 */
-    const val OVERLAY_GAP_MS = 2200L
-    const val OVERLAY_BUDGET_WINDOW_MS = 30_000L
-    const val OVERLAY_BUDGET_MAX = 10
-    const val OVERLAY_VERIFY_DELAY_MS = 1000L
-    const val OVERLAY_FAIL_COOLDOWN_MS = 60_000L
-    const val OVERLAY_DOWNSCALE = 4
-    const val OVERLAY_PREV_MAX_AGE_MS = 60_000L
-    /** 0.18.66：刚切进 App 的前 30 秒用快节拍（OVERLAY_GAP_MS），之后放慢到 6 秒省电 */
-    const val OVERLAY_FAST_WINDOW_MS = 30_000L
-    const val OVERLAY_SLOW_GAP_MS = 6000L
 
         /**
          * 同包续窗的有效期：点击成功后多久之内，还能因为「同包换页」再开一次窗。
