@@ -2,6 +2,13 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.75 - 2026-12-27 · 检查完善：快照规则只认开屏快照（页内快照不能再建规则）
+
+- 检查发现（页内下线后的边界）：`SnapshotDetailActivity` 仍允许从「页内抓的快照」（meta.splash=false/null）生成规则；而 0.18.74 起新建规则一律 `splashOnly=true` → 页内快照建的规则会变成「开屏规则」，下轮开屏可能误点。
+- 修：`confirm()`（节点/路径规则）与 `createPixelRule()`（像素规则）在 `meta.splash != true` 时拒绝并 Toast「这份快照不是开屏时抓的（页内已下线），不能建规则」；`scopeNote()` 同提示。
+- 验证：单测 334 0 失败；lint 无 issue；0.18.74 真机冷启墨迹 `HIT ad-skip-viewid → verified（attempts=0）`，开屏通道正常。
+- versionCode 247。
+
 ## 0.18.74 - 2026-12-27 · 页内清理彻底（UI 文案 / 阶段字段 / 旧规则 / README）
 
 - UI：规则页去掉「旧规则阶段迁移提示」弹窗（`legacyPhaseRules` + 相关文案）、规则摘要不再显示「开屏时生效 / 页内生效」（只留作用范围）；删 strings `legacy_phase_*` / `rule_phase_*`，`rules_keywords_desc` 去掉「页内规则才按 App 区分」。

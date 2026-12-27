@@ -523,6 +523,10 @@ class SnapshotDetailActivity : AppCompatActivity() {
 
     /** 用算好的模板建一条新的像素规则（原 0.18.12 逻辑） */
     private fun createPixelRule(cx: Int, cy: Int, half: Int, alt: PixelTemplate) {
+        if (meta.splash != true) {
+            Toast.makeText(this, "这份快照不是开屏时抓的（页内已下线），不能建规则", Toast.LENGTH_LONG).show()
+            return
+        }
         val built = SkipAppRule(
             id = UUID.randomUUID().toString(),
             app = meta.pkg,
@@ -580,6 +584,11 @@ class SnapshotDetailActivity : AppCompatActivity() {
         zone: android.graphics.RectF? = null,
         parentCls: String? = null,
     ) {
+        // 0.18.75：页内已下线——不是开屏时抓的快照不能建规则（否则会落成一条开屏规则、下轮开屏可能误点）
+        if (meta.splash != true) {
+            Toast.makeText(this, "这份快照不是开屏时抓的（页内已下线），不能建规则", Toast.LENGTH_LONG).show()
+            return
+        }
         val save: (String?) -> Unit = { lockedParent ->
             val built = rule(
                 kind,
@@ -881,6 +890,10 @@ class SnapshotDetailActivity : AppCompatActivity() {
     private fun phaseNote(): String = "只在开屏窗口内比对。\n"
 
     private fun scopeNote(): String {
+        // 0.18.75：页内已下线——非开屏快照不能建规则
+        if (meta.splash != true) {
+            return "⚠ 这份快照不是在开屏时抓的（页内已下线），不能建规则。请重新在开屏时抓一张快照。\n\n"
+        }
         val act = meta.activity.trim()
         val phase = "只在「开屏」生效。\n"
         return phase + if (act.isEmpty()) {
