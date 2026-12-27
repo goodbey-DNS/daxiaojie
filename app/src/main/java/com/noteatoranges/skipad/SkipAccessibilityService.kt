@@ -167,6 +167,9 @@ class SkipAccessibilityService : AccessibilityService() {
     private val overlayPrev = HashMap<String, OverlayGate.Profile>()
     private val overlayPrevAt = HashMap<String, Long>()
 
+    /** 0.18.69：上一张遮罩截图时的 Activity（换页面前后两帧差不算遮罩：转场压暗会误判） */
+    private val overlayPrevAct = HashMap<String, String>()
+
     /** 遮罩监控上次截图时刻 / 预算（每 App [OVERLAY_BUDGET_WINDOW_MS] 最多 [OVERLAY_BUDGET_MAX] 张） */
     private val overlayShotAt = HashMap<String, Long>()
     private val overlayBudgetStart = HashMap<String, Long>()
@@ -2241,8 +2244,11 @@ class SkipAccessibilityService : AccessibilityService() {
 
         val prevAt = overlayPrevAt[pkg] ?: 0L
         val prev = if (prevAt > 0L && now - prevAt <= OVERLAY_PREV_MAX_AGE_MS) overlayPrev[pkg] else null
+        val prevAct = overlayPrevAct[pkg]
+        val curAct = lastActivityClass[pkg].orEmpty()
         overlayPrev[pkg] = cur
         overlayPrevAt[pkg] = now
+        overlayPrevAct[pkg] = curAct
         traceV(
             "overlay-shot $pkg mean=${cur.mean} cb=${"%.2f".format(cur.centerBright)} " +
                 "prev=${prev?.mean ?: -1}"
@@ -2254,6 +2260,12 @@ class SkipAccessibilityService : AccessibilityService() {
             }
             return
         }
+        // 0.18.69：换页面前后两帧的亮度差不算遮罩——转场动画整体压暗，曾被 looksOverlay 当成遮罩；
+        // 真机 0.18.68 淘宝直播首页过渡帧（204→176/179）上圆环 ✕ 误配 79.9/168 分，点了进直播间
+        if (prevAct != null && prevAct != curAct) {
+            traceV("overlay-act-skip $pkg prevAct=${prevAct.substringAfterLast('.')} curAct=${curAct.substringAfterLast('.')}")
+            return
+        }
         if (now < (overlayFailUntil[pkg] ?: 0L)) {
             traceV("overlay-cd $pkg 失败冷却中 cur=${cur.mean}")
             return
@@ -2263,10 +2275,12 @@ class SkipAccessibilityService : AccessibilityService() {
         val hit = ShapeFinder.find(lum, w, h)
         if (hit == null) {
             traceV("overlay-nox $pkg 无 ✕ 形状，不动手 cur=${cur.mean} cb=${"%.2f".format(cur.centerBright)}")
+            saveOverlayDiag(pkg, bitmap, "nox")
             return
         }
         val px = hit.cx * bitmap.width
         val py = hit.cy * bitmap.height
+        saveOverlayDiag(pkg, bitmap, "trigger")
         if (clicker?.clickPoint(px, py) == true) {
             overlayPending = OverlayPending(pkg, cur, "shape", now)
             traceD(
@@ -2274,6 +2288,32 @@ class SkipAccessibilityService : AccessibilityService() {
                     "at=(${px.toInt()},${py.toInt()}) prev=${prev!!.mean} cur=${cur.mean} cb=${"%.2f".format(cur.centerBright)}"
             )
             mainHandler.postDelayed({ overlayShot(pkg) }, OVERLAY_VERIFY_DELAY_MS)
+        }
+    }
+
+    /**
+     * 0.18.69：把遮罩判定的那一帧存到 filesDir/diag/（`overlay_*` 最多留 12 张，自动淘汰）——
+     * 真机校准 / 复盘用（`overlay-trigger` / `overlay-nox` 都留一张）。
+     */
+    private fun saveOverlayDiag(pkg: String, bitmap: Bitmap, tag: String) {
+        try {
+            val dir = File(filesDir, "diag")
+            val ts = System.currentTimeMillis()
+            val copy = bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return
+            Io.run("overlay-diag") {
+                try {
+                    dir.mkdirs()
+                    dir.listFiles { f -> f.name.startsWith("overlay_") }
+                        ?.sortedBy { it.lastModified() }?.dropLast(11)?.forEach { it.delete() }
+                    File(dir, "overlay_${tag}_${ts}_$pkg.png").outputStream().use { out ->
+                        copy.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    copy.recycle()
+                }
+            }
+        } catch (_: Throwable) {
         }
     }
 

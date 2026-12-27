@@ -188,6 +188,9 @@ object ShapeFinder {
     /** 圆环比圈外至少亮这么多 */
     const val RING_MIN_DIFF = 50
 
+    /** 0.18.69：圆心（✕ 两笔画的交点）比轴心空白至少亮这么多——空心「0」/圆环图标中心暗，不算 */
+    const val CENTER_MIN_DIFF = 25
+
     /** 圈内对角（✕ 笔画）比轴心方向至少亮这么多 */
     const val CROSS_MIN_DIFF = 25
 
@@ -241,10 +244,15 @@ object ShapeFinder {
                             val diagAvg = avg(lum, w, h, cx, cy, diag)
                             val axisAvg = avg(lum, w, h, cx, cy, axis)
                             if (diagAvg >= 0 && axisAvg >= 0 && diagAvg - axisAvg >= CROSS_MIN_DIFF) {
-                                val score = (ringAvg - outAvg).toFloat() * (diagAvg - axisAvg) / (outAvg + 10f)
-                                if (score >= MIN_SCORE && score > bestScore) {
-                                    bestScore = score
-                                    best = Hit((cx + 0.5f) / w, (cy + 0.5f) / h, score)
+                                // 0.18.69：圆心必须是两条笔画的交点（亮）——空心的「0」字形 / 圆环图标中心是暗的，
+                                // 真机 0.18.68 淘宝直播首页过渡帧上圆环图标曾以 79.9/168 分误配（点了进直播间）
+                                val centerAvg = lum[cy * w + cx]
+                                if (centerAvg - axisAvg >= CENTER_MIN_DIFF) {
+                                    val score = (ringAvg - outAvg).toFloat() * (diagAvg - axisAvg) / (outAvg + 10f)
+                                    if (score >= MIN_SCORE && score > bestScore) {
+                                        bestScore = score
+                                        best = Hit((cx + 0.5f) / w, (cy + 0.5f) / h, score)
+                                    }
                                 }
                             }
                         }

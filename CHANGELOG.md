@@ -2,6 +2,16 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.69 - 2026-12-27 · 修真机新发现误点：淘宝直播首页过渡帧被当遮罩 + 圆环 ✕ 误配（空心环也认）——圆心亮点闸 + 换 Activity 帧差不判遮罩 + 留判定帧（diag）
+
+- 真机发现（0.18.68，ac250e7d）：淘宝首页点图标（596,570）实际进「淘宝直播」`TaoLiveHomepageActivity` → 过渡帧亮度 204→176（掉 28）撞上 `looksOverlay`，`findRoundX` 误配 `score=79.9 at=(306,1046)` → 点击 → 打开直播间（`overlay-fail before=176 after=140`）；复现一次 `score=168.0 at=(754,1206)` → 同样进直播间。真机 2/2 复现。
+- 排查：离线扫直播首页帧（`repro_tlive_02.png`，mean 173）round 候选 ≥35 共 370 个；(754,1206)→网格 (188,301) 172.4 分，圆心亮度 33 / 轴心 68（圆心暗 = 空心环 / 数字 0 类）→ `findRoundXIn` 加 `CENTER_MIN_DIFF=25`（圆心 − 轴心 ≥25）；但同帧仍有 (230,484) 174.8 分（center−axis 78）等候选，单靠圆心闸不够。
+- 再加闸：`overlayPrevAct` + `overlay-act-skip`——上一张遮罩截图和这张不在同一个 Activity（换页 / 转场）时，两帧亮度差不判遮罩（转场本身会整体压暗），且该帧记为下一拍基线。
+- 验证（0.18.69 装机）：同路径复测 `overlay-shot 214→180` → `overlay-act-skip prevAct=Welcome curAct=TaoLiveHomepageActivity` → 之后 180 稳定 → **无 overlay-trigger**（不再进直播间）。mock 复测：`overlay_nox` → `overlay-nox` 不动手；`overlay_plainx` → `kind=plain score=209.0 at=(610,2062)` → `overlay-ok before=124 after=242`。单测 357（+1 空心圆环：旧判据 648 分、加圆心闸后 null）。
+- 校准采集（未命中纯 ✕ 正例）：11 App 冷启 21s 无弹窗；交互触发得到 2 个真实遮罩弹窗——美团「登录体验完整功能」底部登录卡（无亮 ✕ → `overlay-nox` ✓）、番茄「新人7天见面礼」（无 ✕ → `overlay-nox` ✓）。
+- 新增 `saveOverlayDiag`：`overlay-trigger` / `overlay-nox` 那一帧存 `filesDir/diag/overlay_<tag>_<ts>_<pkg>.png`（`overlay_*` 留最近 12 张）。
+- versionCode 241；lint 无 issue。
+
 ## 0.18.68 - 2026-12-27 · 形状匹配只认「弹窗区」（亮卡片外扩 + 下方 22%H）+ 右上角小区 + 输入法弹出不处理；不接 GKD，继续自研选择器
 
 - 问题（0.18.67 遗留）：`findPlainX` 全屏扫（y 20%~95%），被压暗页面正文/标题里的「✕」字形、深色页面上的白色 ✕ 图标都能凑出高分（sweep64/66/67 共 1700 张真机截图离线回放：抖音 4876 分、墨迹 3657 分等极高分的候选都是普通页面图标，不是关闭钮）；且 y 起 20% 会漏掉靠上卡片（✕ 在 y<20% 时扫不到）。

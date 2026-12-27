@@ -157,4 +157,21 @@ class ShapeFinderTest {
         assertEquals(0.50f, hit!!.cx, 0.05f)
         assertEquals(0.75f, hit.cy, 0.03f)
     }
+
+    @Test
+    fun `0点18点69 圆心是暗的空心圆环不算圆叉（真机直播首页误配形态）`() {
+        // 300×400：底 40 + 卡片；圆环 220（半径 12）；对角 4 个亮点 (cx±3, cy±3) 220；圆心保持暗 40
+        // 旧判据（圆环亮 220 / 圈外 40 / 对角 220-轴 40=180）能拿到 648 分，0.18.69 加圆心亮条件后不算
+        val w = 300; val h = 400
+        val a = IntArray(w * h) { 40 }
+        fillCard(a, w, 40, 110, 260, 280)
+        val cx = 150; val cy = 300; val r = 12
+        for (y in 0 until h) for (x in 0 until w) {
+            val dx = x - cx; val dy = y - cy
+            val d = kotlin.math.sqrt((dx * dx + dy * dy).toDouble())
+            if (d in (r - 1.5)..(r + 1.5)) a[y * w + x] = 220
+        }
+        for (sx in intArrayOf(-3, 3)) for (sy in intArrayOf(-3, 3)) a[(cy + sy) * w + cx + sx] = 220
+        assertNull("圆心暗的空心圆环不算圆 ✕", ShapeFinder.findRoundX(a, w, h))
+    }
 }
