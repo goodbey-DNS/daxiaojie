@@ -2,6 +2,15 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.70 - 2026-12-27 · saveOverlayDiag 落盘日志 + 真机补验（输入法跳过、右上角小区模拟器场景）
+
+- `saveOverlayDiag` 写盘后补一行 `overlay-diag-saved <pkg> tag=… bytes=…`（0.18.69 留帧无可见性；release 包 run-as 不可用）。mock `overlay_nox` 实测：`overlay-nox` → `overlay-diag-saved com.mock.adsdk tag=nox bytes=120769` ✓。
+- 真机补验输入法跳过（0.18.68 加、本轮首次真机）：高德首页搜索框 → 键盘弹出 → `overlay-ime com.autonavi.minimap 输入法已弹出，跳过` ✓（截图确认键盘在屏）。
+- 右上角小区（0.18.68 加、本轮模拟器场景）：模拟器新增 `overlay_plainx_corner`（卡片在、无卡片内/下方 ✕，右上角纯 ✕ 36dp、top 60dp / right 30dp）→ `overlay-trigger action=shape kind=plain score=256.5 at=(1086,354)` → `overlay-ok before=124 after=242` ✓；`overlay-diag-saved tag=trigger bytes=75091` ✓。
+- 继续真机找纯 ✕（未命中）：抖音极速版「点击领54」→「登录领取宝箱奖励」登录底部卡（mean 243→211 >190 未过 `looksOverlay`，无 trigger）；快手极速版红包 → 登录秒提现页；拼多多「跳过」登录页 → 首页（新人红包卡，无遮罩）；淘宝 (101,563) 落「百亿补贴」页。均无纯 ✕ 正例，阈值未动。
+- 模拟器新增 `overlay_plainx_corner` 场景（`app-debug.apk` 重装、dist 同步）；`测试报告.md` 场景 25→26。
+- 只加一行 traceV，行为与 0.18.69 相同；未复跑全量 sweep。versionCode 242；单测 357；lint 无 issue。
+
 ## 0.18.69 - 2026-12-27 · 修真机新发现误点：淘宝直播首页过渡帧被当遮罩 + 圆环 ✕ 误配（空心环也认）——圆心亮点闸 + 换 Activity 帧差不判遮罩 + 留判定帧（diag）
 
 - 真机发现（0.18.68，ac250e7d）：淘宝首页点图标（596,570）实际进「淘宝直播」`TaoLiveHomepageActivity` → 过渡帧亮度 204→176（掉 28）撞上 `looksOverlay`，`findRoundX` 误配 `score=79.9 at=(306,1046)` → 点击 → 打开直播间（`overlay-fail before=176 after=140`）；复现一次 `score=168.0 at=(754,1206)` → 同样进直播间。真机 2/2 复现。

@@ -2305,9 +2305,11 @@ class SkipAccessibilityService : AccessibilityService() {
                     dir.mkdirs()
                     dir.listFiles { f -> f.name.startsWith("overlay_") }
                         ?.sortedBy { it.lastModified() }?.dropLast(11)?.forEach { it.delete() }
-                    File(dir, "overlay_${tag}_${ts}_$pkg.png").outputStream().use { out ->
+                    val f = File(dir, "overlay_${tag}_${ts}_$pkg.png")
+                    f.outputStream().use { out ->
                         copy.compress(Bitmap.CompressFormat.PNG, 100, out)
                     }
+                    traceV("overlay-diag-saved $pkg tag=$tag bytes=${f.length()}")
                 } catch (_: Throwable) {
                 } finally {
                     copy.recycle()
