@@ -15,7 +15,7 @@
 - 真机复测（ac250e7d，0.18.68）：mock `overlay_nox` → `overlay-nox … 无 ✕ 形状，不动手`（不误点标题/状态栏）✓；mock `overlay_plainx` → `overlay-trigger action=shape kind=plain score=209.0 at=(610,2062)` → `overlay-ok before=124 after=242` ✓。
 - 真机找纯 ✕ 正例（淘宝/京东/拼多多/美团/快手/抖音极速版 + 抖音/快手极速版/小红书/番茄畅听/得物 冷启各 21s、14 张截图）：**未遇到纯 ✕ 弹窗**（overlay-trigger 0；快手/快手极速版共 8 次 overlay-dim 但中心亮格 <0.18 被拦）。纯 ✕ 阈值仍只有模拟器 + 合成样本校准，真机正例待采。
 - 离线回放 sweep67 的 558 张真机截图：旧全屏 plain 候选（≥100）288 张 → 新弹窗区 + 右上角小区 193 张（再加 out≤70 为 161 张；抖音 4876 / 墨迹 3657 这两个最高误配已被弹窗区挡掉）。新规则下普通页面亮卡片区仍有候选，真正触发闸仍是 `looksOverlay`（遮罩变暗）。
-- **0.18.68 全量回归 31 App × 3 轮**（07:48–08:13，`sweep68`，读日志前多等 9s 以覆盖页内遮罩轮询）：verified 20 轮 / 8 App（墨迹3 360清理3 爱奇艺2 微博3 头条极速3 腾讯新闻1 迅雷3 知乎2），hit 24 轮；`splash-miss` 0、`miss-auto-capture` 0、`page-miss-capture` 0、`page-hit` 0、`page-miss` 15、`overlay-shot` 297、`overlay-trigger` 0、`overlay-ok` 0、`overlay-fail` 0、`overlay-dim` 8（cb<0.18 被拦）、`overlay-nox` 0、`overlay-ime` 0、无新误点。与 sweep67（verified 25 轮 / 9 App）差异来自广告填充随机（去哪儿 3/3→0/3 等），无回归迹象。CI run 305 success（tag v0.18.68），`dist/daxiaojie-0.18.68-release.apk` 3,261,380 B。
+- **0.18.68 全量回归 31 App × 3 轮**（07:48–08:13，`sweep68`，读日志前多等 9s 以覆盖页内遮罩轮询）：verified 20 轮 / 8 App（墨迹3 360清理3 爱奇艺2 微博3 头条极速3 腾讯新闻1 迅雷3 知乎2），hit 24 轮；`splash-miss` 0、`miss-auto-capture` 0、`page-miss-capture` 0、`page-hit` 0、`page-miss` 15、`overlay-shot` 297、`overlay-trigger` 0、`overlay-ok` 0、`overlay-fail` 0、`overlay-dim` 8（cb<0.18 被拦）、`overlay-nox` 0、`overlay-ime` 0（输入法弹出跳过未在真机复现，仅代码级防护）、无新误点。与 sweep67（verified 25 轮 / 9 App）差异来自广告填充随机（去哪儿 3/3→0/3 等），无回归迹象。CI run 305 success（tag v0.18.68），`dist/daxiaojie-0.18.68-release.apk` 3,261,380 B。
 
 ## 0.18.67 - 2026-12-26 · 收窄遮罩治理副作用（登录/账号页跳过、找不到 ✕ 不再按返回）+ 形状泛化（纯 ✕）
 
