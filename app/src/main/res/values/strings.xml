@@ -87,11 +87,8 @@
     <string name="rule_saved">规则已保存，立即生效</string>
     <string name="rule_deleted">规则已删除</string>
     <string name="rule_delete_confirm">删除这条规则？</string>
-    <!-- 规则健康（0.18.17）：长期未命中警告标在组头；旧规则迁移提示只弹一次 -->
+    <!-- 规则健康（0.18.17）：长期未命中警告标在组头 -->
     <string name="rule_stale_badge">%1$d 条长期未命中</string>
-    <string name="legacy_phase_title">有 %1$d 条旧规则现在只在页内生效</string>
-    <string name="legacy_phase_body">这些规则建于 0.18.9 之前，没记录当时是在开屏还是页内抓的，现在统一按「页内生效」处理。\n\n%1$s\n\n页内弹窗的规则不受影响；如果其中有为开屏广告建的规则，请重新抓一张开屏快照再建一次。</string>
-    <string name="legacy_phase_ok">知道了</string>
     <!-- 像素规则高级设置（0.18.18，默认保守 ±10%/±8%、阈值 90%） -->
     <string name="pixel_tuning_title">像素规则高级设置</string>
     <string name="pixel_tuning_summary">像素规则高级设置：搜索 ±%1$s%% 宽 / ±%2$s%% 高 · 阈值 %3$s%%</string>
@@ -154,9 +151,6 @@
     <string name="rule_scope_page">只在那一页动手</string>
     <string name="rule_scope_app">整个 App 都会试</string>
     <string name="rule_scope_with_limits">%1$s · %2$s</string>
-    <!-- 规则生效阶段（0.18.13 严格隔离）：开屏规则不碰页内，页内规则不碰开屏 -->
-    <string name="rule_phase_splash">开屏时生效</string>
-    <string name="rule_phase_page">页内生效</string>
 
     <!-- 规则频次限制：%1$s = 秒数（可能是小数），%2$d = 次数 -->
     <string name="rules_limit_gap">间隔 %1$s 秒</string>
@@ -189,7 +183,7 @@
 
     <string name="rules_section_keywords">关键字</string>
     <string name="rules_add_keyword">+ 添加</string>
-    <string name="rules_keywords_desc">只在开屏那几秒内参与匹配，对所有 App 的开屏生效。命中词提高识别，排除词防误点，排除优先（页内规则才按 App 区分）。</string>
+    <string name="rules_keywords_desc">只在开屏那几秒内参与匹配，对所有 App 的开屏生效。命中词提高识别，排除词防误点，排除优先。</string>
     <string name="rules_builtin_title">启用内置默认词</string>
     <string name="rules_builtin_desc">跳过 / Skip / 倒计时，以及常见广告平台的跳过按钮；关掉只认你自己填的词</string>
     <string name="rules_no_keywords">还没有自定义关键字</string>

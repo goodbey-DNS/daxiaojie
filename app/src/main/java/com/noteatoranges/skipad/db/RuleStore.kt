@@ -376,6 +376,9 @@ object RuleStore {
             // 整份不是合法 JSON 数组：只能当作没有，但不再连带其它逻辑出错
             mutableListOf()
         }
+        // 0.18.74：页内相关已全部删除——只保留开屏规则（splashOnly == true），
+        // 页内规则（false）与 0.18.9 前的旧规则（null）一律丢弃，不再显示也不再生效
+        parsed.retainAll { it.splashOnly == true }
         cache = parsed
         cacheVer = v
         return parsed.toMutableList()
@@ -669,15 +672,6 @@ object RuleStore {
      */
     fun phaseMatches(splashOnly: Boolean?, splash: Boolean): Boolean =
         splash && splashOnly == true
-
-    /**
-     * 0.18.17：规则页迁移提示要列的旧规则——0.18.9 之前建的规则没记阶段（splashOnly == null），
-     * 0.18.13 起统一按页内生效，原本为开屏建的那部分等于静默失效，需要提示用户重抓开屏快照。
-     *
-     * 只挑还会执行的类型（node / pixel）：已停用的坐标规则（point）列出来只会增加噪音。
-     */
-    fun legacyPhaseRules(rules: List<SkipAppRule>): List<SkipAppRule> =
-        rules.filter { it.splashOnly == null && (it.kind == "node" || it.kind == KIND_PIXEL) }
 
     /**
      * 这条规则是否属于当前 App / 页面（0.18.1 从三处 inline filter 抽出来的纯函数）。

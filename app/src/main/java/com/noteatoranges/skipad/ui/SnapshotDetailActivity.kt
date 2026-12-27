@@ -516,7 +516,7 @@ class SnapshotDetailActivity : AppCompatActivity() {
     private fun findAppendCandidate(alt: PixelTemplate): SkipAppRule? =
         RuleStore.all(this).firstOrNull { r ->
             r.kind == RuleStore.KIND_PIXEL && r.enabled && r.app == meta.pkg &&
-                r.splashOnly == meta.splash && r.activity == null &&
+                r.splashOnly == true && r.activity == null &&
                 RuleStore.pixelSlots(r).size < RuleStore.MAX_PIXEL_TEMPLATES &&
                 RuleStore.pixelSlots(r).none { it.patch == alt.patch }
         }
@@ -537,7 +537,7 @@ class SnapshotDetailActivity : AppCompatActivity() {
             // 像素规则按 App 生效（用户 2026-12-16 明确要求）：不限页面，
             // 靠「只记记录点附近搜索 + 图案阈值 0.90」把误点面控住；阶段仍沿用快照的 splash
             activity = null,
-            splashOnly = meta.splash,
+            splashOnly = true,
             cooldownMs = 2500L,
             maxCount = 2,
         )
@@ -842,9 +842,8 @@ class SnapshotDetailActivity : AppCompatActivity() {
         // 0.18.26：同时写成「前缀」作用域（快照 activity 全名作唯一前缀），与 activity 同值；
         // 以后要扩到同前缀的多个开屏页（WelcomeActivity/WelcomeV2Activity）只需在 JSON 里加前缀
         activityPrefixes = listOfNotNull(meta.activity.trim().takeIf { it.isNotBlank() }),
-        // 0.18.9：抓快照时在不在开屏窗口里，规则就在哪个阶段生效——单 Activity App
-        // 开屏和主界面同一个类名，只有 activity 分不开，会被对方阶段误命中
-        splashOnly = meta.splash,
+        // 0.18.74：页内已删，规则统一只在开屏窗口生效
+        splashOnly = true,
         anchorVid = anchorVid,
         anchorText = anchorText,
         dxDp = dxDp,
@@ -878,20 +877,12 @@ class SnapshotDetailActivity : AppCompatActivity() {
      * activity 存空 → 规则变成「全 App 生效」。这对用户是风险扩大，必须当面说清，
      * 不能像以前那样写一句「只在「本页面」生效」却实际放开到整个应用。
      */
-    /** 像素规则的阶段说明（只分开屏 / 页内，不绑页面） */
-    private fun phaseNote(): String = when (meta.splash) {
-        true -> "只在开屏窗口内比对，进到页内就不动手。\n"
-        false -> "只在页内比对，开屏窗口内不动手。\n"
-        null -> ""
-    }
+    /** 0.18.74：页内已删，像素规则统一只在开屏窗口比对 */
+    private fun phaseNote(): String = "只在开屏窗口内比对。\n"
 
     private fun scopeNote(): String {
         val act = meta.activity.trim()
-        val phase = when (meta.splash) {
-            true -> "只在「开屏」生效，进到页内就不动手。\n"
-            false -> "只在「页内」生效，开屏窗口内不动手。\n"
-            null -> ""
-        }
+        val phase = "只在「开屏」生效。\n"
         return phase + if (act.isEmpty()) {
             "⚠ 这份快照没记到页面名：规则会对整个 App 生效，误点风险比只限一页大。\n建议重抓一次快照再生成。\n\n"
         } else {

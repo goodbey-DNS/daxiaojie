@@ -226,18 +226,6 @@ class RuleStoreMatchTest {
     }
 
     @Test
-    fun `旧规则迁移提示只挑没记阶段的节点和像素规则`() {
-        // 0.18.17：规则页一次性提示要列的旧规则（splashOnly == null 且还会执行）
-        val legacyNode = ruleOf("com.taobao.taobao", id = "a")
-        val legacyPixel = pixelRule("com.taobao.taobao").copy(splashOnly = null, id = "b")
-        val splash = ruleOf("com.taobao.taobao", id = "c").copy(splashOnly = true)
-        val page = ruleOf("com.taobao.taobao", id = "d").copy(splashOnly = false)
-        val point = ruleOf("com.taobao.taobao", id = "e").copy(kind = "point")
-        val out = RuleStore.legacyPhaseRules(listOf(legacyNode, legacyPixel, splash, page, point))
-        org.junit.Assert.assertEquals(listOf("a", "b"), out.map { it.id })
-    }
-
-    @Test
     fun `像素规则模板列表 主模板在前 附加模板截到 2 个`() {
         val base = pixelRule("com.taobao.taobao").copy(patch = "P0")
         // 没附加模板：只有主模板

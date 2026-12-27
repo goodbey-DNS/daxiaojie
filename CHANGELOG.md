@@ -2,6 +2,13 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.74 - 2026-12-27 · 页内清理彻底（UI 文案 / 阶段字段 / 旧规则 / README）
+
+- UI：规则页去掉「旧规则阶段迁移提示」弹窗（`legacyPhaseRules` + 相关文案）、规则摘要不再显示「开屏时生效 / 页内生效」（只留作用范围）；删 strings `legacy_phase_*` / `rule_phase_*`，`rules_keywords_desc` 去掉「页内规则才按 App 区分」。
+- 规则模型：`RuleStore.read` 只保留 `splashOnly == true`（旧页内规则、`splashOnly=null` 旧规则直接丢弃，不再显示也不再生效）；删 `RuleStore.legacyPhaseRules`；快照生成的节点/像素规则一律 `splashOnly = true`；像素规则追加候选只看开屏规则；快照页「只在页内生效」等说明改成「只在开屏生效」。
+- README 重写：只描述开屏；「已停用」补 0.18.73–0.18.74 页内全删；已知边界改为「只看开屏窗口」。
+- 单测 334（删 legacyPhaseRules 测试）；versionCode 246；lint 无 issue。
+
 ## 0.18.73 - 2026-12-27 · 页内相关全部删除，只保留开屏跳过
 
 - 决定（晨哥）：页内（遮罩弹窗图像治理 + 页内自动通道）维护量大，放弃；只保留开屏跳过。

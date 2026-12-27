@@ -37,8 +37,6 @@ class RulesActivity : AppCompatActivity() {
         private const val UI_PREFS = "rules_ui"
         /** 刚生成规则的那个 App：回到列表时要自动展开它的分组 */
         const val PREF_EXPAND_PKG = "expand_pkg"
-        /** 旧规则阶段迁移提示是否已经弹过（0.18.17，只弹一次） */
-        private const val PREF_LEGACY_NOTICE_DONE = "legacy_phase_notice_done"
     }
 
     /** 折叠状态：App 包名 → 是否展开。默认全部收起，用户点开才看细节 */
@@ -122,44 +120,6 @@ class RulesActivity : AppCompatActivity() {
         renderKeywords()
         renderSnapshots()
         renderPixelTuning()
-        maybeShowLegacyPhaseNotice()
-    }
-
-    /**
-     * 旧规则阶段迁移提示（0.18.17，一次性）。
-     *
-     * 0.18.13 起没记阶段（splashOnly == null）的旧规则统一按页内生效，之前靠它跳开屏的
-     * 用户会静默漏跳。升级后第一次打开规则页时把受影响的规则列出来说清楚，并给出重抓指引。
-     * 没有旧规则就不弹也不记账——以后若从旧备份恢复了旧规则，还能再提醒到。
-     */
-    private fun maybeShowLegacyPhaseNotice() {
-        val uiPrefs = getSharedPreferences(UI_PREFS, MODE_PRIVATE)
-        if (uiPrefs.getBoolean(PREF_LEGACY_NOTICE_DONE, false)) return
-        val legacy = RuleStore.legacyPhaseRules(RuleStore.all(this))
-        if (legacy.isEmpty()) return
-        // 先记账再弹：避免弹窗展示期间 onResume 重入导致连弹两个
-        uiPrefs.edit { putBoolean(PREF_LEGACY_NOTICE_DONE, true) }
-        val shown = legacy.take(8)
-        val lines = buildString {
-            shown.forEach { r ->
-                val label = r.appLabel.ifBlank { r.app }
-                val what = when (r.kind) {
-                    RuleStore.KIND_PIXEL -> "像素规则"
-                    else -> listOfNotNull(
-                        r.textContains?.let { "文字「$it」" },
-                        r.viewId?.let { "编号 $it" },
-                        r.nodePath?.let { "层级 $it" },
-                    ).firstOrNull() ?: "节点规则"
-                }
-                append("· ").append(label).append("：").append(what).append('\n')
-            }
-            if (legacy.size > shown.size) append("· …还有 ").append(legacy.size - shown.size).append(" 条\n")
-        }.trimEnd()
-        AlertDialog.Builder(this)
-            .setTitle(getString(R.string.legacy_phase_title, legacy.size))
-            .setMessage(getString(R.string.legacy_phase_body, lines))
-            .setPositiveButton(R.string.legacy_phase_ok, null)
-            .show()
     }
 
     override fun onDestroy() {
@@ -501,8 +461,7 @@ class RulesActivity : AppCompatActivity() {
                     append(getString(res, r.maxCount))
                 }
             }
-            val phase = getString(if (r.splashOnly == true) R.string.rule_phase_splash else R.string.rule_phase_page)
-            val scope = phase + " · " + getString(if (scoped) R.string.rule_scope_page else R.string.rule_scope_app)
+            val scope = getString(if (scoped) R.string.rule_scope_page else R.string.rule_scope_app)
             text = if (limits.isEmpty()) scope
             else getString(R.string.rule_scope_with_limits, scope, limits)
             textSize = 11f
