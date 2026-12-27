@@ -174,4 +174,29 @@ class ShapeFinderTest {
         for (sx in intArrayOf(-3, 3)) for (sy in intArrayOf(-3, 3)) a[(cy + sy) * w + cx + sx] = 220
         assertNull("圆心暗的空心圆环不算圆 ✕", ShapeFinder.findRoundX(a, w, h))
     }
+
+    @Test
+    fun `0点18点72 相对亮度——暗底中等亮度彩卡（120）也算弹窗卡片区`() {
+        // 窗底 60、卡 120（屏均 ~76 → 阈值 max(115, 76+40)=116）；旧绝对阈值 p90≥230 认不出
+        val w = 300; val h = 400
+        val a = IntArray(w * h) { 60 }
+        for (y in 120..280) for (x in 50..250) a[y * w + x] = 120
+        assertNotNull("彩卡 zone 应成立", ShapeFinder.popupZone(a, w, h))
+    }
+
+    @Test
+    fun `0点18点72 纯叉圆心必须是笔画交点——中心暗的对角笔画不算`() {
+        // 暗底 40 + 卡片；对角四段亮笔画（半径 4..12、|dx|=|dy|），中心留暗。
+        // 旧 plain 判据（r=10：diag 240 / axis 40 / out 40 → 800 分）能过；加圆心闸后不算
+        val w = 300; val h = 400
+        val a = IntArray(w * h) { 40 }
+        fillCard(a, w, 40, 110, 260, 280)
+        val cx = 150; val cy = 300
+        for (y in 0 until h) for (x in 0 until w) {
+            val dx = x - cx; val dy = y - cy
+            val d = kotlin.math.sqrt((dx * dx + dy * dy).toDouble())
+            if (d >= 4.0 && d <= 12.0 && kotlin.math.abs(kotlin.math.abs(dx) - kotlin.math.abs(dy)) <= 1) a[y * w + x] = 240
+        }
+        assertNull("中心暗的对角笔画不算纯 ✕", ShapeFinder.findPlainX(a, w, h))
+    }
 }

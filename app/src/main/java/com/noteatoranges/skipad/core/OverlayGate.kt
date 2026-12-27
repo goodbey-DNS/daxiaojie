@@ -35,6 +35,15 @@ object OverlayGate {
     /** 遮罩判定：中心亮格占比至少这么多（有弹窗卡片） */
     const val MIN_CENTER_BRIGHT = 0.18f
 
+    /**
+     * 0.18.72：中心「均匀亮块」（彩色卡片）——淘宝红包签到绿卡实测：整屏均值 76、卡色亮度 ~120
+     * （< BRIGHT 200，centerBright 只有 0.07）；按「16 级亮度箱里占比最大的一箱」认：卡色占中心 0.42。
+     * 视频/图片页的亮区颜色杂（同口径最高 0.26），箱起点 ≥90 排除纯黑暗块。
+     */
+    const val PLATEAU_BIN = 16
+    const val PLATEAU_MIN_START = 90
+    const val PLATEAU_MIN_FRAC = 0.35f
+
     /** 动作后核验：屏幕平均亮度至少回升这么多才算弹窗消失 */
     const val CLEAR_GAIN = 15
 
@@ -43,6 +52,7 @@ object OverlayGate {
         val mean: Int,
         val centerBright: Float,
         val centerMean: Int,
+        val centerPlateau: Float = 0f,
     )
 
     /** 从下采样亮度网格算画像；尺寸不对返回全 0 的空画像 */
@@ -59,6 +69,7 @@ object OverlayGate {
         var cs = 0L
         var cb = 0
         var n = 0
+        val hist = IntArray(256)
         for (y in y0 until y1) {
             val row = y * w
             for (x in x0 until x1) {
@@ -66,10 +77,18 @@ object OverlayGate {
                 cs += v
                 n++
                 if (v >= BRIGHT) cb++
+                if (v in 0..255) hist[v]++
             }
         }
         if (n == 0) return Profile(mean, 0f, 0)
-        return Profile(mean, cb.toFloat() / n, (cs / n).toInt())
+        var rolling = 0
+        var best = 0
+        for (t in 0 until 256) {
+            rolling += hist[t]
+            if (t >= PLATEAU_BIN) rolling -= hist[t - PLATEAU_BIN]
+            if (t - PLATEAU_BIN + 1 >= PLATEAU_MIN_START && rolling > best) best = rolling
+        }
+        return Profile(mean, cb.toFloat() / n, (cs / n).toInt(), best.toFloat() / n)
     }
 
     /**
@@ -81,7 +100,7 @@ object OverlayGate {
         if (prev == null) return false
         if (prev.mean - cur.mean < MIN_DROP) return false
         if (cur.mean > MAX_DIM_MEAN) return false
-        if (cur.centerBright < MIN_CENTER_BRIGHT) return false
+        if (cur.centerBright < MIN_CENTER_BRIGHT && cur.centerPlateau < PLATEAU_MIN_FRAC) return false
         return true
     }
 

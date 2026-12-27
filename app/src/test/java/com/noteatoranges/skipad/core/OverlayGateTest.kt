@@ -99,4 +99,18 @@ class OverlayGateTest {
         assertFalse(OverlayGate.isLoginLikeActivity(null))
         assertFalse(OverlayGate.isLoginLikeActivity(""))
     }
+
+    @Test
+    fun `0点18点72 彩色卡片（绿色 120 亮度在暗底 76 上）—— 中心均匀亮块也判遮罩`() {
+        // 淘宝红包签到绿卡：整屏均值 76、卡色亮度 ~120（<200，绝对亮格 0）——16 级亮度箱占中心 0.82
+        val w = 100
+        val h = 200
+        val cur = IntArray(w * h) { 76 }
+        for (y in 40 until 140) for (x in 10 until 90) cur[y * w + x] = 120
+        val prev = IntArray(w * h) { 230 }
+        val pc = OverlayGate.profile(cur, w, h)
+        assertTrue("绝对亮格（≥200）仍是 0", pc.centerBright < 0.18f)
+        assertTrue("中心均匀亮块应 ≥0.35", pc.centerPlateau >= 0.35f)
+        assertTrue(OverlayGate.looksOverlay(OverlayGate.profile(prev, w, h), pc))
+    }
 }

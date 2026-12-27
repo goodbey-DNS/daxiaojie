@@ -2,6 +2,15 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.72 - 2026-12-27 · 彩色卡片遮罩（中心均匀亮块）+ 弹窗区相对亮度 + 纯 ✕ 圆心亮点闸
+
+- 起因：淘宝「红包签到」弹窗（绿卡亮度 ~120、屏均 76）过不了绝对亮格 ≥200：`looksOverlay` centerBright 0.07 <0.18 → 只记 `overlay-dim`；`popupZone` p90≥230 也认不出彩色卡片。
+- `OverlayGate`：`profile` 新增 `centerPlateau`（中心区 16 级亮度箱的最大占比，箱起点 ≥90）；`looksOverlay` 中心有亮卡 = `centerBright ≥0.18 || centerPlateau ≥0.35`（真机绿卡 0.42；sweep69 噪声最高 0.26）。
+- `ShapeFinder.popupZone`：行 p90 / 列亮格阈值改 `min(绝对, max(115, 屏均+40))`（真机均值 76 → 116；绿卡 120 进区）。离线 sweep69 465 对相邻帧回放：旧闸过 11 对；加「朴素相对亮格」会多 7 对（都能凑出 plain 命中 → 不可接受），改「中心均匀亮块」只多 1 对（58同城 mean 88，find 无命中 → 仅 nox）。
+- 真机首次实测暴露并同版修掉的新误点：红包签到「你的购物红包 ¥3.05」白卡（mean 103 cb 0.30）→ `overlay-trigger kind=plain score=132.6 at=(714,814)` 点在「¥3.05」数字上（overlay-fail 103→103）。修：`findPlainXIn` 加圆心亮点闸 `CENTER_MIN_DIFF=25`（该候选圆心 83 / 轴 146 → 拒；mock 纯 ✕ 圆心 255 → 仍过）。
+- 真机复测（红包签到绿/蓝「送你XX元提现机会」弹窗，mean 72~76）：`overlay-shot 197→76` → `overlay-trigger kind=round score=188.9 at=(1126,202)` → `overlay-ok before=72 after=188`（2/3 轮；点的是页面右上角小程序胶囊「◎」关闭 → 回到淘宝首页，弹窗随页面关闭）。popup 自带灰 ✕ 仍 86.7 分 <100 未命中。
+- 单测 360（+3：彩色卡片 plateau、彩卡 zone、纯 ✕ 圆心暗）；versionCode 244；lint 无 issue。
+
 ## 0.18.71 - 2026-12-27 · 遮罩判定留帧改存 app 外部目录（adb pull 可取）+ 验证
 
 - `saveOverlayDiag` 目录 `filesDir/diag` → `getExternalFilesDir(null)/diag`（`/sdcard/Android/data/com.noteatoranges.skipad/files/diag`）：设备无 root、release 包非 debuggable（`run-as` 不可用），内部目录取不出；外部目录 `adb shell ls` / `adb pull` 可读。

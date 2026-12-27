@@ -65,6 +65,13 @@ object ShapeFinder {
     /** 卡片亮度：格亮度 ≥ 这个值算亮（遮罩压暗后的页面 ≤~128，亮卡片 ~240+） */
     const val CARD_BRIGHT = 200
 
+    /**
+     * 0.18.72：相对亮度——彩色卡片（淘宝红包签到绿卡亮度 ~120 < 200/230）按绝对阈值认不出；
+     * 阈值取 min(绝对阈值, max(115, 屏均 + 40))：屏暗时（均值 76 → 116）卡色 120 也算亮。
+     */
+    const val REL_BRIGHT_FLOOR = 115
+    const val REL_BRIGHT_DIFF = 40
+
     /** 一行算「亮行」：该行（band 内）p90 亮度 ≥ 这个值 */
     const val CARD_ROW_P90 = 230
 
@@ -104,6 +111,11 @@ object ShapeFinder {
         val n = xb - xa + 1
         if (n <= 0 || yHi <= yLo) return null
 
+        // 0.18.72：相对阈值——暗屏上的彩色卡片（亮度 ~120）也要认
+        val relThr = maxOf(REL_BRIGHT_FLOOR, lum.sum() / lum.size + REL_BRIGHT_DIFF)
+        val rowThr = minOf(CARD_ROW_P90, relThr)
+        val cellThr = minOf(CARD_BRIGHT, relThr)
+
         val row = IntArray(n)
         val runs = ArrayList<IntArray>()
         var start = -1
@@ -113,7 +125,7 @@ object ShapeFinder {
             for (i in 0 until n) row[i] = lum[off + xa + i]
             java.util.Arrays.sort(row)
             val p90 = row[((n - 1) * 9) / 10]
-            if (p90 >= CARD_ROW_P90) {
+            if (p90 >= rowThr) {
                 if (start < 0) start = y
                 lastBright = y
             } else if (start >= 0 && y - lastBright > CARD_GAP) {
@@ -140,7 +152,7 @@ object ShapeFinder {
             for (y in ya..yb) {
                 val off = y * w
                 for (x in 0 until w) {
-                    if (lum[off + x] >= CARD_BRIGHT) colCnt[x]++
+                    if (lum[off + x] >= cellThr) colCnt[x]++
                 }
             }
             var c0 = -1
@@ -320,23 +332,28 @@ object ShapeFinder {
                         if (diagAvg >= 0 && diagAvg - outAvg >= PLAIN_DIAG_OUT_MIN) {
                             val axisAvg = avg(lum, w, h, cx, cy, axis)
                             if (axisAvg >= 0 && diagAvg - axisAvg >= PLAIN_DIAG_AXIS_MIN) {
-                                val score = (diagAvg - outAvg).toFloat() * (diagAvg - axisAvg) / (outAvg + 10f)
-                                if (score >= PLAIN_MIN_SCORE && score > bestScore) {
-                                    // 亮格占比：细笔画的 ✕ 亮格少；整块白卡片/文字行会很高
-                                    val lim = (outAvg + diagAvg) / 2
-                                    val hw = maxOf(2, (r * 1.2f).toInt())
-                                    var cnt = 0
-                                    var tot = 0
-                                    for (yy in maxOf(0, cy - hw)..minOf(h - 1, cy + hw)) {
-                                        val row = yy * w
-                                        for (xx in maxOf(0, cx - hw)..minOf(w - 1, cx + hw)) {
-                                            tot++
-                                            if (lum[row + xx] >= lim) cnt++
+                                // 0.18.72：圆心也必须是笔画交点（亮）——真机淘宝「你的购物红包」白卡上「¥3.05」
+                                // 的数字笔画以 130.5 分骗过 plain（圆心 83 暗）；纯 ✕ 笔画在中心相交（mock 圆心 255）
+                                val centerOk = lum[cy * w + cx] - axisAvg >= CENTER_MIN_DIFF
+                                if (centerOk) {
+                                    val score = (diagAvg - outAvg).toFloat() * (diagAvg - axisAvg) / (outAvg + 10f)
+                                    if (score >= PLAIN_MIN_SCORE && score > bestScore) {
+                                        // 亮格占比：细笔画的 ✕ 亮格少；整块白卡片/文字行会很高
+                                        val lim = (outAvg + diagAvg) / 2
+                                        val hw = maxOf(2, (r * 1.2f).toInt())
+                                        var cnt = 0
+                                        var tot = 0
+                                        for (yy in maxOf(0, cy - hw)..minOf(h - 1, cy + hw)) {
+                                            val row = yy * w
+                                            for (xx in maxOf(0, cx - hw)..minOf(w - 1, cx + hw)) {
+                                                tot++
+                                                if (lum[row + xx] >= lim) cnt++
+                                            }
                                         }
-                                    }
-                                    if (tot > 0 && cnt.toFloat() / tot <= PLAIN_BRIGHT_FRAC_MAX) {
-                                        bestScore = score
-                                        best = Hit((cx + 0.5f) / w, (cy + 0.5f) / h, score, "plain")
+                                        if (tot > 0 && cnt.toFloat() / tot <= PLAIN_BRIGHT_FRAC_MAX) {
+                                            bestScore = score
+                                            best = Hit((cx + 0.5f) / w, (cy + 0.5f) / h, score, "plain")
+                                        }
                                     }
                                 }
                             }
