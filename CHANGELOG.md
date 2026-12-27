@@ -2,6 +2,13 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.71 - 2026-12-27 · 遮罩判定留帧改存 app 外部目录（adb pull 可取）+ 验证
+
+- `saveOverlayDiag` 目录 `filesDir/diag` → `getExternalFilesDir(null)/diag`（`/sdcard/Android/data/com.noteatoranges.skipad/files/diag`）：设备无 root、release 包非 debuggable（`run-as` 不可用），内部目录取不出；外部目录 `adb shell ls` / `adb pull` 可读。
+- 验证（0.18.71 装机）：mock `overlay_plainx_corner` → `overlay-trigger kind=plain 256.5 at=(1086,354)` → `overlay-diag-saved tag=trigger bytes=74596` → 外部目录出现 `overlay_trigger_1798346842218_com.mock.adsdk.png`，`adb pull` 成功（1220×2712 RGBA PNG 可解码）；mock `overlay_nox` → `overlay-diag-saved tag=nox bytes=119080` → 外部目录 `overlay_nox_1798346899080_com.mock.adsdk.png` ✓，`overlay-nox` 不动手正常。
+- 观察到一次 `overlay-act-skip`（prevAct="" curAct=AdActivity）：mock 重跑时 WSC 晚到，把遮罩帧当新基线 → 该次没出 `overlay-nox`（重跑正常）。act-skip 对「弹窗恰好同帧换 Activity」会漏一次；真机常态（页面稳定后弹窗）不受影响，留观察。
+- versionCode 243；单测 357；lint 无 issue；只改 diag 目录，未复跑 sweep。
+
 ## 0.18.70 - 2026-12-27 · saveOverlayDiag 落盘日志 + 真机补验（输入法跳过、右上角小区模拟器场景）
 
 - `saveOverlayDiag` 写盘后补一行 `overlay-diag-saved <pkg> tag=… bytes=…`（0.18.69 留帧无可见性；release 包 run-as 不可用）。mock `overlay_nox` 实测：`overlay-nox` → `overlay-diag-saved com.mock.adsdk tag=nox bytes=120769` ✓。

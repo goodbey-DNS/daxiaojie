@@ -2292,12 +2292,15 @@ class SkipAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * 0.18.69：把遮罩判定的那一帧存到 filesDir/diag/（`overlay_*` 最多留 12 张，自动淘汰）——
+     * 0.18.69：把遮罩判定的那一帧存到 app 外部目录 `Android/data/<pkg>/files/diag`
+     * （`getExternalFilesDir(null)/diag`，`overlay_*` 最多留 12 张，自动淘汰）——
      * 真机校准 / 复盘用（`overlay-trigger` / `overlay-nox` 都留一张）。
+     * 0.18.71：改存外部目录——内置 filesDir 没 root / run-as 取不出来，外部目录 `adb pull` 可读。
      */
     private fun saveOverlayDiag(pkg: String, bitmap: Bitmap, tag: String) {
         try {
-            val dir = File(filesDir, "diag")
+            val base = getExternalFilesDir(null) ?: filesDir
+            val dir = File(base, "diag")
             val ts = System.currentTimeMillis()
             val copy = bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return
             Io.run("overlay-diag") {
