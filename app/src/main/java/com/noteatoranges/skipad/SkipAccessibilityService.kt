@@ -18,7 +18,6 @@ import android.widget.Toast
 import androidx.annotation.RequiresApi
 import com.noteatoranges.skipad.capture.SnapshotCapture
 import com.noteatoranges.skipad.core.ActivityScope
-import com.noteatoranges.skipad.core.AutoRuleCapture
 import com.noteatoranges.skipad.core.BuiltinRules
 import com.noteatoranges.skipad.core.CaptureRetry
 import com.noteatoranges.skipad.core.ClickPerformer
@@ -128,13 +127,6 @@ class SkipAccessibilityService : AccessibilityService() {
 
     /** 上次排像素检查的时间：同 App [PIXEL_CHECK_GAP_MS] 内最多排一次 */
     private val pixelCheckAt = HashMap<String, Long>()
-
-    /** 0.18.39：自动规则采集 / 点击的时刻（同 App 30 分钟采一次、2.5 秒点一次） */
-    private val autoRuleTryAt = HashMap<String, Long>()
-    private val autoRuleClickAt = HashMap<String, Long>()
-
-    /** 0.18.40：自动采集的截止时刻（不跟开屏窗口一起关，采集只截图不点击） */
-    private val autoRuleUntil = HashMap<String, Long>()
 
     /** 截图预算窗口起点与次数：每 App 每 [PIXEL_BUDGET_WINDOW_MS] 最多 [PIXEL_BUDGET_MAX] 张 */
     private val pixelBudgetStart = HashMap<String, Long>()
@@ -1434,17 +1426,11 @@ class SkipAccessibilityService : AccessibilityService() {
                     } else {
                         traceV("splash-evidence-weak-main $pkg ad=true 像主界面，不记回执/不抓快照")
                     }
-                    // 0.18.40：任一证据成立就进入自动采集待命（0.18.39 只挂 bareLike；UC 白页阶段的
-                    // splash-evidence 常来自整屏媒体证据，那时根本不进采集）
-                    // 0.18.48：只对不像主界面的页面采集（360 实测：首页被采到顶部细条）
-                    if (!inAppPage(root)) maybeArmAutoRule(pkg) else traceV("auto-rule-skip-mainpage $pkg")
                 } else if (bareLike) {
                     traceV("splash-evidence-weak $pkg scan=$hotScanCount bare=true")
                     maybeBareEvidenceByShot(pkg)
                 }
             }
-            // 0.18.39：已采集到自动点 → 无文字开屏页上直接点它（1.2 秒后核验，失败自动停用）
-            maybeAutoRuleClick(pkg, root, w, h, splash, now)
             traceV("scan $pkg ${cost}ms: $dbg")
             traceMiss(pkg, dbg)
             // 内置词表关着的时候扫过页面却没命中，正是「关了还在用」的证据，
@@ -1617,8 +1603,7 @@ class SkipAccessibilityService : AccessibilityService() {
                         if (bitmap == null) return
                         try {
                             if (hotPkg != pkg || hotHitCount > 0 || hotAdEvidence) return
-                            val lum = autoRuleLum(bitmap) ?: return
-                            val mean = lum.sum().toLong() / lum.size
+                            val mean = meanLumOf(bitmap) ?: return
                             if (mean in 21..244) {
                                 if (hotSawText) {
                                     traceV("bare-shot-text-skip $pkg mean=$mean 本轮已见文字页，不算开屏证据")
@@ -1661,113 +1646,9 @@ class SkipAccessibilityService : AccessibilityService() {
         }, AUTO_CAPTURE_DELAY_MS)
     }
 
-    /** 0.18.40：证据成立后进入「自动采集」待命（同 App 30 分钟只试一次，且还没有存下的点） */
-    private fun maybeArmAutoRule(pkg: String) {
-        // 0.18.50：无文字开屏页自动采集验不到正例（两次都是误采）→ 默认关闭，只保留漏跳回执 + 自动快照 + 用户建规则闭环
-        if (!AUTO_RULE_ENABLED) return
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        // 0.18.43：ROI 外的旧自动点（如作业帮误采的状态栏 (932,64) cy=2.4%）读到就清掉
-        val oldPt = EnginePrefs.autoClickPoint(this, pkg)
-        if (oldPt != null) {
-            if (oldPt.second < AutoRuleCapture.REGION_TOP_START || oldPt.first < AutoRuleCapture.REGION_LEFT) {
-                EnginePrefs.clearAutoClickPoint(this, pkg)
-                traceV("auto-rule-stale-clear $pkg ${oldPt.first},${oldPt.second}")
-            } else return
-        }
-        val now = SystemClock.elapsedRealtime()
-        val last = autoRuleTryAt[pkg] ?: 0L
-        // 0.18.40：last=0 是「本进程还没试过」——不能拿 elapsedRealtime 去减（开机 30 分钟内必被拦）
-        if (last > 0L && now - last < AUTO_RULE_TRY_GAP_MS) return
-        autoRuleTryAt[pkg] = now
-        // 0.18.40：采集截止时间——证据常在热窗口末段才成立（UC +3.6s），窗口只剩 0.4s，连两帧都来不及
-        autoRuleUntil[pkg] = now + AUTO_RULE_CAPTURE_WINDOW_MS
-        traceV("auto-rule-try $pkg")
-        autoRuleShot(pkg, null, 0)
-    }
-
-    /**
-     * 0.18.40：连拍找变化——每 ~400ms 拍一帧，和上一帧比。
-     *
-     * 0.18.39 只拍两帧就收（证据刚成立时页面还是白屏，两帧差为 0，永远采不到）；UC 实测广告
-     * 在热窗口末段才渲染出来（hot-open 后约 3.7 秒）。现在只要 [isSplashNow] 窗口还开着就继续拍：
-     * 哪次帧间在右上角出现小变化块（倒计时数字）立刻存点；窗口关了还没等到就记 auto-rule-nopoint。
-     * 帧间整屏换页（白页 → 广告）会因包围盒过大被 [AutoRuleCapture.locate] 拒掉，只认小按钮。
-     */
-    private fun autoRuleShot(pkg: String, prev: IntArray?, shots: Int) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        if (shots >= AUTO_RULE_MAX_SHOTS) {
-            traceV("auto-rule-nopoint $pkg shots=$shots")
-            return
-        }
-        try {
-            takeScreenshot(
-                android.view.Display.DEFAULT_DISPLAY,
-                mainExecutor,
-                object : QuietScreenshotCallback() {
-                    override fun onFail(errorCode: Int) {
-                        traceV("auto-rule-shot-fail $pkg code=$errorCode")
-                        // 0.18.41：截图被系统限流（code=3 间隔太短）或瞬时失败 → 退避重试，不白丢这次采集
-                        if (hotHitCount == 0 && SystemClock.elapsedRealtime() < (autoRuleUntil[pkg] ?: 0L)) {
-                            mainHandler.postDelayed({ autoRuleShot(pkg, prev, shots) }, AUTO_RULE_FAIL_BACKOFF_MS)
-                        }
-                    }
-
-                    override fun onShot(bitmap: Bitmap?) {
-                        if (bitmap == null) return
-                        try {
-                            // 0.18.41：已经命中/点掉了就停采（不再白拍，也不跟核验抢截图配额）
-                            if (hotHitCount > 0) {
-                                traceV("auto-rule-stop $pkg hit")
-                                return
-                            }
-                            val lum = autoRuleLum(bitmap) ?: return
-                            val dims = autoRuleDims(bitmap)
-                            traceV("auto-rule-shot $pkg n=${shots + 1} " + AutoRuleCapture.statLine(prev, lum, dims.first, dims.second))
-                            if (prev != null && prev.size == lum.size) {
-                                val pt = AutoRuleCapture.locate(prev, lum, dims.first, dims.second)
-                                // 0.18.47：白屏/黑屏帧上的小变化不算（UC 白屏页采到的 (1108,228) 就是这样来的）
-                                val meanLum = (lum.sum().toLong() / lum.size).toInt()
-                                if (pt != null && (meanLum >= 245 || meanLum <= 20)) {
-                                    traceV("auto-rule-blank-skip $pkg mean=$meanLum")
-                                } else if (pt != null) {
-                                    EnginePrefs.setAutoClickPoint(this@SkipAccessibilityService, pkg, pt.cx, pt.cy)
-                                    // 0.18.45：采到点那一刻把当前帧存到手机可读目录（真凭实据：确认「跳过」按钮在不在那里）
-                                    val evid = runCatching {
-                                        val dir = File(getExternalFilesDir(null), "auto-rule")
-                                        dir.mkdirs()
-                                        val f = File(dir, "cap_${System.currentTimeMillis()}_$pkg.jpg")
-                                        f.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 80, it) }
-                                        f.absolutePath
-                                    }.getOrNull()
-                                    traceD("auto-rule-captured $pkg cx=${pt.cx} cy=${pt.cy} shots=${shots + 1} evid=$evid")
-                                    return
-                                }
-                            }
-                            if (SystemClock.elapsedRealtime() < (autoRuleUntil[pkg] ?: 0L)) {
-                                mainHandler.postDelayed({ autoRuleShot(pkg, lum, shots + 1) }, AUTO_RULE_SHOT_GAP_MS)
-                            } else {
-                                traceV("auto-rule-nopoint $pkg shots=${shots + 1}")
-                            }
-                        } catch (t: Throwable) {
-                            traceW("auto-rule-shot-fail $pkg", t)
-                        } finally {
-                            bitmap.recycle()
-                        }
-                    }
-                },
-            )
-        } catch (t: Throwable) {
-            traceW("auto-rule-shot-fail $pkg request-threw", t)
-        }
-    }
-
-    /** 下采样后的亮度图尺寸（与 [autoRuleLum] 同一步长） */
-    private fun autoRuleDims(bitmap: Bitmap): Pair<Int, Int> =
-        (bitmap.width / AUTO_RULE_DOWNSCALE) to (bitmap.height / AUTO_RULE_DOWNSCALE)
-
-    /** 整屏 getPixels → 按步长抽样 → 亮度数组 */
-    private fun autoRuleLum(bitmap: Bitmap): IntArray? {
-        val step = AUTO_RULE_DOWNSCALE
+    /** 整屏按 4px 步长抽样求平均亮度（0..255）：bare 证据截帧时看这一帧是不是白屏/黑屏 */
+    private fun meanLumOf(bitmap: Bitmap): Int? {
+        val step = 4
         val w2 = bitmap.width / step
         val h2 = bitmap.height / step
         if (w2 <= 0 || h2 <= 0) return null
@@ -1779,52 +1660,8 @@ class SkipAccessibilityService : AccessibilityService() {
             val row = (y * step) * sw
             for (x in 0 until w2) px[y * w2 + x] = full[row + x * step]
         }
-        return AutoRuleCapture.lumOf(px)
-    }
-
-    /** 0.18.39：有自动点且当前是无文字开屏页 → 点它；1.2 秒后 [verifyAutoRule] 核验 */
-    private fun maybeAutoRuleClick(pkg: String, root: AccessibilityNodeInfo, w: Int, h: Int, splash: Boolean, now: Long) {
-        if (!splash || !isHot(now)) return
-        var pt = EnginePrefs.autoClickPoint(this, pkg) ?: return
-        if (pt.second < AutoRuleCapture.REGION_TOP_START || pt.first < AutoRuleCapture.REGION_LEFT) {
-            EnginePrefs.clearAutoClickPoint(this, pkg)
-            traceV("auto-rule-stale-clear $pkg ${pt.first},${pt.second}")
-            return
-        }
-        val bare = runCatching { anyWindowBareSplash(pkg, root, w, h) }.getOrDefault(false)
-        // 0.18.44：点击不再只认 bare——UC 广告页证据走 ad=true（bare=false），采集到了也不点
-        if (!bare && !hotAdEvidence) return
-        val last = autoRuleClickAt[pkg] ?: 0L
-        if (now - last < AUTO_RULE_CLICK_GAP_MS) return
-        val x = pt.first * w
-        val y = pt.second * h
-        if (clicker?.clickPoint(x, y) != true) return
-        autoRuleClickAt[pkg] = now
-        traceI("auto-rule-click $pkg ${x.toInt()},${y.toInt()}")
-        val at = now
-        mainHandler.postDelayed({ verifyAutoRule(pkg, at) }, AUTO_RULE_VERIFY_DELAY_MS)
-    }
-
-    /** 0.18.39：自动规则核验——已经不在原页 = 成功；仍在无文字开屏页 = 停用这条自动点（不重试） */
-    private fun verifyAutoRule(pkg: String, clickedAt: Long) {
-        if (autoRuleClickAt[pkg] != clickedAt) return
-        // 0.18.46：点了之后前台换成别的 App（=跳进了广告落地页/别的应用）→ 这不是跳过，停用这个点
-        if (foregroundPackage() != pkg) {
-            EnginePrefs.clearAutoClickPoint(this, pkg)
-            autoRuleClickAt.remove(pkg)
-            traceD("auto-rule-failed $pkg 已离开（点了跳走），已停用")
-            return
-        }
-        val root = currentRootOf(pkg)
-        val (w, h) = realScreenPx()
-        val bare = root != null && runCatching { anyWindowBareSplash(pkg, root, w, h) }.getOrDefault(false)
-        if (bare) {
-            EnginePrefs.clearAutoClickPoint(this, pkg)
-            autoRuleClickAt.remove(pkg)
-            traceD("auto-rule-failed $pkg 仍在原页，已停用")
-        } else {
-            traceD("auto-rule-verified $pkg")
-        }
+        val lum = PixelMatcher.luminanceOf(px)
+        return (lum.sum().toLong() / lum.size).toInt()
     }
 
     /**
@@ -3323,25 +3160,6 @@ class SkipAccessibilityService : AccessibilityService() {
 
     /** 0.18.39：登记抓快照时等开屏迹象的最大轮询次数（650ms × 5 ≈ 3.2s） */
     const val AUTO_CAPTURE_POLL_MAX = 4
-
-    /** 0.18.39：自动规则采集——两帧间隔 / 下采样步长 / 同 App 重试间隔（30 分钟） / 点后核验延迟 / 点击冷却 */
-    const val AUTO_RULE_SHOT_GAP_MS = 400L
-
-    /** 0.18.41：截图失败（code=3 限流/瞬时）后的退避间隔 */
-    const val AUTO_RULE_FAIL_BACKOFF_MS = 900L
-    const val AUTO_RULE_DOWNSCALE = 4
-    const val AUTO_RULE_TRY_GAP_MS = 30 * 60 * 1000L
-    const val AUTO_RULE_VERIFY_DELAY_MS = 1200L
-    const val AUTO_RULE_CLICK_GAP_MS = 2500L
-
-    /** 0.18.40：一次采集最多连拍几帧（400ms × 14 ≈ 5.6s，覆盖开屏窗口） */
-    const val AUTO_RULE_MAX_SHOTS = 10
-
-    /** 0.18.50：自动采集默认关闭（无正例、有两次误采）；改 true 才启用 */
-    const val AUTO_RULE_ENABLED = false
-
-    /** 0.18.40：自动采集从「证据成立」起的截止时长（takeScreenshot 一帧约 450ms，3 秒够 3~4 帧） */
-    const val AUTO_RULE_CAPTURE_WINDOW_MS = 4000L
 
         /**
          * 「刚更新过」的判定窗口。

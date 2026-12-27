@@ -237,39 +237,20 @@ object EnginePrefs {
         }
     }
 
-    // ———————— 0.18.39：漏跳无文字开屏页的「自动采集点」（每 App 一个归一化坐标） ————————
+    // ———————— 0.18.77：自动采集（auto-rule）已整条删除，只留一次性清旧键 ————————
+    // 0.18.39–0.18.50 采下的自动点坐标（auto_pt_<pkg>）可能还留在旧安装的 prefs 里；
+    // 0.18.77 起不再读写这些键，服务启动时清一次（版本号抬到 4，升级过的设备都会清）。
 
     private const val KEY_AUTO_PT = "auto_pt_"
     private const val KEY_AUTO_PT_VER = "auto_pt_ver"
 
-    /** 该 App 有没有自动采集到的点击点；没有返回 null */
-    fun autoClickPoint(context: Context, pkg: String): Pair<Float, Float>? {
-        val v = context.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(KEY_AUTO_PT + pkg, null) ?: return null
-        val i = v.indexOf(',')
-        if (i <= 0) return null
-        val cx = v.substring(0, i).toFloatOrNull() ?: return null
-        val cy = v.substring(i + 1).toFloatOrNull() ?: return null
-        if (cx !in 0f..1f || cy !in 0f..1f) return null
-        return cx to cy
-    }
-
-    fun setAutoClickPoint(context: Context, pkg: String, cx: Float, cy: Float) {
-        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit {
-            putString(KEY_AUTO_PT + pkg, "$cx,$cy")
-        }
-    }
-
-    fun clearAutoClickPoint(context: Context, pkg: String) {
-        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit { remove(KEY_AUTO_PT + pkg) }
-    }
-
-    /** 0.18.47：一次性清掉 0.18.47 之前采下的自动点（UC (1108,228) 是白屏帧误采，留着只会每次开屏乱点） */
+    /** 一次性清掉旧版「自动采集点」残留（0.18.77 起功能已删，只清不读） */
     fun clearLegacyAutoPointsOnce(context: Context) {
         val p = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-        if (p.getInt(KEY_AUTO_PT_VER, 0) >= 3) return
+        if (p.getInt(KEY_AUTO_PT_VER, 0) >= 4) return
         p.edit {
             for (k in p.all.keys) if (k.startsWith(KEY_AUTO_PT)) remove(k)
-            putInt(KEY_AUTO_PT_VER, 3).apply()
+            putInt(KEY_AUTO_PT_VER, 4).apply()
         }
     }
 }

@@ -2,6 +2,16 @@
 
 > 规矩：每轮修改必须记录（改了什么/为什么/影响面/踩坑），换电脑先读本文件再动手。
 
+## 0.18.77 - 2026-12-27 · 删除「自动采集」（auto-rule）整条代码
+
+- 依据：0.18.50 起 `AUTO_RULE_ENABLED=false` 只停用没删；0.18.75 专项测试（离线回放 15 sweep 6975 对帧 + 93 轮真机探针）证实现行门控下 0 触发 0 误采；且 `maybeBareEvidenceByShot` 不调 `maybeArmAutoRule`，UC 类无文字开屏永远走不到；留着只剩死代码，外加 `maybeAutoRuleClick` 不判开关（prefs 残留 auto 点仍会点）的隐患。晨哥决定删除。
+- 删除：
+  - `core/AutoRuleCapture.kt`、`core/AutoRuleCaptureTest.kt`（3 条单测）。
+  - 服务：`maybeArmAutoRule` / `autoRuleShot` / `autoRuleDims` / `autoRuleLum` / `maybeAutoRuleClick` / `verifyAutoRule`；字段 `autoRuleTryAt` / `autoRuleClickAt` / `autoRuleUntil`；常量 `AUTO_RULE_*`（9 个）；`scanAndAct` 里 arm / click 两个调用点；相关注释。
+  - `EnginePrefs`：`autoClickPoint` / `setAutoClickPoint` / `clearAutoClickPoint`。
+- 保留：`EnginePrefs.clearLegacyAutoPointsOnce`（一次性清旧 `auto_pt_*` 键，阈值 3→4，任何升级过的设备都会清一次）；`maybeBareEvidenceByShot` 的白屏均值判据改用新 `meanLumOf(bitmap)`（同口径：4px 步长抽样 + `PixelMatcher.luminanceOf`）。
+- 单测 334→331（删 AutoRuleCaptureTest 3 条）；lint 无 issue；versionCode 249。
+
 ## 0.18.76 - 2026-12-27 · 页内残留清理（注释 / 日志名 / 编译告警）+ design.md 版式修复
 
 - 清理（纯清理，无行为变化）：
