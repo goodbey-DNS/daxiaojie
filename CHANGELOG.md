@@ -10,7 +10,9 @@
   - 服务：`maybeArmAutoRule` / `autoRuleShot` / `autoRuleDims` / `autoRuleLum` / `maybeAutoRuleClick` / `verifyAutoRule`；字段 `autoRuleTryAt` / `autoRuleClickAt` / `autoRuleUntil`；常量 `AUTO_RULE_*`（9 个）；`scanAndAct` 里 arm / click 两个调用点；相关注释。
   - `EnginePrefs`：`autoClickPoint` / `setAutoClickPoint` / `clearAutoClickPoint`。
 - 保留：`EnginePrefs.clearLegacyAutoPointsOnce`（一次性清旧 `auto_pt_*` 键，阈值 3→4，任何升级过的设备都会清一次）；`maybeBareEvidenceByShot` 的白屏均值判据改用新 `meanLumOf(bitmap)`（同口径：4px 步长抽样 + `PixelMatcher.luminanceOf`）。
-- 单测 334→331（删 AutoRuleCaptureTest 3 条）；lint 无 issue；versionCode 249。
+- 单测 334→331（删 AutoRuleCaptureTest 3 条）；lint 无 issue；真机 360清理 冷启 HIT「跳过」→ verified（attempts=0）。
+- **0.18.77 全量回归 31 App × 3 轮**（20:52–21:16，`sweep77`）：verified 19 轮 / 7 App（墨迹3 360清理3 爱奇艺2 头条极速3 腾讯新闻3 迅雷3 知乎2），hit 24；`splash-miss` 0、`miss-auto-capture` 0、`page-*` 0、`overlay-*` 0、`auto-rule-*` 0；无新误点。CI run 314 success（tag v0.18.77），`dist/daxiaojie-0.18.77-release.apk` 3,236,944 B。
+- versionCode 249。
 
 ## 0.18.76 - 2026-12-27 · 页内残留清理（注释 / 日志名 / 编译告警）+ design.md 版式修复
 
