@@ -12,7 +12,9 @@
   - 编译告警：`gate()` 重复的 `GateVerdict.COOLDOWN` 分支、WSC 分支重复的 `else if (prevShown != ep)` 死块、恒真条件（`kwHit != null` / `h2 != null`）、多余 `?.`（userSc / kwSc / cur）。
   - 单测名/注释去掉页内措辞（非开屏阶段规则已下线 / 非开屏像素规则已下线 …）。
 - 文档：design.md 被早前脚本写坏的 18 处字面 `\n` 还原为换行，0.18.49 / 0.18.50 两行从页首挪回版本表；补 0.18.76 行。
-- 验证：单测 334 0 失败；lint 无 issue。versionCode 248。
+- 验证：单测 334 0 失败；lint 无 issue；模拟器开屏 18 场景复测 18/18 与预期一致（16 正例 hit+verified，download/plain 两负例无命中）；真机 360清理 冷启 HIT「跳过」→ verified（attempts=0）。
+- **0.18.76 全量回归 31 App × 3 轮**（20:16–20:41，`sweep76`）：verified 19 轮 / 8 App（墨迹3 360清理3 爱奇艺2 去哪儿1 头条极速3 腾讯新闻3 迅雷3 知乎1），hit 24；`splash-miss` 0、`miss-auto-capture` 0、`page-*` 0、`overlay-*` 0、`auto-rule-*` 0；无新误点。CI run 313 success（tag v0.18.76），`dist/daxiaojie-0.18.76-release.apk` 3,243,672 B。
+- versionCode 248。
 
 ## 0.18.75 - 2026-12-27 · 检查完善：快照规则只认开屏快照（页内快照不能再建规则）
 
