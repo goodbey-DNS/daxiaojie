@@ -11,6 +11,7 @@
 - 校准采集（未命中纯 ✕ 正例）：11 App 冷启 21s 无弹窗；交互触发得到 2 个真实遮罩弹窗——美团「登录体验完整功能」底部登录卡（无亮 ✕ → `overlay-nox` ✓）、番茄「新人7天见面礼」（无 ✕ → `overlay-nox` ✓）。
 - 新增 `saveOverlayDiag`：`overlay-trigger` / `overlay-nox` 那一帧存 `filesDir/diag/overlay_<tag>_<ts>_<pkg>.png`（`overlay_*` 留最近 12 张）。
 - versionCode 241；lint 无 issue。
+- **0.18.69 全量回归 31 App × 3 轮**（10:19–10:44，`sweep69`）：verified 22 轮 / 8 App（墨迹3 360清理3 爱奇艺2 微博3 头条极速3 腾讯新闻3 迅雷3 知乎2），hit 27 轮；`splash-miss` 1（去哪儿，同轮 `miss-auto-capture` 1）、`page-miss` 13、`page-miss-capture` 1（爱奇艺）、`page-hit` 0；`overlay-shot` 302、`overlay-trigger` 0、`overlay-ok/fail` 0、`overlay-dim` 10（cb<0.18 被拦）、`overlay-nox` 0、`overlay-ime` 0；无新误点。CI run 306 success（tag v0.18.69），`dist/daxiaojie-0.18.69-release.apk` 3,262,644 B。
 
 ## 0.18.68 - 2026-12-27 · 形状匹配只认「弹窗区」（亮卡片外扩 + 下方 22%H）+ 右上角小区 + 输入法弹出不处理；不接 GKD，继续自研选择器
 
