@@ -10,6 +10,7 @@
 - 真机首次实测暴露并同版修掉的新误点：红包签到「你的购物红包 ¥3.05」白卡（mean 103 cb 0.30）→ `overlay-trigger kind=plain score=132.6 at=(714,814)` 点在「¥3.05」数字上（overlay-fail 103→103）。修：`findPlainXIn` 加圆心亮点闸 `CENTER_MIN_DIFF=25`（该候选圆心 83 / 轴 146 → 拒；mock 纯 ✕ 圆心 255 → 仍过）。
 - 真机复测（红包签到绿/蓝「送你XX元提现机会」弹窗，mean 72~76）：`overlay-shot 197→76` → `overlay-trigger kind=round score=188.9 at=(1126,202)` → `overlay-ok before=72 after=188`（2/3 轮；点的是页面右上角小程序胶囊「◎」关闭 → 回到淘宝首页，弹窗随页面关闭）。popup 自带灰 ✕ 仍 86.7 分 <100 未命中。
 - 单测 360（+3：彩色卡片 plateau、彩卡 zone、纯 ✕ 圆心暗）；versionCode 244；lint 无 issue。
+- **0.18.72 全量回归 31 App × 3 轮**（15:02–15:27，`sweep72`）：verified 25 轮 / 9 App（头条极速3 360清理3 百度3 墨迹3 微博3 腾讯新闻3 迅雷3 爱奇艺2 知乎2），hit 29 轮；`splash-miss` 0、`miss-auto-capture` 0、`page-miss-capture` 2、`page-hit` 0；`overlay-shot` 331、`overlay-trigger` 0、`overlay-ok/fail` 0、`overlay-dim` 6、`overlay-nox` 0、`overlay-ime` 0；无新误点。CI run 309 success（tag v0.18.72），`dist/daxiaojie-0.18.72-release.apk` 3,262,972 B。
 
 ## 0.18.71 - 2026-12-27 · 遮罩判定留帧改存 app 外部目录（adb pull 可取）+ 验证
 
